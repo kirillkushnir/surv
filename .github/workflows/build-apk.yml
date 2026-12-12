@@ -1,0 +1,60 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Скачать проект
+        uses: actions/checkout@v4
+
+      - name: Настроить Node.js и Java 17
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Настроить Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Собрать веб-папку www
+        run: |
+          mkdir -p www
+          cp index.html style.css www/
+          cp -r js www/
+
+      - name: Инициализировать Capacitor 6 для Android
+        run: |
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          cat << 'EOF' > capacitor.config.json
+          {
+            "appId": "com.wild.survival",
+            "appName": "WILD Выживание",
+            "webDir": "www",
+            "android": {
+              "backgroundColor": "#18201b"
+            }
+          }
+          EOF
+          npx cap add android
+          npx cap sync android
+
+      - name: Собрать APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Выгрузить готовый APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: WILD-v1.0-android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
