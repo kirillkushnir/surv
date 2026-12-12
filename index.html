@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>WILD // Выживание v1.0</title>
+  <link rel="stylesheet" href="./style.css" />
+<script type="importmap">
+    {
+      "imports": {
+        "three": "./js/lib/three.module.js"
+      }
+    }
+  </script>    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- Экран предзагрузки и компиляции шейдеров -->
+  <div id="boot-loader">
+    <div class="boot-box">
+      <div class="boot-title">WILD // Выживание</div>
+      <div id="boot-status" class="boot-status">Подготовка мира...</div>
+      <div class="track boot-track"><div id="boot-fill" class="fill"></div></div>
+    </div>
+  </div>
+
+  <!-- Верхний HUD -->
+<div id="hud-top">
+    <div class="top-row">
+      <div class="pill" id="clock-pill">День 1 · 08:00</div>
+      <div class="pill" id="weather-pill">Ясно</div>
+      <div class="pill" id="soil-pill">Чернозём</div>
+    </div>
+<div class="stats-grid">
+  <div class="stat-bar"><span>Здоровье</span><div class="track"><div id="bar-health" class="fill"></div></div></div>
+      <div class="stat-bar"><span>Голод</span><div class="track"><div id="bar-hunger" class="fill"></div></div></div>
+      <div class="stat-bar"><span>Жажда</span><div class="track"><div id="bar-thirst" class="fill"></div></div></div>
+      <div class="stat-bar"><span>Бодрость</span><div class="track"><div id="bar-sleep" class="fill"></div></div></div>
+      <div class="stat-bar"><span>Силы</span><div class="track"><div id="bar-stamina" class="fill"></div></div></div>
+      <div class="stat-bar"><span>Нужда</span><div class="track"><div id="bar-toilet" class="fill"></div></div></div>
+    </div>
+        <!-- Кнопки поворота камеры -->
+<div class="cam-controls">
+      <button id="btn-rot-left" class="cam-btn" title="Повернуть камеру (Q)">⟲</button>
+      <button id="btn-rot-right" class="cam-btn" title="Повернуть камеру (E)">⟳</button>
+      <button id="btn-pause" class="cam-btn" title="Пауза (Esc)">⏸</button>
+    </div>
+  </div>
+
+<!-- Интерактивная панель рыбалки -->
+  <div id="fishing-bar" class="hidden">
+    <div class="fish-head">
+      <div id="fishing-label">Ждём поклёвку...</div>
+      <button id="btn-fish-cancel" class="fish-cancel-btn" title="Смотать удочку">✕</button>
+    </div>
+    <div id="fishing-species" class="fish-sub">Наживка...</div>
+    <div class="track"><div id="fishing-fill" class="fill"></div></div>
+    <div id="fishing-tension-wrap" class="fish-tension hidden">
+      <span>Натяжение лески</span>
+      <div class="track"><div id="fishing-tension-fill" class="fill"></div></div>
+    </div>
+    <button id="btn-fish-action" class="fish-action-btn">Ждём поклёвку...</button>
+  </div>
+
+  <!-- Кнопки при нахождении на дереве -->
+  <div id="climb-hud" class="hidden">
+    <button id="btn-loot-nest" class="round-btn accent-btn hidden">Забрать яйца</button>
+    <button id="btn-descend" class="round-btn">Слезть с дерева</button>
+  </div>
+
+  <!-- Вспышка экрана при укусе / уроне -->
+  <div id="damage-flash"></div>
+
+  <!-- Лента уведомлений -->
+  <div id="toast-box"></div>
+<!-- Кнопка бега над джойстиком -->
+  <button id="btn-sprint" class="sprint-btn" title="Бег (Shift)">Бег</button>
+  <!-- Фиксированный джойстик слева внизу -->
+  <div id="joy-pad">
+    <div id="joy-thumb"></div>
+  </div>
+<!-- Панель рук (левая/правая) и кнопка выстрела из лука -->
+<div id="hands-hud">
+    <button id="btn-attack" class="attack-btn hidden">Удар</button>
+    <button id="btn-shoot" class="shoot-btn hidden">Выстрел (0)</button>
+    <button id="btn-torch" class="torch-btn hidden">Зажечь факел</button>
+    <button id="btn-drink" class="drink-btn hidden">Попить 💧</button>
+    <div class="hands-row">
+      <button id="btn-hand-l" class="hand-btn" title="Левая рука">
+        <span class="hand-icon mirror"></span>
+        <span class="hand-label">Пусто</span>
+      </button>
+      <button id="btn-hand-r" class="hand-btn" title="Правая рука">
+        <span class="hand-icon"></span>
+        <span class="hand-label">Пусто</span>
+      </button>
+    </div>
+  </div>
+  <!-- Кнопки действий справа внизу -->
+  <div id="hud-actions">
+    <button id="btn-inventory" class="round-btn">Вещи <span id="inv-count">0</span></button>
+    <button id="btn-craft" class="round-btn accent-btn">Крафт</button>
+    <button id="btn-ground" class="round-btn">Земля</button>
+    <button id="btn-rest" class="round-btn">Отдых</button>
+  </div>
+
+<!-- Круговое контекстное меню -->
+  <div id="action-menu" class="radial-overlay hidden"></div>
+
+  <!-- Круговой инвентарь и экипировка -->
+  <div id="inventory-panel" class="radial-overlay hidden"></div>
+  
+  <!-- Панель крафта и навыков -->
+<!-- Круговое меню крафта и навыков -->
+  <div id="craft-panel" class="radial-overlay hidden"></div>
+  <!-- Мини-игра крафта -->
+  <div id="craft-minigame" class="radial-overlay hidden"></div>
+
+  <!-- Оверлей сна с веками и сводкой показателей -->
+  <div id="sleep-overlay" class="hidden">
+    <div id="sleep-veil"></div>
+    <div id="eyelid-top" class="eyelid"></div>
+    <div id="eyelid-bot" class="eyelid"></div>
+    <div id="sleep-hud">
+      <div id="sleep-place" class="sleep-place">Сон</div>
+      <div class="sleep-time-row">
+        <span id="sleep-day">День 1</span>
+        <span id="sleep-clock">00:00</span>
+      </div>
+      <div id="sleep-progress" class="sleep-progress">Сон: 0.0 / 4.0 ч</div>
+      <div class="sleep-stats">
+        <div class="sleep-stat-row"><span>Здоровье</span><div class="track"><div id="sleep-bar-health" class="fill"></div></div></div>
+        <div class="sleep-stat-row"><span>Бодрость</span><div class="track"><div id="sleep-bar-sleep" class="fill"></div></div></div>
+        <div class="sleep-stat-row"><span>Силы</span><div class="track"><div id="sleep-bar-stamina" class="fill"></div></div></div>
+        <div class="sleep-stat-row"><span>Голод</span><div class="track"><div id="sleep-bar-hunger" class="fill"></div></div></div>
+        <div class="sleep-stat-row"><span>Жажда</span><div class="track"><div id="sleep-bar-thirst" class="fill"></div></div></div>
+        <div class="sleep-stat-row"><span>Нужда</span><div class="track"><div id="sleep-bar-toilet" class="fill"></div></div></div>
+      </div>
+      <button id="btn-wake-up" class="round-btn accent-btn">Проснуться</button>
+    </div>
+  </div>
+
+<!-- Главное меню и меню паузы -->
+  <div id="menu-overlay" class="menu-overlay"></div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
