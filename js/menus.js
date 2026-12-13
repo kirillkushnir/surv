@@ -1,4 +1,4 @@
-const APP_VERSION = '1.3.2';
+const APP_VERSION = '1.5.0';
 const GITHUB_REPO = 'kirillkushnir/surv'; 
 
 function compareSemver(a, b) {
