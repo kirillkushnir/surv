@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getHeightAt, getPondFactor } from './world.js';
+import { pickAnimationClip } from './assetLoader.js';
 
 function createRng(seed) {
   let s = seed >>> 0;
@@ -293,6 +294,46 @@ export function createFaunaSystem(ctx) {
   const respawnQueue = [];
   const poisonPuffs = [];
   let meleeCooldown = 0;
+  let assetLoader = null;
+
+  function swapAnimalToGlb(a) {
+    if (!assetLoader || !assetLoader.has(a.animalType)) return;
+    const inst = assetLoader.instantiate(a.animalType);
+    if (!inst) return;
+
+    const hpGroup = a.mesh.userData.hpBar ? a.mesh.userData.hpBar.group : null;
+    for (let i = a.mesh.children.length - 1; i >= 0; i--) {
+      const ch = a.mesh.children[i];
+      if (ch === hpGroup || ch.material === MATS.hitbox) continue;
+      a.mesh.remove(ch);
+    }
+
+    a.mesh.add(inst.scene);
+    a.mesh.userData.legs = [];
+
+    const clips = inst.animations || [];
+    if (clips.length > 0) {
+      const mixer = new THREE.AnimationMixer(inst.scene);
+      const idleClip = pickAnimationClip(clips, [/idle/i, /eat/i, /stand/i]) || clips[0];
+      const walkClip = pickAnimationClip(clips, [/walk/i, /trot/i]) || idleClip;
+      const runClip = pickAnimationClip(clips, [/run/i, /gallop/i, /jump/i, /hop/i]) || walkClip;
+
+      const actions = {
+        idle: idleClip ? mixer.clipAction(idleClip) : null,
+        walk: walkClip ? mixer.clipAction(walkClip) : null,
+        run: runClip ? mixer.clipAction(runClip) : null,
+      };
+      if (actions.walk) actions.walk.play();
+      a.glbMixer = mixer;
+      a.glbActions = actions;
+      a.glbCurrent = actions.walk || actions.idle;
+    }
+  }
+
+  function applyGlbModels(assets) {
+    assetLoader = assets;
+    for (const a of animals) swapAnimalToGlb(a);
+  }
 
   function spawnPoisonPuff(x, y, z) {
     for (let i = 0; i < 4; i++) {
@@ -376,6 +417,7 @@ export function createFaunaSystem(ctx) {
     scene.add(mesh);
     world.interactables.push(data);
     animals.push(data);
+    if (assetLoader) swapAnimalToGlb(data);
     return data;
   }
 
@@ -782,15 +824,26 @@ function captureAnimal(a) {
       a.mesh.position.set(a.x, y, a.z);
       a.mesh.rotation.y = a.rotY;
 
-      // Анимация бега/шага
-      a.phase += dt * (4 + speed * 2.3);
-      const legs = a.mesh.userData.legs;
-      if (legs && legs.length === 4) {
-        const amp = speed > spec.walkSpeed + 1 ? 0.65 : 0.32;
-        legs[0].rotation.x = Math.sin(a.phase) * amp;
-        legs[1].rotation.x = -Math.sin(a.phase) * amp;
-        legs[2].rotation.x = -Math.sin(a.phase) * amp;
-        legs[3].rotation.x = Math.sin(a.phase) * amp;
+      // Анимация бега/шага (скелетная для .glb или процедурная для фоллбэка)
+      if (a.glbMixer) {
+        const isFast = speed > spec.walkSpeed + 0.9;
+        const target = isFast ? a.glbActions.run : a.glbActions.walk;
+        if (target && a.glbCurrent !== target) {
+          target.reset().play();
+          if (a.glbCurrent) a.glbCurrent.crossFadeTo(target, 0.2, false);
+          a.glbCurrent = target;
+        }
+        a.glbMixer.update(dt * (isFast ? 1.15 : 0.95));
+      } else {
+        a.phase += dt * (4 + speed * 2.3);
+        const legs = a.mesh.userData.legs;
+        if (legs && legs.length === 4) {
+          const amp = speed > spec.walkSpeed + 1 ? 0.65 : 0.32;
+          legs[0].rotation.x = Math.sin(a.phase) * amp;
+          legs[1].rotation.x = -Math.sin(a.phase) * amp;
+          legs[2].rotation.x = -Math.sin(a.phase) * amp;
+          legs[3].rotation.x = Math.sin(a.phase) * amp;
+        }
       }
 
       // Полоска HP над раненым/отравленным зверем
@@ -833,5 +886,6 @@ function captureAnimal(a) {
     checkArrowHit,
     update,
     captureAnimal,
+    applyGlbModels,
   };
 }

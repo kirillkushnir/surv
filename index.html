@@ -14,15 +14,13 @@
         "three": "./js/lib/three.module.js"
       }
     }
-  </script>    {
-      "imports": {
-        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
-      }
-    }
   </script>
 </head>
 <body>
-  <canvas id="game-canvas"></canvas>
+ <canvas id="game-canvas"></canvas>
+  <div id="atmo-vignette"></div>
+  <canvas id="rain-lens"></canvas>
+  <div id="fps-pill" class="pill hidden">60 FPS</div>
 
   <!-- Экран предзагрузки и компиляции шейдеров -->
   <div id="boot-loader">
@@ -50,6 +48,7 @@
     </div>
         <!-- Кнопки поворота камеры -->
 <div class="cam-controls">
+      <button id="btn-cam-mode" class="cam-btn" style="font-size:11px;font-weight:700;" title="Переключить камеру (V)">3-е</button>
       <button id="btn-rot-left" class="cam-btn" title="Повернуть камеру (Q)">⟲</button>
       <button id="btn-rot-right" class="cam-btn" title="Повернуть камеру (E)">⟳</button>
       <button id="btn-pause" class="cam-btn" title="Пауза (Esc)">⏸</button>
@@ -80,6 +79,22 @@
   <!-- Вспышка экрана при укусе / уроне -->
   <div id="damage-flash"></div>
 
+
+  <!-- Компас сверху по центру -->
+  <div id="compass-bar">
+    <canvas id="compass-canvas" width="220" height="26"></canvas>
+  </div>
+
+  <!-- Миникарта памяти (тап — открыть на весь экран) -->
+  <div id="minimap-wrap" title="Открыть карту">
+    <canvas id="minimap-canvas" width="116" height="116"></canvas>
+  </div>
+
+  <!-- Полноэкранная карта памяти -->
+  <div id="fullmap-overlay" class="radial-overlay hidden"></div>
+
+  <!-- Лента уведомлений -->
+  <div id="toast-box"></div>
   <!-- Лента уведомлений -->
   <div id="toast-box"></div>
 <!-- Кнопка бега над джойстиком -->
@@ -90,6 +105,8 @@
   </div>
 <!-- Панель рук (левая/правая) и кнопка выстрела из лука -->
 <div id="hands-hud">
+    <button id="btn-pickup" class="pickup-btn hidden">Подобрать</button>
+    <button id="btn-drop-pack" class="drop-pack-btn hidden">Снять рюкзак</button>
     <button id="btn-attack" class="attack-btn hidden">Удар</button>
     <button id="btn-shoot" class="shoot-btn hidden">Выстрел (0)</button>
     <button id="btn-torch" class="torch-btn hidden">Зажечь факел</button>

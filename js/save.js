@@ -5,6 +5,8 @@ export function createSaveSystem(ctx) {
     state,
     world,
     traps,
+    packStash = null,
+    navigation = null,
     playerMesh,
     showToast,
     syncPlayerVisuals,
@@ -165,6 +167,8 @@ export function createSaveSystem(ctx) {
         shelters,
         pickups,
         traps: savedTraps,
+        droppedPacks: packStash ? packStash.serialize() : [],
+        navMap: navigation ? navigation.serialize() : null,
       },
     };
 
@@ -268,6 +272,12 @@ export function createSaveSystem(ctx) {
     for (const tr of w.traps || []) {
       if (traps.restoreTrap) traps.restoreTrap(tr);
     }
+    if (packStash && Array.isArray(w.droppedPacks)) {
+      packStash.restore(w.droppedPacks);
+    }
+    if (navigation && w.navMap) {
+      navigation.restore(w.navMap);
+    }
 
     const py = world.getHeightAt(state.x, state.z);
     playerMesh.position.set(state.x, py, state.z);
@@ -288,5 +298,35 @@ export function createSaveSystem(ctx) {
     }
   }
 
-  return { hasSave, getSaveSummary, save, load, clearSave, update };
+  function exportCode() {
+    save(true);
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return null;
+      return btoa(unescape(encodeURIComponent(raw)));
+    } catch {
+      return null;
+    }
+  }
+
+  function importCode(code) {
+    try {
+      const clean = String(code || '').trim();
+      const json = decodeURIComponent(escape(atob(clean)));
+      const parsed = JSON.parse(json);
+      if (!parsed || parsed.v !== 1 || !parsed.state) {
+        showToast('Неверный код сохранения');
+        return false;
+      }
+      localStorage.setItem(SAVE_KEY, json);
+      load();
+      showToast('Сохранение восстановлено из кода!');
+      return true;
+    } catch {
+      showToast('Не удалось прочитать код сохранения');
+      return false;
+    }
+  }
+
+  return { hasSave, getSaveSummary, save, load, clearSave, update, exportCode, importCode };
 }

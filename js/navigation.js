@@ -1,0 +1,459 @@
+import { getSoilAt, getPondFactor } from './world.js';
+
+const CELL_SIZE = 6; // размер одной клетки памяти в метрах
+const REVEAL_RADIUS = 17; // радиус обзора вокруг персонажа
+
+function hash2(x, z) {
+  let n = (Math.imul(x, 374761393) + Math.imul(z, 668265263)) | 0;
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+function wrapAngle(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+const CARDINALS = [
+  { deg: 0, lbl: 'С', major: true },
+  { deg: 45, lbl: 'СВ', major: false },
+  { deg: 90, lbl: 'В', major: true },
+  { deg: 135, lbl: 'ЮВ', major: false },
+  { deg: 180, lbl: 'Ю', major: true },
+  { deg: 225, lbl: 'ЮЗ', major: false },
+  { deg: 270, lbl: 'З', major: true },
+  { deg: 315, lbl: 'СЗ', major: false },
+];
+
+const SOIL_FRESH_COLORS = {
+  water: [44, 114, 134],
+  sand: [184, 163, 116],
+  clay: [138, 98, 68],
+  rocky: [112, 118, 110],
+  loam: [76, 108, 62],
+};
+
+const SOIL_FADED_COLORS = {
+  water: [56, 86, 94],
+  sand: [122, 114, 92],
+  clay: [96, 82, 68],
+  rocky: [88, 90, 86],
+  loam: [64, 76, 58],
+};
+
+export function createNavigationSystem({ state, world, packStash, getCameraYaw }) {
+  const half = world.WORLD_SIZE / 2;
+  const gridDim = Math.ceil(world.WORLD_SIZE / CELL_SIZE);
+
+  // visited: Map<cellIndex, { gx, gz, wx, wz, soil, seenAt, jitterX, jitterZ }>
+  const visited = new Map();
+
+  const compassCanvas = document.getElementById('compass-canvas');
+  const compassCtx = compassCanvas ? compassCanvas.getContext('2d') : null;
+
+  const miniWrap = document.getElementById('minimap-wrap');
+  const miniCanvas = document.getElementById('minimap-canvas');
+  const miniCtx = miniCanvas ? miniCanvas.getContext('2d') : null;
+
+  const fullOverlay = document.getElementById('fullmap-overlay');
+  let fullCanvas = null;
+  let fullCtx = null;
+  let fullOpen = false;
+
+  let drawTimer = 0;
+
+  function getTotalDays() {
+    return (state.day - 1) + state.timeMinutes / 1440;
+  }
+
+  function cellKey(gx, gz) {
+    return gz * gridDim + gx;
+  }
+
+  function worldToGrid(wx, wz) {
+    return {
+      gx: Math.max(0, Math.min(gridDim - 1, Math.floor((wx + half) / CELL_SIZE))),
+      gz: Math.max(0, Math.min(gridDim - 1, Math.floor((wz + half) / CELL_SIZE))),
+    };
+  }
+
+  function sampleCellTerrain(gx, gz) {
+    const wx = -half + (gx + 0.5) * CELL_SIZE;
+    const wz = -half + (gz + 0.5) * CELL_SIZE;
+    const isWater = getPondFactor(wx, wz) < 8.4;
+    const soil = isWater ? 'water' : getSoilAt(wx, wz).id;
+    const jx = (hash2(gx, gz) - 0.5) * 9.5;
+    const jz = (hash2(gx + 97, gz - 53) - 0.5) * 9.5;
+    return { gx, gz, wx, wz, soil, jitterX: jx, jitterZ: jz };
+  }
+
+  function revealAround(px, pz) {
+    const nowDays = getTotalDays();
+    const rCells = Math.ceil(REVEAL_RADIUS / CELL_SIZE);
+    const center = worldToGrid(px, pz);
+
+    for (let dz = -rCells; dz <= rCells; dz++) {
+      const gz = center.gz + dz;
+      if (gz < 0 || gz >= gridDim) continue;
+      for (let dx = -rCells; dx <= rCells; dx++) {
+        const gx = center.gx + dx;
+        if (gx < 0 || gx >= gridDim) continue;
+
+        const wx = -half + (gx + 0.5) * CELL_SIZE;
+        const wz = -half + (gz + 0.5) * CELL_SIZE;
+        if (Math.hypot(wx - px, wz - pz) > REVEAL_RADIUS) continue;
+
+        const k = cellKey(gx, gz);
+        let entry = visited.get(k);
+        if (!entry) {
+          entry = { ...sampleCellTerrain(gx, gz), seenAt: nowDays };
+          visited.set(k, entry);
+        } else {
+          entry.seenAt = nowDays;
+        }
+      }
+    }
+  }
+
+  function getCellClarity(cell, nowDays, slowDecay = false) {
+    const age = Math.max(0, nowDays - cell.seenAt);
+    const grace = slowDecay ? 3.2 : 1.1; // первые ~1.1 дня (для лагеря 3.2 дня) память 100% чёткая
+    const fadeSpan = slowDecay ? 6.5 : 3.2;
+    if (age <= grace) return 1.0;
+    return Math.max(0.16, 1.0 - (age - grace) / fadeSpan);
+  }
+
+  function getCameraBearing() {
+    const yaw = getCameraYaw();
+    const fwdX = -Math.sin(yaw);
+    const fwdZ = -Math.cos(yaw);
+    return Math.atan2(fwdX, -fwdZ); // 0 = Север (-Z), +PI/2 = Восток (+X)
+  }
+
+  // === ОТРИСОВКА КОМПАСА ===
+  function drawCompass() {
+    if (!compassCtx || !compassCanvas) return;
+    const w = compassCanvas.width;
+    const h = compassCanvas.height;
+    const c = compassCtx;
+    c.clearRect(0, 0, w, h);
+
+    const bearing = getCameraBearing();
+    const halfSpanRad = (78 * Math.PI) / 180; // видимое окно ±78°
+
+    // Деления шкалы каждые 15°
+    c.strokeStyle = 'rgba(242, 244, 240, 0.28)';
+    c.lineWidth = 1;
+    for (let deg = 0; deg < 360; deg += 15) {
+      const diff = wrapAngle((deg * Math.PI) / 180 - bearing);
+      if (Math.abs(diff) > halfSpanRad) continue;
+      const x = w * 0.5 + (diff / halfSpanRad) * (w * 0.46);
+      const tickH = deg % 45 === 0 ? 7 : 4;
+      c.beginPath();
+      c.moveTo(x, h - tickH);
+      c.lineTo(x, h);
+      c.stroke();
+    }
+
+    // Стороны света
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    for (const pt of CARDINALS) {
+      const diff = wrapAngle((pt.deg * Math.PI) / 180 - bearing);
+      if (Math.abs(diff) > halfSpanRad) continue;
+      const x = w * 0.5 + (diff / halfSpanRad) * (w * 0.46);
+      c.font = pt.major ? '700 12px sans-serif' : '600 10px sans-serif';
+      c.fillStyle = pt.deg === 0 ? '#f0866c' : pt.major ? '#f2f4f0' : 'rgba(242, 244, 240, 0.65)';
+      c.fillText(pt.lbl, x, h * 0.44);
+    }
+
+    // Метки костров, шалашей и оставленных рюкзаков на компасе
+    const markers = [];
+    for (const f of world.campfires) {
+      markers.push({ x: f.x, z: f.z, color: f.fuel > 0 ? '#ff9d3b' : '#b89f82', r: 3.4 });
+    }
+    for (const obj of world.interactables) {
+      if (obj.kind === 'shelter') markers.push({ x: obj.x, z: obj.z, color: '#9de072', r: 3.4 });
+      else if (obj.kind === 'tree' && obj.hasNotch) {
+        markers.push({ x: obj.x, z: obj.z, color: '#ebd27f', r: 2.4 });
+      }
+    }
+    if (packStash && packStash.droppedPacks) {
+      for (const p of packStash.droppedPacks) {
+        markers.push({ x: p.x, z: p.z, color: '#f56e5b', r: 4.0 });
+      }
+    }
+
+    for (const m of markers) {
+      const dist = Math.hypot(m.x - state.x, m.z - state.z);
+      if (dist < 2.2) continue;
+      const targetBearing = Math.atan2(m.x - state.x, -(m.z - state.z));
+      const diff = wrapAngle(targetBearing - bearing);
+      if (Math.abs(diff) > halfSpanRad) continue;
+      const x = w * 0.5 + (diff / halfSpanRad) * (w * 0.46);
+      c.fillStyle = m.color;
+      c.beginPath();
+      c.arc(x, 6, m.r, 0, Math.PI * 2);
+      c.fill();
+    }
+
+    // Центральный треугольник-указатель
+    c.fillStyle = '#d4f0be';
+    c.beginPath();
+    c.moveTo(w * 0.5, h - 1);
+    c.lineTo(w * 0.5 - 4, h - 7);
+    c.lineTo(w * 0.5 + 4, h - 7);
+    c.closePath();
+    c.fill();
+  }
+
+  // === ОТРИСОВКА КАРТЫ (МИНИ И ПОЛНОЭКРАННАЯ) С ЭФФЕКТОМ ЗАБЫВАНИЯ ===
+  function drawMap(ctx, size, viewRadius, isFull = false) {
+    const nowDays = getTotalDays();
+    ctx.clearRect(0, 0, size, size);
+
+    // Фон тумана войны (неизведанная территория)
+    ctx.fillStyle = '#141b17';
+    ctx.fillRect(0, 0, size, size);
+
+    const cx = isFull ? 0 : state.x;
+    const cz = isFull ? 0 : state.z;
+    const scale = isFull ? size / world.WORLD_SIZE : size / (viewRadius * 2);
+
+    const toScreenX = (wx) => size * 0.5 + (wx - cx) * scale;
+    const toScreenY = (wz) => size * 0.5 + (wz - cz) * scale;
+
+    const cellPx = Math.ceil(CELL_SIZE * scale) + 0.8;
+
+    // 1. Рисуем исследованные клетки
+    for (const cell of visited.values()) {
+      const sx = toScreenX(cell.wx);
+      const sy = toScreenY(cell.wz);
+      if (sx < -cellPx || sx > size + cellPx || sy < -cellPx || sy > size + cellPx) continue;
+
+      const clarity = getCellClarity(cell, nowDays, false);
+      const fresh = SOIL_FRESH_COLORS[cell.soil] || SOIL_FRESH_COLORS.loam;
+      const faded = SOIL_FADED_COLORS[cell.soil] || SOIL_FADED_COLORS.loam;
+
+      const r = Math.round(faded[0] + (fresh[0] - faded[0]) * clarity);
+      const g = Math.round(faded[1] + (fresh[1] - faded[1]) * clarity);
+      const b = Math.round(faded[2] + (fresh[2] - faded[2]) * clarity);
+
+      // Чем хуже память, тем более расплывчатое и смещённое «пятно»
+      const blurShift = (1 - clarity) * 0.45;
+      const ox = cell.jitterX * blurShift * scale;
+      const oy = cell.jitterZ * blurShift * scale;
+      const expand = (1 - clarity) * 2.2;
+
+      ctx.fillStyle = `rgba(${r},${g},${b},${(0.32 + clarity * 0.68).toFixed(2)})`;
+      ctx.fillRect(
+        sx - cellPx * 0.5 + ox - expand * 0.5,
+        sy - cellPx * 0.5 + oy - expand * 0.5,
+        cellPx + expand,
+        cellPx + expand
+      );
+    }
+
+    // 2. Рисуем ориентиры на открытых клетках (с забыванием точности!)
+    const drawLandmark = (wx, wz, color, rPx, slowDecay, labelIfFoggy = false) => {
+      const { gx, gz } = worldToGrid(wx, wz);
+      const cell = visited.get(cellKey(gx, gz));
+      if (!cell) return;
+
+      const clarity = getCellClarity(cell, nowDays, slowDecay);
+      const drift = (1 - clarity); // 0 = точно, >0.4 = начинает «плавать» по памяти
+      const jx = (hash2(Math.round(wx * 3), Math.round(wz * 3)) - 0.5) * 14 * drift;
+      const jz = (hash2(Math.round(wx * 3) + 41, Math.round(wz * 3) - 19) - 0.5) * 14 * drift;
+
+      const sx = toScreenX(wx + jx);
+      const sy = toScreenY(wz + jz);
+      if (sx < -12 || sx > size + 12 || sy < -12 || sy > size + 12) return;
+
+      if (clarity > 0.55) {
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.5 + clarity * 0.5;
+        ctx.beginPath();
+        ctx.arc(sx, sy, rPx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      } else {
+        // Нечёткая память: мягкое размытое пятно и знак «?» («где-то тут было...»)
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.22 + clarity * 0.25;
+        ctx.beginPath();
+        ctx.arc(sx, sy, rPx * 2.1, 0, Math.PI * 2);
+        ctx.fill();
+        if (labelIfFoggy || isFull) {
+          ctx.globalAlpha = 0.58;
+          ctx.fillStyle = '#e7e4d3';
+          ctx.font = 'bold 9px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('?', sx, sy);
+        }
+        ctx.globalAlpha = 1;
+      }
+    };
+
+    for (let i = 0; i < world.interactables.length; i++) {
+      const it = world.interactables[i];
+      if (it.kind === 'rock') {
+        drawLandmark(it.x, it.z, '#bfc4bf', isFull ? 2.4 : 2.1, false, false);
+      } else if (it.kind === 'bush' && it.berriesLeft > 0) {
+        drawLandmark(it.x, it.z, it.bushType === 'strawberry' ? '#e3645b' : '#8d68b8', isFull ? 2.2 : 1.9, false, false);
+      } else if (it.kind === 'tree' && it.hasNotch) {
+        drawLandmark(it.x, it.z, '#f0d678', isFull ? 3.2 : 2.8, true, true);
+      } else if (it.kind === 'shelter') {
+        drawLandmark(it.x, it.z, '#8ee667', isFull ? 4.4 : 3.8, true, true);
+      }
+    }
+
+    for (const f of world.campfires) {
+      drawLandmark(f.x, f.z, f.fuel > 0 ? '#ff9933' : '#b89b78', isFull ? 4.4 : 3.8, true, true);
+    }
+
+    if (packStash && packStash.droppedPacks) {
+      for (const p of packStash.droppedPacks) {
+        drawLandmark(p.x, p.z, '#ff6454', isFull ? 5.0 : 4.2, true, true);
+      }
+    }
+
+    // 3. Позиция и направление взгляда игрока
+    const px = toScreenX(state.x);
+    const py = toScreenY(state.z);
+    const bear = getCameraBearing();
+
+    // Конус взгляда
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(bear);
+    ctx.fillStyle = 'rgba(218, 245, 198, 0.24)';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, isFull ? 18 : 16, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55);
+    ctx.closePath();
+    ctx.fill();
+
+    // Стрелка игрока
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#182419';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, -6);
+    ctx.lineTo(4.2, 4.5);
+    ctx.lineTo(0, 2.2);
+    ctx.lineTo(-4.2, 4.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+
+    // Подпись «С» (Север) вверху карты
+    ctx.fillStyle = 'rgba(240, 134, 108, 0.9)';
+    ctx.font = '700 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('С', size * 0.5, 11);
+  }
+
+  // === БОЛЬШАЯ КАРТА ПО ТАПУ ===
+  function openFullMap() {
+    if (!fullOverlay) return;
+    fullOpen = true;
+    fullOverlay.innerHTML = `
+      <div class="radial-card map-modal-card">
+        <div class="radial-top">
+          <div>
+            <div class="panel-title">Карта памяти</div>
+            <div class="panel-sub">Открывается по мере ходьбы · Старые места со временем тускнеют</div>
+          </div>
+          <button id="map-close" class="icon-btn">✕</button>
+        </div>
+        <div class="fullmap-wrap">
+          <canvas id="fullmap-canvas" width="280" height="280"></canvas>
+        </div>
+        <div class="map-legend">
+          <span><i style="background:#ff9933"></i>Костёр</span>
+          <span><i style="background:#8ee667"></i>Шалаш</span>
+          <span><i style="background:#ff6454"></i>Рюкзак</span>
+          <span><i style="background:#f0d678"></i>Зарубка</span>
+          <span><i style="background:#bfc4bf"></i>Камни</span>
+          <span><b>?</b> — подзабыто</span>
+        </div>
+      </div>
+    `;
+    fullOverlay.classList.remove('hidden');
+    fullCanvas = fullOverlay.querySelector('#fullmap-canvas');
+    fullCtx = fullCanvas ? fullCanvas.getContext('2d') : null;
+    fullOverlay.querySelector('#map-close').onclick = closeFullMap;
+    fullOverlay.onclick = (e) => {
+      if (e.target === fullOverlay) closeFullMap();
+    };
+    if (fullCtx) drawMap(fullCtx, fullCanvas.width, world.WORLD_SIZE * 0.5, true);
+  }
+
+  function closeFullMap() {
+    fullOpen = false;
+    if (fullOverlay) {
+      fullOverlay.classList.add('hidden');
+      fullOverlay.innerHTML = '';
+    }
+    fullCanvas = null;
+    fullCtx = null;
+  }
+
+  if (miniWrap) {
+    miniWrap.onclick = (e) => {
+      e.stopPropagation();
+      if (fullOpen) closeFullMap();
+      else openFullMap();
+    };
+  }
+
+  function update(dt) {
+    revealAround(state.x, state.z);
+    drawCompass();
+
+    drawTimer -= dt;
+    if (drawTimer <= 0) {
+      drawTimer = 0.25;
+      if (miniCtx && miniCanvas) {
+        drawMap(miniCtx, miniCanvas.width, 46, false);
+      }
+      if (fullOpen && fullCtx && fullCanvas) {
+        drawMap(fullCtx, fullCanvas.width, world.WORLD_SIZE * 0.5, true);
+      }
+    }
+  }
+
+  function serialize() {
+    const cells = [];
+    for (const [k, c] of visited.entries()) {
+      cells.push([k, Math.round(c.seenAt * 100) / 100]);
+    }
+    return { gridDim, cells };
+  }
+
+  function restore(data) {
+    visited.clear();
+    if (!data || !Array.isArray(data.cells)) return;
+    if (data.gridDim && data.gridDim !== gridDim) return;
+    for (const [k, seenAt] of data.cells) {
+      const gz = Math.floor(k / gridDim);
+      const gx = k - gz * gridDim;
+      if (gx < 0 || gx >= gridDim || gz < 0 || gz >= gridDim) continue;
+      visited.set(k, { ...sampleCellTerrain(gx, gz), seenAt });
+    }
+  }
+
+  revealAround(state.x, state.z);
+
+  return {
+    update,
+    openFullMap,
+    closeFullMap,
+    isOpen: () => fullOpen,
+    serialize,
+    restore,
+  };
+}

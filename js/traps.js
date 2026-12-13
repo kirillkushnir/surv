@@ -376,6 +376,7 @@ function restoreTrap(saved) {
   return {
     traps,
     digTrap,
+    restoreTrap,
     interactWithTrap,
     update,
   };

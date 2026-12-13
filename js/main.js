@@ -15,6 +15,15 @@ import { createRadialCraftUI } from './radialCraft.js';
 import { createSleepSystem } from './sleep.js';
 import { createWeatherSystem } from './weather.js';
 import { runGraphicsPreload } from './graphics.js';
+import { createGraphicsConfig } from './graphicsConfig.js';
+import { createVisualsSystem } from './visuals.js';
+import { createAssetLoader } from './assetLoader.js';
+import {
+  createPackStashSystem,
+  HUNGER_WEAK_THRESHOLD,
+  THIRST_NO_SPRINT_THRESHOLD,
+} from './packStash.js';
+import { createNavigationSystem } from './navigation.js';
 import { createPlayerAnimator } from './animations.js';
 import { createClimbSystem } from './climbing.js';
 import { createWildlifeSystem } from './wildlife.js';
@@ -30,7 +39,11 @@ import { createSaveSystem } from './save.js';
 
 // === 1. СЦЕНА, РЕНДЕР И КАМЕРА ===
 const canvas = document.getElementById('game-canvas');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+const renderer = new THREE.WebGLRenderer({
+  canvas,
+  antialias: true,
+  powerPreference: 'high-performance',
+});
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
@@ -44,31 +57,37 @@ scene.fog = new THREE.FogExp2(0x8fa89b, 0.012);
 
 let camera;
 let cameraYaw = Math.PI / 4;
-const CAM_DIST = 25;
-const CAM_HEIGHT = 22;
+let camMode = 'third'; // 'third' (от 3-го лица) | 'top' (высокий перспективный обзор)
+let camPitch = 0.27;
+let camDist = 5.6;
 
 function setupCamera() {
   const aspect = window.innerWidth / window.innerHeight;
-  const frustum = aspect < 1 ? 21 : 16;
-  camera = new THREE.OrthographicCamera(
-    (-frustum * aspect) / 2,
-    (frustum * aspect) / 2,
-    frustum / 2,
-    -frustum / 2,
-    -40,
-    120
-  );
+  camera = new THREE.PerspectiveCamera(aspect < 1 ? 64 : 56, aspect, 0.15, 320);
 }
 setupCamera();
+
+function positionCamera(targetX, targetY, targetZ, distOverride = null, pitchOverride = null) {
+  const isThird = camMode === 'third';
+  const pitch = pitchOverride !== null ? pitchOverride : isThird ? camPitch : 0.78;
+  const dist = distOverride !== null ? distOverride : isThird ? camDist : 19.5;
+  const hDist = Math.cos(pitch) * dist;
+  const vDist = Math.sin(pitch) * dist;
+
+  const cx = targetX + Math.sin(cameraYaw) * hDist;
+  const cz = targetZ + Math.cos(cameraYaw) * hDist;
+  const groundAtCam = world.getHeightAt(cx, cz);
+  const cy = Math.max(groundAtCam + 0.55, targetY + vDist);
+
+  camera.position.set(cx, cy, cz);
+  camera.lookAt(targetX, targetY, targetZ);
+}
 
 window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
   const aspect = window.innerWidth / window.innerHeight;
-  const frustum = aspect < 1 ? 21 : 16;
-  camera.left = (-frustum * aspect) / 2;
-  camera.right = (frustum * aspect) / 2;
-  camera.top = frustum / 2;
-  camera.bottom = -frustum / 2;
+  camera.fov = aspect < 1 ? 64 : 56;
+  camera.aspect = aspect;
   camera.updateProjectionMatrix();
 });
 
@@ -96,6 +115,8 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('button')) audio.playSfx('click');
 });
 const world = createWorld(scene);
+const gfx = createGraphicsConfig({ renderer, scene, sunLight });
+const visuals = createVisualsSystem({ renderer, scene, camera, world, sunLight, hemiLight, gfx });
 
 
 function createPlayerMesh() {
@@ -780,15 +801,25 @@ if (!existing && !fromHand && !hasAnyPack()) {
   syncPlayerVisuals();
 }
 
-function placeToolIntoBestSlot(tool) {
+function placeToolIntoBestSlot(tool, dropIfFull = true) {
   const freeHand = getFreeHandSlot();
   const beltCount = getToolsInSlot('belt').length;
   const shoulderCount = getToolsInSlot('shoulder').length;
   const bowBackCount = getToolsInSlot('bow_back').length;
   const totalRes = getTotalResources();
- const canTakeHand =
+  const canTakeHand =
     !!freeHand &&
     (hasAnyPack() || totalRes <= Math.max(0, 2 - (getHandTools().length + 1)) * 2);
+
+  function handleNoSpace(msg) {
+    if (dropIfFull) {
+      dropNearPlayer({ itemType: 'tool', tool });
+      showToast(`${msg} — ${tool.name} положен на землю`);
+    } else {
+      showToast(`${msg} — освободи руку, пояс или лямку`);
+    }
+    return false;
+  }
 
   if (tool.toolType === 'bow') {
     if (bowBackCount < 1) {
@@ -798,9 +829,7 @@ function placeToolIntoBestSlot(tool) {
       tool.slot = freeHand;
       state.tools.push(tool);
     } else {
-      dropNearPlayer({ itemType: 'tool', tool });
-      showToast(`Слоты заняты — ${tool.name} положен на землю`);
-      return false;
+      return handleNoSpace('Слоты заняты');
     }
     updateInventoryBadge();
     syncPlayerVisuals();
@@ -818,9 +847,7 @@ function placeToolIntoBestSlot(tool) {
       tool.slot = freeHand;
       state.tools.push(tool);
     } else {
-      dropNearPlayer({ itemType: 'tool', tool });
-      showToast(`Руки заняты — ${tool.name} положен на землю`);
-      return false;
+      return handleNoSpace('Нет места');
     }
     updateInventoryBadge();
     syncPlayerVisuals();
@@ -836,13 +863,11 @@ function placeToolIntoBestSlot(tool) {
   } else if (state.hasSling && shoulderCount < 2) {
     tool.slot = 'shoulder';
     state.tools.push(tool);
-} else if (hasAnyPack() && PACK_TOOLS.has(tool.toolType)) {
+  } else if (hasAnyPack() && PACK_TOOLS.has(tool.toolType)) {
     tool.slot = 'pack';
     state.tools.push(tool);
   } else {
-    dropNearPlayer({ itemType: 'tool', tool });
-    showToast(`Нет свободного места — ${tool.name} положен на землю`);
-    return false;
+    return handleNoSpace('Нет свободного места');
   }
 
   updateInventoryBadge();
@@ -976,6 +1001,8 @@ const btnTorch = document.getElementById('btn-torch');
 const btnDrink = document.getElementById('btn-drink');
 const btnSprint = document.getElementById('btn-sprint');
 const btnAttack = document.getElementById('btn-attack');
+const btnPickup = document.getElementById('btn-pickup');
+const btnDropPack = document.getElementById('btn-drop-pack');
 
 function hasBurningCampfireNearby(radius = 3.8) {
   return world.campfires.some(
@@ -1311,8 +1338,16 @@ btnDrink.onclick = () => {
 };
 
 btnSprint.onclick = () => {
-  if (!state.sprinting && state.stats.stamina < 12) {
-    return showToast('Слишком мало сил для бега');
+  if (!state.sprinting) {
+    if (state.stats.thirst <= THIRST_NO_SPRINT_THRESHOLD) {
+      return showToast('Обезвоживание — нет сил бежать, нужно попить');
+    }
+    if (state.stats.hunger <= HUNGER_WEAK_THRESHOLD && hasAnyPack()) {
+      return showToast('Слабость от голода — поешь или сними рюкзак');
+    }
+    if (state.stats.stamina < 12) {
+      return showToast('Слишком мало сил для бега');
+    }
   }
   state.sprinting = !state.sprinting;
   btnSprint.classList.toggle('active', state.sprinting);
@@ -1372,6 +1407,7 @@ function closeAllPanels() {
   actionMenu.classList.add('hidden');
   invPanel.classList.add('hidden');
   craftPanel.classList.add('hidden');
+  if (typeof navigation !== 'undefined') navigation.closeFullMap();
 }
 
 function updateInventoryBadge() {
@@ -1525,10 +1561,74 @@ const traps = createTrapSystem({
   onCaptureAnimal: (a) => fauna.captureAnimal(a),
 });
 
+const packStash = createPackStashSystem({
+  scene,
+  world,
+  state,
+  EDIBLE_ITEMS,
+  hasAnyPack,
+  getTotalResources,
+  getResourceCapacity,
+  addItem,
+  eatItem,
+  drinkFromVessel,
+  placeToolIntoBestSlot,
+  updateInventoryBadge,
+  syncPlayerVisuals,
+  openActionMenu,
+  showToast,
+  playerAnim,
+});
+
+if (btnDropPack) {
+  btnDropPack.onclick = () => {
+    if (climbing.isClimbing() || sleepSys.isSleeping()) return;
+    packStash.dropBackpack();
+  };
+}
+
+if (btnPickup) {
+  btnPickup.onclick = () => {
+    if (climbing.isClimbing() || sleepSys.isSleeping()) return;
+    let best = null;
+    let bestD = 2.9;
+    for (const p of world.pickups) {
+      const d = Math.hypot(p.x - state.x, p.z - state.z);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    if (best) {
+      interactWithPickup(best);
+      return;
+    }
+    let bestPack = null;
+    let bestPackD = 2.9;
+    for (const dp of packStash.droppedPacks) {
+      const d = Math.hypot(dp.x - state.x, dp.z - state.z);
+      if (d < bestPackD) {
+        bestPackD = d;
+        bestPack = dp;
+      }
+    }
+    if (bestPack) packStash.interactWithDroppedPack(bestPack);
+  };
+}
+
+const navigation = createNavigationSystem({
+  state,
+  world,
+  packStash,
+  getCameraYaw: () => cameraYaw,
+});
+
 const saveSys = createSaveSystem({
   state,
   world,
   traps,
+  packStash,
+  navigation,
   playerMesh,
   showToast,
   syncPlayerVisuals,
@@ -1540,8 +1640,11 @@ const saveSys = createSaveSystem({
 const menus = createMenuSystem({
   overlayEl: document.getElementById('menu-overlay'),
   audio,
+  gfx,
   hasSave: () => saveSys.hasSave(),
   getSaveSummary: () => saveSys.getSaveSummary(),
+  onExportSave: () => saveSys.exportCode(),
+  onImportSave: (code) => saveSys.importCode(code),
   onContinue: () => {
     saveSys.load();
     showToast('Сохранение загружено');
@@ -1766,6 +1869,14 @@ document.getElementById('btn-rest').onclick = () => {
 document.getElementById('btn-rot-left').onclick = () => (cameraYaw -= Math.PI / 4);
 document.getElementById('btn-rot-right').onclick = () => (cameraYaw += Math.PI / 4);
 
+const btnCamMode = document.getElementById('btn-cam-mode');
+function toggleCamMode() {
+  camMode = camMode === 'third' ? 'top' : 'third';
+  if (btnCamMode) btnCamMode.textContent = camMode === 'third' ? '3-е' : 'Вид';
+  showToast(camMode === 'third' ? 'Камера: от 3-го лица (свайп вверх/вниз меняет угол)' : 'Камера: высокий обзор');
+}
+if (btnCamMode) btnCamMode.onclick = toggleCamMode;
+
 // === 6. РЫБАЛКА (вынесена в js/fishing.js) ===
 function startFishing(rod) { fishingSys.start(rod); }
 function cancelFishing() { fishingSys.cancel(); }
@@ -1964,7 +2075,7 @@ function interactWithRock(rock) {
 function interactWithPickup(pickup) {
   playerAnim.play('gather');
   if (pickup.itemType === 'tool') {
-    const ok = placeToolIntoBestSlot(pickup.tool);
+    const ok = placeToolIntoBestSlot(pickup.tool, false);
     if (ok) {
       world.removePickup(pickup);
       showToast(`Подобрано: ${pickup.tool.name}`);
@@ -2441,6 +2552,7 @@ const keys = {};
 window.addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (e.code === 'KeyP' && !e.repeat && !menus.isOpen()) weather.cycleWeather();
+  if (e.code === 'KeyV' && !e.repeat && !menus.isOpen()) toggleCamMode();
   if (e.code === 'Escape' && !e.repeat && !sleepSys.isSleeping() && !craftMinigame.isActive()) {
     closeAllPanels();
     menus.togglePause();
@@ -2450,7 +2562,8 @@ window.addEventListener('keyup', (e) => (keys[e.code] = false));
 
 const joyPad = document.getElementById('joy-pad');
 const joyThumb = document.getElementById('joy-thumb');
-const joy = { active: false, pointerId: null, dx: 0, dy: 0 };
+
+const joy = { active: false, pointerId: null, dx: 0, dy: 0, sprint: false };
 
 function updateJoyFromPointer(e) {
   const rect = joyPad.getBoundingClientRect();
@@ -2459,12 +2572,15 @@ function updateJoyFromPointer(e) {
   const rawX = e.clientX - cx;
   const rawY = e.clientY - cy;
   const dist = Math.hypot(rawX, rawY);
-  const maxR = 38;
+  const maxR = Math.min(rect.width, rect.height) * 0.4;
   const clamped = Math.min(dist, maxR);
   const angle = Math.atan2(rawY, rawX);
 
   joy.dx = dist > 4 ? (Math.cos(angle) * clamped) / maxR : 0;
   joy.dy = dist > 4 ? (Math.sin(angle) * clamped) / maxR : 0;
+  // Довёл палец до края круга — бег включается автоматически!
+  joy.sprint = dist >= maxR * 0.94;
+  joyPad.classList.toggle('sprinting', joy.sprint);
   joyThumb.style.transform = `translate(${joy.dx * maxR}px, ${joy.dy * maxR}px)`;
 }
 
@@ -2488,20 +2604,23 @@ function releaseJoy(e) {
   joy.pointerId = null;
   joy.dx = 0;
   joy.dy = 0;
+  joy.sprint = false;
+  joyPad.classList.remove('sprinting');
   joyThumb.style.transform = 'translate(0, 0)';
 }
 joyPad.addEventListener('pointerup', releaseJoy);
 joyPad.addEventListener('pointercancel', releaseJoy);
 
-const camDrag = { active: false, pointerId: null, startX: 0, startY: 0, lastX: 0, dragged: false };
-const raycaster = new THREE.Raycaster();
+const camDrag = { active: false, pointerId: null, startX: 0, startY: 0, lastX: 0, lastY: 0, dragged: false };const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 
 function handleNearbyObjectTap(clientX, clientY) {
-if (state.fishing || sleepSys.isSleeping()) return;
-  pointer.x = (clientX / window.innerWidth) * 2 - 1;
-  pointer.y = -(clientY / window.innerHeight) * 2 + 1;
+  if (state.fishing || sleepSys.isSleeping()) return;
+  const rect = canvas.getBoundingClientRect();
+  pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointer, camera);
+
   const handBow = getHandBow();
   if (handBow) {
     const shootMeshes = [...fauna.animals.map((a) => a.mesh), ...wildlife.snakes.map((s) => s.mesh)];
@@ -2530,34 +2649,77 @@ if (state.fishing || sleepSys.isSleeping()) return;
   }
   if (climbing.isClimbing()) return;
 
-  const meshes = world.interactables.map((i) => i.mesh);
-  const objHits = raycaster.intersectObjects(meshes, true);
-  if (objHits.length > 0) {
-    let curr = objHits[0].object;
+  // Проверяем только ближайшие объекты (быстро и без лишнего мусора)
+  const nearMeshes = [];
+  for (let i = 0; i < world.interactables.length; i++) {
+    const it = world.interactables[i];
+    if (!it.mesh || !it.mesh.visible) continue;
+    if (Math.hypot(it.x - state.x, it.z - state.z) <= 14) nearMeshes.push(it.mesh);
+  }
+
+  const objHits = raycaster.intersectObjects(nearMeshes, true);
+  let chosen = null;
+  let farHit = null;
+
+  // Ищем по ВСЕМ пересечениям луча: предмет или оставленный рюкзак всегда приоритетнее кроны дерева
+  for (let i = 0; i < objHits.length; i++) {
+    let curr = objHits[i].object;
     while (curr && !curr.userData.interactable) curr = curr.parent;
-    if (curr && curr.userData.interactable) {
-      const target = curr.userData.interactable;
-      const dist = Math.hypot(target.x - state.x, target.z - state.z);
-      if (dist > 4.0) {
-        showToast(`Подойди ближе к объекту (${target.name})`);
-        return;
+    const t = curr && curr.userData.interactable;
+    if (!t) continue;
+    const d = Math.hypot(t.x - state.x, t.z - state.z);
+    if (d > 4.2) {
+      if (!farHit) farHit = t;
+      continue;
+    }
+    if (t.kind === 'pickup' || t.kind === 'dropped_pack') {
+      chosen = t;
+      break;
+    }
+    if (!chosen) chosen = t;
+  }
+
+  // Если тап попал в землю совсем рядом с лежащим предметом (до 1.35 м) — подбираем его
+  if (!chosen) {
+    const gHits = raycaster.intersectObject(world.groundMesh, false);
+    if (gHits.length > 0) {
+      const gp = gHits[0].point;
+      let bestP = null;
+      let bestPd = 1.35;
+      for (const p of world.pickups) {
+        if (Math.hypot(p.x - state.x, p.z - state.z) > 4.2) continue;
+        const dp = Math.hypot(p.x - gp.x, p.z - gp.z);
+        if (dp < bestPd) {
+          bestPd = dp;
+          bestP = p;
+        }
       }
-      if (target.kind === 'tree') interactWithTree(target);
-      else if (target.kind === 'rock') interactWithRock(target);
-      else if (target.kind === 'campfire') interactWithCampfire(target);
-      else if (target.kind === 'pickup') interactWithPickup(target);
-      else if (target.kind === 'bush') interactWithBush(target);
-    else if (target.kind === 'mushroom') interactWithMushroom(target);
-    else if (target.kind === 'shelter') interactWithShelter(target);
-    else if (target.kind === 'snake') wildlife.interactWithSnake(target);
-      else if (target.kind === 'snake_nest') wildlife.interactWithSnakeNest(target);
-      else if (target.kind === 'animal') fauna.interactWithAnimal(target);
-      else if (target.kind === 'trap') traps.interactWithTrap(target);
-      return;
+      if (bestP) chosen = bestP;
     }
   }
 
-const waterHits = raycaster.intersectObject(world.waterMesh, true);
+  if (chosen) {
+    if (chosen.kind === 'tree') interactWithTree(chosen);
+    else if (chosen.kind === 'rock') interactWithRock(chosen);
+    else if (chosen.kind === 'campfire') interactWithCampfire(chosen);
+    else if (chosen.kind === 'pickup') interactWithPickup(chosen);
+    else if (chosen.kind === 'dropped_pack') packStash.interactWithDroppedPack(chosen);
+    else if (chosen.kind === 'bush') interactWithBush(chosen);
+    else if (chosen.kind === 'mushroom') interactWithMushroom(chosen);
+    else if (chosen.kind === 'shelter') interactWithShelter(chosen);
+    else if (chosen.kind === 'snake') wildlife.interactWithSnake(chosen);
+    else if (chosen.kind === 'snake_nest') wildlife.interactWithSnakeNest(chosen);
+    else if (chosen.kind === 'animal') fauna.interactWithAnimal(chosen);
+    else if (chosen.kind === 'trap') traps.interactWithTrap(chosen);
+    return;
+  }
+
+  if (farHit) {
+    showToast(`Подойди ближе к объекту (${farHit.name})`);
+    return;
+  }
+
+  const waterHits = raycaster.intersectObject(world.waterMesh, true);
   if (waterHits.length > 0) {
     const p = waterHits[0].point;
     const dist = Math.hypot(p.x - state.x, p.z - state.z);
@@ -2576,6 +2738,7 @@ canvas.addEventListener('pointerdown', (e) => {
   camDrag.startX = e.clientX;
   camDrag.startY = e.clientY;
   camDrag.lastX = e.clientX;
+  camDrag.lastY = e.clientY;
   camDrag.dragged = false;
   canvas.setPointerCapture(e.pointerId);
 });
@@ -2586,10 +2749,20 @@ canvas.addEventListener('pointermove', (e) => {
   if (totalMove > 9) {
     camDrag.dragged = true;
     const dx = e.clientX - camDrag.lastX;
-    cameraYaw -= dx * 0.0085;
+    const dy = e.clientY - camDrag.lastY;
+    cameraYaw -= dx * 0.0082;
+    if (camMode === 'third') {
+      camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.0055, 0.08, 0.95);
+    }
   }
   camDrag.lastX = e.clientX;
+  camDrag.lastY = e.clientY;
 });
+
+canvas.addEventListener('wheel', (e) => {
+  if (camMode !== 'third') return;
+  camDist = THREE.MathUtils.clamp(camDist + Math.sign(e.deltaY) * 0.55, 3.2, 13.5);
+}, { passive: true });
 
 function endCamDrag(e) {
   if (!camDrag.active || e.pointerId !== camDrag.pointerId) return;
@@ -2618,28 +2791,20 @@ function updateDayNight() {
   const daylight = THREE.MathUtils.clamp((sunHeight + 0.25) / 1.1, 0, 1);
 
 const atm = weather.getAtmosphere(hour);
-  sunLight.intensity = (0.18 + daylight * 1.25) * atm.sunMult;
-  hemiLight.intensity = (0.24 + daylight * 0.62) * atm.hemiMult;
-  scene.environmentIntensity = (0.08 + daylight * 0.52) * atm.hemiMult;
-
-  const skyNight = new THREE.Color(0x162028);
-  const skyDay = new THREE.Color(0x8fa89b);
-  const skySunset = new THREE.Color(0xb87d5e);
-
-  const skyCol = skyNight.clone().lerp(skyDay, daylight);
-  if (daylight > 0.12 && daylight < 0.45) skyCol.lerp(skySunset, 0.35);
-  if (atm.tintMix > 0.01) skyCol.lerp(atm.tintColor, atm.tintMix * (0.35 + daylight * 0.65));
-
-  scene.background.copy(skyCol);
-  scene.fog.color.copy(skyCol);
-  scene.fog.density = atm.fogDensity;
-
   sunLight.position.set(
-    state.x + Math.cos(sunAngle) * 24,
-    Math.max(5, sunHeight * 28),
+    state.x + Math.cos(sunAngle) * 26,
+    Math.max(6, Math.abs(sunHeight) * 26 + 3),
     state.z + 14
   );
   sunLight.target.position.set(state.x, 0, state.z);
+
+  visuals.updateAtmosphere({
+    hour,
+    daylight,
+    atm,
+    playerX: state.x,
+    playerZ: state.z,
+  });
 }
 
 function updateBars() {
@@ -2673,6 +2838,8 @@ function resolveMove(nx, nz) {
   return true;
 }
 let stepAudioTimer = 0;
+let cullTimer = 0;
+let needWarnCd = 0;
 
 function animate(now) {
   requestAnimationFrame(animate);
@@ -2681,17 +2848,26 @@ function animate(now) {
   
 if (menus.isMainMenu()) {
     cameraYaw += dt * 0.14;
-    world.updateCampfires(dt, now);
+    gfx.tickFps(dt, renderer);
+  cullTimer -= dt;
+  if (cullTimer <= 0) {
+    cullTimer = 0.15;
+    const gp = gfx.getPreset();
+    world.updateVisibility(state.x, state.z, gp.viewDist, gp.detailDist);
+  }
+world.updateCampfires(dt, now);
     world.updateWater(dt);
     weather.update(dt, now, true);
+visuals.update(dt, {
+  rainIntensity: weather.getRainIntensity(),
+  playerX: playerMesh.position.x,
+  playerY: playerMesh.position.y,
+  playerZ: playerMesh.position.z,
+  campfires: world.campfires,
+});
     updateDayNight();
     const py0 = world.getHeightAt(state.x, state.z);
-    camera.position.set(
-      state.x + Math.sin(cameraYaw) * (CAM_DIST + 4),
-      py0 + CAM_HEIGHT + 2,
-      state.z + Math.cos(cameraYaw) * (CAM_DIST + 4)
-    );
-    camera.lookAt(state.x, py0 + 1.2, state.z);
+    positionCamera(state.x, py0 + 1.6, state.z, 8.5, 0.22);
     audio.updateAmbient(dt, { rainIntensity: weather.getRainIntensity(), paused: false });
     renderer.render(scene, camera);
     return;
@@ -2714,12 +2890,7 @@ if (sleepSys.isSleeping()) {
     saveSys.update(dt);
 
     const pyS = world.getHeightAt(state.x, state.z);
-    camera.position.set(
-      state.x + Math.sin(cameraYaw) * CAM_DIST,
-      pyS + CAM_HEIGHT,
-      state.z + Math.cos(cameraYaw) * CAM_DIST
-    );
-    camera.lookAt(state.x, pyS + 0.5, state.z);
+    positionCamera(state.x, pyS + 0.9, state.z, 6.2, 0.34);
     renderer.render(scene, camera);
     return;
   }
@@ -2763,14 +2934,27 @@ if (craftMinigame.isActive()) {
     moveZ = rightZ * nx - fwdZ * ny;
   }
 
-const moving = Math.hypot(moveX, moveZ) > 0.05;
-  const wantSprint = state.sprinting || keys.ShiftLeft || keys.ShiftRight;
-  const sprinting = moving && wantSprint && state.stats.stamina > 6;
+if (needWarnCd > 0) needWarnCd -= dt;
+  const moving = Math.hypot(moveX, moveZ) > 0.05;
+  const dehydrated = state.stats.thirst <= THIRST_NO_SPRINT_THRESHOLD;
+  const hungryPackBlocked = state.stats.hunger <= HUNGER_WEAK_THRESHOLD && hasAnyPack();
+  const wantSprint = state.sprinting || joy.sprint || keys.ShiftLeft || keys.ShiftRight;
+  const sprinting = moving && wantSprint && !dehydrated && !hungryPackBlocked && state.stats.stamina > 6;
 
-  if (state.sprinting && state.stats.stamina <= 6) {
+  if (moving && wantSprint && needWarnCd <= 0) {
+    if (dehydrated) {
+      needWarnCd = 7;
+      showToast('Обезвоживание (1–2 дня без воды) — нет сил бежать!');
+    } else if (hungryPackBlocked) {
+      needWarnCd = 7;
+      showToast('Голод — рюкзак слишком тяжёлый! Поешь или нажми «Снять рюкзак»');
+    }
+  }
+
+  if (state.sprinting && (state.stats.stamina <= 6 || dehydrated || hungryPackBlocked)) {
     state.sprinting = false;
     btnSprint.classList.remove('active');
-    showToast('Выдохся — перешёл на шаг');
+    if (state.stats.stamina <= 6) showToast('Выдохся — перешёл на шаг');
   }
 
 let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
@@ -2786,8 +2970,13 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
         audio.playSfx('step', { soil: world.getSoilAt(state.x, state.z).id, sprint: sprinting });
       }
       const tiredFactor = state.stats.stamina < 15 ? 0.55 : 1;
-      const sprintMult = sprinting ? 1.55 : 1;
-      const step = state.speed * tiredFactor * sprintMult * dt;
+    const packWeakMult = hungryPackBlocked ? 0.30 : 1;
+    const sprintMult = sprinting ? 1.55 : 1;
+    const step = state.speed * tiredFactor * packWeakMult * sprintMult * dt;
+    if (hungryPackBlocked && needWarnCd <= 0) {
+      needWarnCd = 9;
+      showToast('Нет сил тащить рюкзак из-за голода — поешь или сними рюкзак');
+    }
       resolveMove(state.x + moveX * step, state.z + moveZ * step);
       state.rotY = Math.atan2(moveX, moveZ);
 
@@ -2818,19 +3007,31 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
   updatePerishables(dt);
   updateActiveTorches(dt, now);
 
-  camera.position.set(
-    playerMesh.position.x + Math.sin(cameraYaw) * CAM_DIST,
-    playerMesh.position.y + CAM_HEIGHT,
-    playerMesh.position.z + Math.cos(cameraYaw) * CAM_DIST
-  );
-  camera.lookAt(playerMesh.position.x, camTargetY, playerMesh.position.z);
+  const lookY = camMode === 'third' ? playerMesh.position.y + 1.48 : camTargetY;
+  positionCamera(playerMesh.position.x, lookY, playerMesh.position.z);
 
   world.updateCampfires(dt, now);
+  gfx.tickFps(dt, renderer);
+cullTimer -= dt;
+if (cullTimer <= 0) {
+  cullTimer = 0.15;
+  const gp = gfx.getPreset();
+  world.updateVisibility(state.x, state.z, gp.viewDist, gp.detailDist);
+}
   world.updateWater(dt);
   weather.update(dt, now, false);
+  visuals.update(dt, {
+    rainIntensity: weather.getRainIntensity(),
+    playerX: playerMesh.position.x,
+    playerY: playerMesh.position.y,
+    playerZ: playerMesh.position.z,
+    campfires: world.campfires,
+  });
   wildlife.update(dt, now);
   fauna.update(dt, now);
   traps.update(dt, now);
+  navigation.update(dt);
+  saveSys.update(dt);
 
   // Яд гадюки, голод/жажда и естественное восстановление HP
   if (state.venomTimer > 0) {
@@ -2850,10 +3051,52 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
     state.timeMinutes -= 24 * 60;
     state.day++;
   }
-  state.stats.hunger = clamp(state.stats.hunger - dt * 0.14);
-  state.stats.thirst = clamp(state.stats.thirst - dt * 0.22);
-  state.stats.sleep = clamp(state.stats.sleep - dt * 0.10);
-  state.stats.toilet = clamp(state.stats.toilet - dt * 0.16);
+  // Голод ~7 игровых дней (100 / 10080с ≈ 0.01), жажда ~3 игровых дня (100 / 4320с ≈ 0.023)
+  state.stats.hunger = clamp(state.stats.hunger - dt * 0.01);
+  state.stats.thirst = clamp(state.stats.thirst - dt * 0.023);
+  state.stats.sleep = clamp(state.stats.sleep - dt * 0.075);
+  state.stats.toilet = clamp(state.stats.toilet - dt * 0.09);
+
+  // Контекстная кнопка «Снять рюкзак», когда голоден 1–2 дня
+  if (btnDropPack) {
+    btnDropPack.classList.toggle('hidden', !hungryPackBlocked || climbing.isClimbing());
+  }
+
+  // Контекстная кнопка «Подобрать» рядом с лежащим предметом или рюкзаком
+  if (btnPickup) {
+    if (climbing.isClimbing() || state.fishing) {
+      btnPickup.classList.add('hidden');
+    } else {
+      let nearest = null;
+      let bestD = 2.8;
+      for (const p of world.pickups) {
+        const d = Math.hypot(p.x - state.x, p.z - state.z);
+        if (d < bestD) {
+          bestD = d;
+          nearest = p;
+        }
+      }
+      if (!nearest) {
+        for (const dp of packStash.droppedPacks) {
+          const d = Math.hypot(dp.x - state.x, dp.z - state.z);
+          if (d < bestD) {
+            bestD = d;
+            nearest = dp;
+          }
+        }
+      }
+      if (nearest) {
+        const q = nearest.qty > 1 ? ` ×${nearest.qty}` : '';
+          btnPickup.textContent =
+            nearest.kind === 'dropped_pack'
+              ? `Открыть: ${nearest.name}`
+              : `Подобрать: ${nearest.name}${q}`;
+        btnPickup.classList.remove('hidden');
+      } else {
+        btnPickup.classList.add('hidden');
+      }
+    }
+  }
 
   const soil = world.getSoilAt(state.x, state.z);
 soilPill.textContent = soil.name;
@@ -2873,7 +3116,8 @@ syncPlayerVisuals();
 updateDayNight();
 updateBars();
 
-runGraphicsPreload({ renderer, scene, camera, world }).then(() => {
+const assets = createAssetLoader();
+runGraphicsPreload({ renderer, scene, camera, world, visuals, assets, fauna, playerAnim }).then(() => {
   lastTime = performance.now();
   requestAnimationFrame(animate);
 });

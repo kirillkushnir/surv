@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { pickAnimationClip } from './assetLoader.js';
 
 const BURST_GEO_BOX = new THREE.BoxGeometry(0.08, 0.08, 0.08);
 const BURST_GEO_PUFF = new THREE.IcosahedronGeometry(0.11, 0);
@@ -27,6 +28,109 @@ export function createPlayerAnimator({ scene, playerMesh, world, onAction = null
   let walkPhase = 0;
   let active = null; // { type, elapsed, duration }
   const particles = [];
+  let glbRig = null; // { root, mixer, actions, current, oneshotActive }
+
+  function findBone(root, patterns) {
+    let found = null;
+    root.traverse((obj) => {
+      if (found || !obj.isBone) return;
+      for (const rx of patterns) {
+        if (rx.test(obj.name)) {
+          found = obj;
+          break;
+        }
+      }
+    });
+    return found;
+  }
+
+  function attachSlotToBone(slot, bone, pos, rot) {
+    if (!slot || !bone) return;
+    bone.updateWorldMatrix(true, false);
+    const ws = new THREE.Vector3();
+    bone.getWorldScale(ws);
+    bone.add(slot);
+    slot.position.set(pos[0] / ws.x, pos[1] / ws.y, pos[2] / ws.z);
+    slot.rotation.set(rot[0], rot[1], rot[2]);
+    slot.scale.set(1 / ws.x, 1 / ws.y, 1 / ws.z);
+  }
+
+  function attachGlbCharacter(assets) {
+    if (!assets || !assets.has('player')) return false;
+    const inst = assets.instantiate('player');
+    if (!inst) return false;
+
+    const ud = playerMesh.userData;
+    // Скрываем только процедурные части тела, не трогая контейнеры экипировки
+    for (const part of [ud.body, ud.head, ud.legL, ud.legR, ud.beltMesh, ud.slingStrap]) {
+      if (part) part.visible = false;
+    }
+    for (const arm of [ud.armL, ud.armR]) {
+      if (!arm) continue;
+      for (const ch of arm.children) {
+        if (ch.isMesh) ch.visible = false;
+      }
+    }
+
+    const root = inst.scene;
+    playerMesh.add(root);
+    playerMesh.updateMatrixWorld(true);
+
+    // Переносим слоты рук, рюкзака и лука на кости скелета
+    const rightHand = findBone(root, [/righthand$/i, /hand[._-]?r/i, /mixamorig.*righthand$/i]);
+    const leftHand = findBone(root, [/lefthand$/i, /hand[._-]?l/i, /mixamorig.*lefthand$/i]);
+    const spine = findBone(root, [/spine2/i, /chest/i, /upperchest/i, /spine1/i, /spine/i]);
+    const hips = findBone(root, [/hips/i, /pelvis/i]);
+
+    if (rightHand && ud.handSlotR) attachSlotToBone(ud.handSlotR, rightHand, [0, 0.06, 0.04], [Math.PI / 2, 0, 0]);
+    if (leftHand && ud.handSlotL) attachSlotToBone(ud.handSlotL, leftHand, [0, 0.06, 0.04], [Math.PI / 2, 0, 0]);
+    if (spine) {
+      if (ud.pack) attachSlotToBone(ud.pack, spine, [0, 0.06, -0.22], [0, 0, 0]);
+      if (ud.bigPack) attachSlotToBone(ud.bigPack, spine, [0, -1.06, 0.08], [0, 0, 0]);
+      if (ud.frontPack) attachSlotToBone(ud.frontPack, spine, [0, 0.04, 0.22], [0, 0, 0]);
+      if (ud.bowBackSlot) attachSlotToBone(ud.bowBackSlot, spine, [0, 0.08, -0.24], [0, Math.PI / 2, -0.52]);
+    }
+    if (hips) {
+      if (ud.beltSlotR) attachSlotToBone(ud.beltSlotR, hips, [0.24, -0.04, 0.02], [0.15, 0, -0.2]);
+      if (ud.beltSlotL) attachSlotToBone(ud.beltSlotL, hips, [-0.24, -0.04, 0.02], [0.15, 0, 0.2]);
+    }
+
+    const mixer = new THREE.AnimationMixer(root);
+    const clips = inst.animations || [];
+    const idleClip = pickAnimationClip(clips, [/idle/i, /stand/i, /breath/i]) || clips[0] || null;
+    const walkClip = pickAnimationClip(clips, [/walk/i, /jog/i]) || idleClip;
+    const runClip = pickAnimationClip(clips, [/run/i, /sprint/i]) || walkClip;
+    const actionClip = pickAnimationClip(clips, [/chop/i, /swing/i, /slash/i, /attack/i, /hit/i, /axe/i]);
+    const gatherClip = pickAnimationClip(clips, [/gather/i, /pick/i, /interact/i, /crouch/i]) || actionClip;
+
+    const actions = {
+      idle: idleClip ? mixer.clipAction(idleClip) : null,
+      walk: walkClip ? mixer.clipAction(walkClip) : null,
+      run: runClip ? mixer.clipAction(runClip) : null,
+      action: actionClip ? mixer.clipAction(actionClip) : null,
+      gather: gatherClip ? mixer.clipAction(gatherClip) : null,
+    };
+
+    for (const k of ['action', 'gather']) {
+      if (actions[k]) {
+        actions[k].setLoop(THREE.LoopOnce, 1);
+        actions[k].clampWhenFinished = false;
+      }
+    }
+
+    if (actions.idle) actions.idle.play();
+    glbRig = { root, mixer, actions, current: actions.idle };
+    return true;
+  }
+
+  function fadeGlbTo(nextAction, dur = 0.18) {
+    if (!glbRig || !nextAction || glbRig.current === nextAction) return;
+    nextAction.reset();
+    nextAction.setEffectiveWeight(1);
+    nextAction.play();
+    if (glbRig.current) glbRig.current.crossFadeTo(nextAction, dur, false);
+    glbRig.current = nextAction;
+  }
 
   function play(type) {
     const duration = ACTION_DURATIONS[type];
@@ -93,6 +197,24 @@ export function createPlayerAnimator({ scene, playerMesh, world, onAction = null
 
     const ud = playerMesh.userData;
     const baseY = world.getHeightAt(x, z);
+
+    // Если загружен реалистичный 3D-персонаж (.glb) — крутим скелетные анимации
+    if (glbRig) {
+      playerMesh.position.set(x, baseY, z);
+      playerMesh.rotation.set(0, rotY, 0);
+
+      let targetAct = moving ? (sprinting ? glbRig.actions.run : glbRig.actions.walk) : glbRig.actions.idle;
+      if (active) {
+        active.elapsed += dt;
+        const isGather = active.type === 'gather' || active.type === 'dig';
+        const actClip = isGather ? glbRig.actions.gather : glbRig.actions.action;
+        if (actClip) targetAct = actClip;
+        if (active.elapsed >= active.duration) active = null;
+      }
+      if (targetAct) fadeGlbTo(targetAct, active ? 0.1 : 0.18);
+      glbRig.mixer.update(dt);
+      return;
+    }
 
     // Базовые значения позы
     let bobY = 0;
@@ -211,5 +333,5 @@ export function createPlayerAnimator({ scene, playerMesh, world, onAction = null
     }
   }
 
-  return { play, spawnBurst, update };
+  return { play, spawnBurst, update, attachGlbCharacter };
 }

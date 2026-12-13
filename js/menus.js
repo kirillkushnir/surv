@@ -1,8 +1,25 @@
+const APP_VERSION = '1.3.2';
+const GITHUB_REPO = 'kirillkushnir/surv'; 
+
+function compareSemver(a, b) {
+  const pa = String(a).replace(/^v/i, '').split('.').map(Number);
+  const pb = String(b).replace(/^v/i, '').split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da !== db) return da - db;
+  }
+  return 0;
+}
+
 export function createMenuSystem({
   overlayEl,
   audio,
+  gfx = null,
   hasSave = () => false,
   getSaveSummary = () => null,
+  onExportSave = null,
+  onImportSave = null,
   onContinue,
   onNewGame,
   onSaveNow,
@@ -16,8 +33,34 @@ export function createMenuSystem({
     document.body.classList.toggle('in-main-menu', mode === 'menu');
   }
 
-  function renderSettings(backTarget) {
+function renderSettings(backTarget) {
     const s = audio.settings;
+    const curGfx = gfx ? gfx.getPreset() : null;
+    const gfxHtml = gfx
+      ? `
+          <div class="setting-block">
+            <div class="setting-name">Качество графики</div>
+            <div id="gfx-desc" class="setting-sub">${curGfx.desc}</div>
+            <div class="gfx-preset-row">
+              ${Object.values(gfx.presets)
+                .map(
+                  (p) =>
+                    `<button type="button" class="gfx-btn ${p.id === curGfx.id ? 'active' : ''}" data-preset="${p.id}">${p.label}</button>`
+                )
+                .join('')}
+            </div>
+          </div>
+
+          <label class="setting-row">
+            <div>
+              <div class="setting-name">Счётчик FPS</div>
+              <div class="setting-sub">Показывать частоту кадров в углу</div>
+            </div>
+            <input id="set-fps" type="checkbox" class="toggle-input" ${gfx.settings.showFps ? 'checked' : ''} />
+          </label>
+        `
+      : '';
+
     overlayEl.innerHTML = `
       <div class="menu-card">
         <div class="radial-top">
@@ -26,7 +69,8 @@ export function createMenuSystem({
         </div>
 
         <div class="settings-list">
-          <label class="setting-row">
+          ${gfxHtml}
+            <label class="setting-row">
             <div>
               <div class="setting-name">Музыка</div>
               <div class="setting-sub">Спокойный лесной фон</div>
@@ -59,6 +103,16 @@ export function createMenuSystem({
             </div>
             <input id="set-vib" type="checkbox" class="toggle-input" ${s.vibration ? 'checked' : ''} />
           </label>
+
+          <div class="setting-block">
+            <div class="setting-name">Перенос сохранения и обновления (v${APP_VERSION})</div>
+            <div id="upd-status" class="setting-sub">Сохрани резервный код перед сменой телефона</div>
+            <div class="save-transfer-row">
+              <button type="button" id="btn-export-save" class="gfx-btn">Копировать код</button>
+              <button type="button" id="btn-import-save" class="gfx-btn">Вставить код</button>
+              <button type="button" id="btn-check-upd" class="gfx-btn active">Обновление</button>
+            </div>
+          </div>
         </div>
 
         <button id="m-done" class="menu-btn primary">Готово</button>
@@ -90,10 +144,75 @@ export function createMenuSystem({
       audio.unlock();
       audio.updateSetting('sfxVol', Number(e.target.value) / 100);
     };
-    overlayEl.querySelector('#set-vib').onchange = (e) => {
+
+overlayEl.querySelector('#set-vib').onchange = (e) => {
       audio.updateSetting('vibration', e.target.checked);
       if (e.target.checked) audio.vibrate(30);
     };
+
+    if (gfx) {
+      const descEl = overlayEl.querySelector('#gfx-desc');
+      const btns = overlayEl.querySelectorAll('.gfx-btn');
+      btns.forEach((btn) => {
+        btn.onclick = () => {
+          const id = btn.dataset.preset;
+          gfx.setPreset(id);
+          btns.forEach((b) => b.classList.toggle('active', b.dataset.preset === id));
+          if (descEl) descEl.textContent = gfx.getPreset().desc;
+        };
+      });
+      const fpsCb = overlayEl.querySelector('#set-fps');
+      if (fpsCb) {
+        fpsCb.onchange = (e) => gfx.setShowFps(e.target.checked);
+      }
+    }
+
+    const expBtn = overlayEl.querySelector('#btn-export-save');
+    if (expBtn && onExportSave) {
+      expBtn.onclick = async () => {
+        const code = onExportSave();
+        if (!code) return alert('Сначала начни игру, чтобы создать сохранение.');
+        try {
+          await navigator.clipboard.writeText(code);
+          alert('Код сохранения скопирован в буфер! Отправь его себе в заметки или Telegram.');
+        } catch {
+          prompt('Скопируй код сохранения вручную:', code);
+        }
+      };
+    }
+
+    const impBtn = overlayEl.querySelector('#btn-import-save');
+    if (impBtn && onImportSave) {
+      impBtn.onclick = () => {
+        const code = prompt('Вставь ранее сохранённый код прогресса:');
+        if (code && onImportSave(code)) {
+          enterGame();
+        }
+      };
+    }
+
+    const updBtn = overlayEl.querySelector('#btn-check-upd');
+    const updStatus = overlayEl.querySelector('#upd-status');
+    if (updBtn && updStatus) {
+      updBtn.onclick = async () => {
+        updStatus.textContent = 'Проверяю GitHub Releases...';
+        try {
+          const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`);
+          if (!res.ok) throw new Error('no release');
+          const rel = await res.json();
+          const latest = String(rel.tag_name || '').replace(/^v/i, '');
+          if (latest && compareSemver(latest, APP_VERSION) > 0) {
+            const apk = (rel.assets || []).find((a) => /\.apk$/i.test(a.name));
+            const url = apk ? apk.browser_download_url : rel.html_url;
+            updStatus.innerHTML = `Доступна новая <b>v${latest}</b>! <a href="${url}" target="_blank" style="color:#b7eb94;text-decoration:underline;">Скачать APK</a>`;
+          } else {
+            updStatus.textContent = `Установлена актуальная версия v${APP_VERSION}`;
+          }
+        } catch {
+          updStatus.textContent = 'Нет сети или релизы на GitHub ещё не опубликованы';
+        }
+      };
+    }
   }
 
   function renderHelp(backTarget) {
@@ -145,14 +264,14 @@ export function createMenuSystem({
 
     overlayEl.innerHTML = `
       <div class="menu-card main-menu-card">
-        <div class="menu-badge">v1.0</div>
+        <div class="menu-badge">v${APP_VERSION}</div>
         <div class="menu-logo">WILD</div>
         <div class="menu-subtitle">ВЫЖИВАНИЕ В ДИКОМ ЛЕСУ</div>
 
         <div class="menu-actions">
           ${saved ? `<button id="m-continue" class="menu-btn primary">${contLabel}</button>` : ''}
           <button id="m-new" class="menu-btn ${saved ? '' : 'primary'}">${saved ? 'Новая игра' : 'Начать выживание'}</button>
-          <button id="m-settings" class="menu-btn">Настройки звука и вибрации</button>
+          <button id="m-settings" class="menu-btn">Настройки графики и звука</button>
           <button id="m-help" class="menu-btn">Как играть</button>
         </div>
       </div>

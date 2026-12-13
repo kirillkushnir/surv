@@ -1,6 +1,156 @@
 import * as THREE from 'three';
+import { mergeGeometries } from './utils/BufferGeometryUtils.js';
 import { createPickupVisual } from './models.js';
 import { createWorldMaterials } from './textures.js';
+
+function mergeParts(rawGeos) {
+  const prepared = rawGeos.map((g) => {
+    const nonIdx = g.index ? g.toNonIndexed() : g.clone();
+    g.dispose();
+    return nonIdx;
+  });
+  const merged = mergeGeometries(prepared, false);
+  for (const p of prepared) p.dispose();
+  return merged;
+}
+
+function buildSharedTemplates() {
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const s = new THREE.Vector3(1, 1, 1);
+  const pos = new THREE.Vector3();
+
+  function makeTrunkGeo(topR, botR, h) {
+    const parts = [];
+    const tr = new THREE.CylinderGeometry(topR, botR, h, 8);
+    tr.translate(0, h * 0.5, 0);
+    parts.push(tr);
+    for (let r = 0; r < 3; r++) {
+      const ra = (r / 3) * Math.PI * 2 + 0.3;
+      const root = new THREE.ConeGeometry(botR * 0.45, 0.62, 5);
+      pos.set(Math.cos(ra) * botR * 0.72, 0.16, Math.sin(ra) * botR * 0.72);
+      e.set(Math.sin(ra) * 0.65, 0, -Math.cos(ra) * 0.65);
+      q.setFromEuler(e);
+      m.compose(pos, q, s);
+      root.applyMatrix4(m);
+      parts.push(root);
+    }
+    return mergeParts(parts);
+  }
+
+  // Сосна (5 ярусов -> 1 меш кроны)
+  const pineLayers = [
+    { r: 1.72, h: 1.85, y: 2.35 },
+    { r: 1.48, h: 1.75, y: 3.3 },
+    { r: 1.18, h: 1.65, y: 4.25 },
+    { r: 0.84, h: 1.45, y: 5.12 },
+    { r: 0.48, h: 1.15, y: 5.85 },
+  ];
+  const pineCrown = mergeParts(
+    pineLayers.map((l, i) => {
+      const c = new THREE.ConeGeometry(l.r, l.h, 8);
+      c.rotateY(i * 0.65);
+      c.translate(0, l.y, 0);
+      return c;
+    })
+  );
+
+  function makeClusterCrown(clusters) {
+    return mergeParts(
+      clusters.map((cl, i) => {
+        const p = new THREE.IcosahedronGeometry(cl.r, 1);
+        pos.set(cl.x, cl.y, cl.z);
+        e.set(i * 0.7, i * 1.3, i * 0.5);
+        q.setFromEuler(e);
+        m.compose(pos, q, new THREE.Vector3(1.06, cl.sy, 1.04));
+        p.applyMatrix4(m);
+        return p;
+      })
+    );
+  }
+
+  const birchCrown = makeClusterCrown([
+    { x: 0.0, y: 3.15, z: 0.0, r: 1.28, sy: 0.92 },
+    { x: 0.78, y: 3.55, z: 0.35, r: 0.95, sy: 0.88 },
+    { x: -0.72, y: 3.35, z: -0.42, r: 0.92, sy: 0.86 },
+    { x: 0.12, y: 4.25, z: -0.18, r: 0.88, sy: 0.96 },
+    { x: -0.32, y: 2.75, z: 0.68, r: 0.74, sy: 0.82 },
+  ]);
+
+  const appleCrown = makeClusterCrown([
+    { x: 0.0, y: 3.05, z: 0.0, r: 1.38, sy: 0.84 },
+    { x: 0.85, y: 3.15, z: 0.25, r: 0.96, sy: 0.82 },
+    { x: -0.82, y: 3.0, z: -0.35, r: 0.98, sy: 0.8 },
+    { x: 0.15, y: 3.9, z: 0.15, r: 0.92, sy: 0.86 },
+  ]);
+
+  const appleFruits = mergeParts(
+    Array.from({ length: 6 }, (_, i) => {
+      const a = (i / 6) * Math.PI * 2 + 0.3;
+      const f = new THREE.SphereGeometry(0.13, 6, 5);
+      f.translate(Math.cos(a) * 1.25, 2.75 + (i % 3) * 0.36, Math.sin(a) * 1.25);
+      return f;
+    })
+  );
+
+  // Куст: 2 сферы -> 1 меш, 6 ягод -> 1 меш
+  const bushLeaves = mergeParts([
+    (() => {
+      const b = new THREE.IcosahedronGeometry(0.55, 1);
+      b.scale(1.25, 0.72, 1.15);
+      b.translate(0, 0.32, 0);
+      return b;
+    })(),
+    (() => {
+      const sd = new THREE.IcosahedronGeometry(0.36, 1);
+      sd.translate(0.35, 0.24, 0.2);
+      return sd;
+    })(),
+  ]);
+
+  const bushBerries = mergeParts(
+    Array.from({ length: 6 }, (_, i) => {
+      const a = (i / 6) * Math.PI * 2;
+      const b = new THREE.SphereGeometry(0.075, 5, 4);
+      b.translate(Math.cos(a) * 0.45, 0.42 + (i % 2) * 0.14, Math.sin(a) * 0.45);
+      return b;
+    })
+  );
+
+  // Грибная полянка: 3 ножки -> 1 меш, 3 шляпки -> 1 меш
+  const mushStems = mergeParts(
+    [0, 1, 2].map((i) => {
+      const sc = 0.75 + i * 0.22;
+      const g = new THREE.CylinderGeometry(0.045 * sc, 0.06 * sc, 0.22 * sc, 5);
+      g.translate((i - 1) * 0.28, 0.11 * sc, i % 2 ? 0.18 : -0.14);
+      return g;
+    })
+  );
+  const mushCaps = mergeParts(
+    [0, 1, 2].map((i) => {
+      const sc = 0.75 + i * 0.22;
+      const g = new THREE.ConeGeometry(0.16 * sc, 0.13 * sc, 7);
+      g.translate((i - 1) * 0.28, 0.24 * sc, i % 2 ? 0.18 : -0.14);
+      return g;
+    })
+  );
+
+  return {
+    trunks: {
+      pine: makeTrunkGeo(0.21, 0.37, 3.2),
+      birch: makeTrunkGeo(0.16, 0.28, 2.65),
+      apple: makeTrunkGeo(0.21, 0.37, 2.65),
+    },
+    crowns: { pine: pineCrown, birch: birchCrown, apple: appleCrown },
+    appleFruits,
+    bushLeaves,
+    bushBerries,
+    mushStems,
+    mushCaps,
+    rockGeo: new THREE.DodecahedronGeometry(1, 1),
+  };
+}
 
 function createRng(seed) {
   let s = seed >>> 0;
@@ -12,7 +162,7 @@ function createRng(seed) {
   };
 }
 
-const PONDS = [
+export const PONDS = [
   { x: 14, z: 10, scale: 1.0 },
   { x: -52, z: -40, scale: 1.25 },
 ];
@@ -67,10 +217,17 @@ export function createWorld(scene) {
   const WORLD_SIZE = 240;
   const SEGMENTS = 128;
   const mats = createWorldMaterials();
+  const tpl = buildSharedTemplates();
 
-  const pickupRingMat = new THREE.MeshBasicMaterial({
+const pickupRingMat = new THREE.MeshBasicMaterial({
     color: 0xebd79b,
     side: THREE.DoubleSide,
+  });
+  const pickupHitGeo = new THREE.SphereGeometry(0.68, 6, 5);
+  const pickupHitMat = new THREE.MeshBasicMaterial({
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
   });
 
   // 1. Большой бесшовный рельеф с PBR-фактурой
@@ -113,7 +270,7 @@ export function createWorld(scene) {
   // 2. Два лесных водоёма с PBR-рябью и тенями
   const waterMesh = new THREE.Group();
   for (const pond of PONDS) {
-    const geo = new THREE.CircleGeometry(10.5 * pond.scale, 36);
+    const geo = new THREE.CircleGeometry(12.6 * pond.scale, 44);
     geo.rotateX(-Math.PI / 2);
     const mesh = new THREE.Mesh(geo, mats.water);
     mesh.position.set(pond.x, -0.32, pond.z);
@@ -140,49 +297,21 @@ export function createWorld(scene) {
 
     const isBirch = type === 'birch';
     const isApple = type === 'apple';
-
     const trunkColor = isBirch ? 0xd9d6cc : isApple ? 0x5c4332 : 0x543c2c;
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.34, 2.5, 8), mats.bark[type]);
-    trunk.position.y = 1.25;
+
+    const trunk = new THREE.Mesh(tpl.trunks[type], mats.bark[type]);
     trunk.castShadow = true;
     trunk.receiveShadow = true;
     group.add(trunk);
 
-    if (type === 'pine') {
-      const layers = [
-        { r: 1.55, h: 2.2, y: 2.9 },
-        { r: 1.25, h: 2.0, y: 4.1 },
-        { r: 0.85, h: 1.7, y: 5.2 },
-      ];
-      for (const l of layers) {
-        const cone = new THREE.Mesh(new THREE.ConeGeometry(l.r, l.h, 9), mats.foliage.pine);
-        cone.position.y = l.y;
-        cone.castShadow = true;
-        cone.receiveShadow = true;
-        group.add(cone);
-      }
-    } else {
-      const leafMat = mats.foliage[type];
-      const mainCrown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.48, 1), leafMat);
-      mainCrown.position.y = 3.2;
-      mainCrown.scale.set(1.04, 0.92, 1.04);
-      mainCrown.castShadow = true;
-      mainCrown.receiveShadow = true;
-      group.add(mainCrown);
+    const crown = new THREE.Mesh(tpl.crowns[type], mats.foliage[type]);
+    crown.castShadow = true;
+    crown.receiveShadow = true;
+    group.add(crown);
 
-      const topCrown = new THREE.Mesh(new THREE.IcosahedronGeometry(1.02, 1), leafMat);
-      topCrown.position.set(0.45, 4.1, 0.25);
-      topCrown.castShadow = true;
-      group.add(topCrown);
-
-      if (isApple) {
-        for (let i = 0; i < 4; i++) {
-          const a = (i / 4) * Math.PI * 2;
-          const fruit = new THREE.Mesh(new THREE.SphereGeometry(0.15, 7, 6), mats.appleFruit);
-          fruit.position.set(Math.cos(a) * 1.2, 2.8 + (i % 2) * 0.5, Math.sin(a) * 1.2);
-          group.add(fruit);
-        }
-      }
+    if (isApple) {
+      const fruits = new THREE.Mesh(tpl.appleFruits, mats.appleFruit);
+      group.add(fruits);
     }
 
     const names = { pine: 'Сосна', birch: 'Берёза', apple: 'Дикая яблоня' };
@@ -264,12 +393,9 @@ function fellTree(tree, instant = false) {
     };
     const info = palette[rockType];
     const size = 0.36 + rng() * 0.28;
-    const mesh = new THREE.Mesh(
-      new THREE.DodecahedronGeometry(size, 1),
-      mats.rocks[rockType]
-    );
+    const mesh = new THREE.Mesh(tpl.rockGeo, mats.rocks[rockType]);
     mesh.position.set(x, y + size * 0.45, z);
-    mesh.scale.set(1.2, 0.72, 1.0);
+    mesh.scale.set(size * 1.2, size * 0.72, size);
     mesh.rotation.set(rng(), rng() * 3, rng());
     mesh.castShadow = true;
     mesh.receiveShadow = true;
@@ -292,34 +418,18 @@ function fellTree(tree, instant = false) {
     colliders.push({ x, z, radius: data.radius * 0.7, ref: data });
   }
 
-  // Ягодные кусты (земляника / волчья ягода)
   function createBerryBush(bushType, x, z) {
     const y = getHeightAt(x, z);
     const group = new THREE.Group();
     group.position.set(x, y, z);
 
-    const leafMat = mats.bush[bushType];
-    const base = new THREE.Mesh(new THREE.IcosahedronGeometry(0.55, 1), leafMat);
-    base.position.y = 0.32;
-    base.scale.set(1.25, 0.72, 1.15);
-    base.castShadow = true;
-    base.receiveShadow = true;
-    group.add(base);
+    const leaves = new THREE.Mesh(tpl.bushLeaves, mats.bush[bushType]);
+    leaves.castShadow = true;
+    leaves.receiveShadow = true;
+    group.add(leaves);
 
-    const side = new THREE.Mesh(new THREE.IcosahedronGeometry(0.36, 1), leafMat);
-    side.position.set(0.35, 0.24, 0.2);
-    side.castShadow = true;
-    group.add(side);
-
-    const berryMat = mats.berry[bushType];
-    const berryMeshes = [];
-    for (let i = 0; i < 6; i++) {
-      const a = (i / 6) * Math.PI * 2;
-      const b = new THREE.Mesh(new THREE.SphereGeometry(0.075, 6, 5), berryMat);
-      b.position.set(Math.cos(a) * 0.45, 0.42 + (i % 2) * 0.14, Math.sin(a) * 0.45);
-      group.add(b);
-      berryMeshes.push(b);
-    }
+    const berries = new THREE.Mesh(tpl.bushBerries, mats.berry[bushType]);
+    group.add(berries);
 
     const isSafe = bushType === 'strawberry';
     const data = {
@@ -330,7 +440,7 @@ function fellTree(tree, instant = false) {
       itemName: isSafe ? 'Земляника' : 'Волчья ягода',
       desc: isSafe ? 'Сладкие красные ягоды' : 'Терпкие фиолетовые ягоды — осторожнее',
       mesh: group,
-      berryMeshes,
+      berryMeshes: [berries],
       berriesLeft: 3,
       x,
       z,
@@ -342,7 +452,6 @@ function fellTree(tree, instant = false) {
     interactables.push(data);
   }
 
-  // Грибные полянки (белый гриб, сыроежка, мухомор)
   function createMushroomPatch(mushType, x, z) {
     const y = getHeightAt(x, z);
     const group = new THREE.Group();
@@ -354,32 +463,8 @@ function fellTree(tree, instant = false) {
       amanita: { name: 'Мухоморы', item: 'Мухомор', desc: 'Ядовитый гриб с красной шляпкой' },
     }[mushType];
 
-    const stemMat = mats.mushStem;
-    const capMat = mats.mushCap[mushType];
-    const dotMat = mats.mushDot;
-
-    for (let i = 0; i < 3; i++) {
-      const m = new THREE.Group();
-      const s = 0.75 + i * 0.22;
-      m.position.set((i - 1) * 0.28, 0, i % 2 ? 0.18 : -0.14);
-      m.scale.setScalar(s);
-
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.22, 6), stemMat);
-      stem.position.y = 0.11;
-      m.add(stem);
-
-      const cap = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.13, 8), capMat);
-      cap.position.y = 0.24;
-      cap.castShadow = true;
-      m.add(cap);
-
-      if (mushType === 'amanita') {
-        const dot = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, 0.05), dotMat);
-        dot.position.set(0.05, 0.28, 0.04);
-        m.add(dot);
-      }
-      group.add(m);
-    }
+    group.add(new THREE.Mesh(tpl.mushStems, mats.mushStem));
+    group.add(new THREE.Mesh(tpl.mushCaps, mats.mushCap[mushType]));
 
     const data = {
       id: `mush_${interactables.length}`,
@@ -518,6 +603,11 @@ function fellTree(tree, instant = false) {
     ring.rotation.x = -Math.PI / 2;
     ring.position.y = -0.08;
     group.add(ring);
+
+    // Невидимая сфера для уверенного тапа пальцем на любом телефоне
+    const hit = new THREE.Mesh(pickupHitGeo, pickupHitMat);
+    hit.position.y = 0.22;
+    group.add(hit);
 
     const data = {
       id: `pickup_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
@@ -709,6 +799,72 @@ function removeInteractable(item) {
     return true;
   }
 
+function applyGlbModels(assets) {
+    if (!assets) return;
+
+    for (const item of interactables) {
+      // Деревья (pine / birch / apple)
+      if (item.kind === 'tree' && assets.has(item.treeType)) {
+        const keepNest = item.birdNest ? item.birdNest.mesh : null;
+        for (let i = item.mesh.children.length - 1; i >= 0; i--) {
+          const ch = item.mesh.children[i];
+          if (keepNest && ch === keepNest) continue;
+          item.mesh.remove(ch);
+        }
+        const inst = assets.instantiate(item.treeType);
+        if (inst) {
+          item.mesh.add(inst.scene);
+          item.hasGlbModel = true;
+        }
+      }
+
+      // Камни (rock_flint / rock_granite / rock_limestone или общий rock.glb с оттенком породы)
+      if (item.kind === 'rock') {
+        const hasSpecific = assets.has(`rock_${item.rockType}`);
+        const key = hasSpecific ? `rock_${item.rockType}` : assets.has('rock') ? 'rock' : null;
+        if (key) {
+          const rockTints = { flint: 0x565c66, granite: 0xffffff, limestone: 0xebe2cb };
+          const inst = assets.instantiate(key, {
+            tintHex: hasSpecific ? null : rockTints[item.rockType] || null,
+          });
+          if (inst) {
+            const old = item.mesh;
+            const y = getHeightAt(item.x, item.z);
+            const g = new THREE.Group();
+            g.position.set(item.x, y, item.z);
+            g.rotation.y = old.rotation.y;
+            const sc = Math.max(0.65, item.radius * 1.9);
+            g.scale.setScalar(sc);
+            g.add(inst.scene);
+            g.userData.interactable = item;
+            scene.remove(old);
+            scene.add(g);
+            item.mesh = g;
+            item.hasGlbModel = true;
+          }
+        }
+      }
+    }
+  }
+
+  function updateVisibility(px, pz, viewDist = 80, detailDist = 45) {
+    const vSq = viewDist * viewDist;
+    const dSq = detailDist * detailDist;
+    for (let i = 0; i < interactables.length; i++) {
+      const it = interactables[i];
+      if (!it.mesh) continue;
+      const dx = it.x - px;
+      const dz = it.z - pz;
+      const distSq = dx * dx + dz * dz;
+      const isLarge =
+        it.kind === 'tree' ||
+        it.kind === 'shelter' ||
+        it.kind === 'campfire' ||
+        it.kind === 'animal';
+      it.mesh.visible = distSq <= (isLarge ? vSq : dSq);
+    }
+  }
+
   return {
     WORLD_SIZE,
     groundMesh,
@@ -730,8 +886,10 @@ function removeInteractable(item) {
     updateWater,
     addNotchToTree,
     stripTreeBark,
-addDigSpot,
+    addDigSpot,
     removeInteractable,
     isSpotClear,
+    applyGlbModels,
+    updateVisibility,
   };
 }

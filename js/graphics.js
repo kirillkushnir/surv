@@ -191,7 +191,16 @@ function populateGroundDetail(scene, world) {
 }
 
 // 3. Запуск экрана предзагрузки + компиляция шейдеров WebGL
-export async function runGraphicsPreload({ renderer, scene, camera, world }) {
+export async function runGraphicsPreload({
+  renderer,
+  scene,
+  camera,
+  world,
+  visuals = null,
+  assets = null,
+  fauna = null,
+  playerAnim = null,
+}) {
   const loader = document.getElementById('boot-loader');
   const statusEl = document.getElementById('boot-status');
   const fillEl = document.getElementById('boot-fill');
@@ -207,11 +216,23 @@ export async function runGraphicsPreload({ renderer, scene, camera, world }) {
   setProgress(45, 'Сборка освещения и отражений неба...');
   await nextFrame();
   scene.environment = buildSkyEnvironment(renderer);
-  scene.environmentIntensity = 0.45;
+  scene.environmentIntensity = 0.52;
 
-  setProgress(72, 'Высадка лесной травы и гальки...');
+  if (assets) {
+    setProgress(58, 'Загрузка 3D-моделей (.glb)...');
+    await nextFrame();
+    await assets.preloadAll((ratio) => {
+      setProgress(58 + Math.round(ratio * 14), 'Загрузка 3D-моделей (.glb)...');
+    });
+    world.applyGlbModels(assets);
+    if (fauna && fauna.applyGlbModels) fauna.applyGlbModels(assets);
+    if (playerAnim && playerAnim.attachGlbCharacter) playerAnim.attachGlbCharacter(assets);
+  }
+
+  setProgress(76, 'Высадка травы, папоротников и шейдеров воды...');
   await nextFrame();
-  populateGroundDetail(scene, world);
+  if (visuals) visuals.buildGroundDetail();
+  else populateGroundDetail(scene, world);
 
   setProgress(92, 'Компиляция шейдеров WebGL...');
   await nextFrame();

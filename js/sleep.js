@@ -222,9 +222,9 @@ export function createSleepSystem(ctx) {
       if (state.stats.hunger > 15 && state.stats.thirst > 15) {
         state.stats.health = clamp(state.stats.health + stepHours * healPerHr);
       }
-      state.stats.hunger = clamp(state.stats.hunger - stepHours * 3.8 * r.drainMult);
-      state.stats.thirst = clamp(state.stats.thirst - stepHours * 5.2 * r.drainMult);
-      state.stats.toilet = clamp(state.stats.toilet - stepHours * 3.5 * r.drainMult);
+      state.stats.hunger = clamp(state.stats.hunger - stepHours * 0.55 * r.drainMult);
+      state.stats.thirst = clamp(state.stats.thirst - stepHours * 1.25 * r.drainMult);
+      state.stats.toilet = clamp(state.stats.toilet - stepHours * 1.8 * r.drainMult);
 
       updateDayNight();
       updateBars();
