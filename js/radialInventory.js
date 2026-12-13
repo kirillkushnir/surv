@@ -1,13 +1,14 @@
 const FOOD_KEYS = new Set([
   'Дикое яблоко', 'Личинка', 'Съедобный корень', 'Жареный корень',
-  'Сырая рыба', 'Жареная рыба', 'Испорченная рыба', 'Земляника',
-  'Волчья ягода', 'Белый гриб', 'Сыроежка', 'Жареный гриб',
-  'Мухомор', 'Птичье яйцо', 'Жареное яйцо', 'Змеиное мясо',
-  'Сырое мясо', 'Жареное мясо',
+  'Сырая рыба', 'Жареная рыба', 'Вяленая рыба', 'Копчёная рыба',
+  'Испорченная рыба', 'Земляника', 'Волчья ягода', 'Белый гриб',
+  'Сыроежка', 'Жареный гриб', 'Мухомор', 'Птичье яйцо', 'Жареное яйцо',
+  'Змеиное мясо', 'Сырое мясо', 'Жареное мясо', 'Вяленое мясо', 'Копчёное мясо',
 ]);
 
-const COMBAT_KEYS = new Set([
-  'Стрела', 'Отравленная стрела', 'Змеиный яд', 'Мухомор', 'Волчья ягода', 'Сложенный шалаш',
+const COMBAT_MED_KEYS = new Set([
+  'Стрела', 'Отравленная стрела', 'Змеиный яд', 'Мухомор', 'Волчья ягода',
+  'Сложенный шалаш', 'Подорожник', 'Тысячелистник', 'Бинт из коры', 'Травяная припарка',
 ]);
 
 function buildCharacterSvg(state, getToolsInSlot) {
@@ -19,11 +20,13 @@ function buildCharacterSvg(state, getToolsInSlot) {
 
   return `
     <svg viewBox="0 0 110 140" class="char-doll-svg" aria-hidden="true">
+      ${state.hasFurCloak ? `<path d="M 30 39 Q 55 32 80 39 L 87 86 Q 55 96 23 86 Z" fill="#6b4c34" stroke="#c8ab7e" stroke-width="1.4"/>` : ''}
       ${hasPack ? `<rect x="${state.hasBigBackpack ? 22 : 28}" y="${state.hasBigBackpack ? 34 : 44}" width="${state.hasBigBackpack ? 66 : 54}" height="${state.hasBigBackpack ? 52 : 38}" rx="8" fill="${state.hasBigBackpack ? '#4d5c3b' : '#735238'}" stroke="rgba(255,255,255,0.28)" stroke-width="1.5"/>` : ''}
       ${hasRoll ? `<rect x="24" y="25" width="62" height="11" rx="5" fill="#6b7f48" stroke="#cab287" stroke-width="1.2"/>` : ''}
       ${hasBowBack ? `<path d="M 78 24 Q 96 64 78 106" fill="none" stroke="#c89e6b" stroke-width="3" stroke-linecap="round"/><line x1="78" y1="24" x2="78" y2="106" stroke="#d8c9a8" stroke-width="1"/>` : ''}
       <circle cx="55" cy="24" r="12" fill="#d9b391" stroke="rgba(255,255,255,0.25)" stroke-width="1.4"/>
       <rect x="37" y="40" width="36" height="44" rx="7" fill="#4f5d47" stroke="rgba(255,255,255,0.22)" stroke-width="1.4"/>
+      ${state.hasFurCloak ? `<path d="M 33 41 Q 55 51 77 41 L 75 50 Q 55 59 35 50 Z" fill="#7a573c" stroke="#d6bc92" stroke-width="1"/>` : ''}
       ${state.hasSling ? `<line x1="40" y1="42" x2="70" y2="82" stroke="#d6be90" stroke-width="4.5" stroke-linecap="round"/>` : ''}
       ${state.hasFrontPack ? `<rect x="42" y="48" width="26" height="24" rx="5" fill="#826040" stroke="#e2cca2" stroke-width="1.5"/>` : ''}
       ${state.hasBelt ? `<rect x="35" y="75" width="40" height="8" rx="3" fill="#6e482b" stroke="#e2cca2" stroke-width="1.2"/>` : ''}
@@ -44,13 +47,13 @@ export function createRadialInventoryUI(ctx) {
     BELT_TOOLS,
     PACK_TOOLS,
     EDIBLE_ITEMS,
+    HEAL_ITEMS = {},
     getTotalResources,
     getResourceCapacity,
     getToolsInSlot,
-    getFreeHandSlot,
     equipToolToHand,
-    stowToolFromHand,
     eatItem,
+    applyTreatment = null,
     drinkFromVessel,
     launchArrow,
     toggleTorch,
@@ -59,6 +62,10 @@ export function createRadialInventoryUI(ctx) {
     dropResource,
     deployPackedShelter,
     coatSpearWithPoison,
+    getSharpenInfo = null,
+    getUpgradeInfo = null,
+    sharpenTool = null,
+    upgradeTool = null,
     syncPlayerVisuals,
     showToast,
   } = ctx;
@@ -86,12 +93,14 @@ export function createRadialInventoryUI(ctx) {
 
   function shortToolName(tool) {
     if (!tool) return 'пусто';
+    const lvl = tool.upgradeLvl ? `+${tool.upgradeLvl}` : '';
+    const isBone = tool.materialTag === 'bone' || (tool.name && tool.name.includes('Кост'));
     const short = {
-      axe: 'Топор',
-      knife: 'Нож',
-      bow: 'Лук',
+      axe: `Топор${lvl}`,
+      knife: `${isBone ? 'К.нож' : 'Нож'}${lvl}`,
+      bow: `Лук${lvl}`,
       rod: 'Удочка',
-      spear: tool.poisonCharges > 0 ? `Копьё ☠${tool.poisonCharges}` : 'Копьё',
+      spear: tool.poisonCharges > 0 ? `Копьё ☠${tool.poisonCharges}` : `${isBone ? 'К.копьё' : 'Копьё'}${lvl}`,
       filter: 'Фильтр',
       vessel: tool.waterAmount > 0 ? `Сосуд 💧${tool.waterAmount}` : 'Сосуд',
       torch: tool.lit ? 'Факел 🔥' : 'Факел',
@@ -134,8 +143,8 @@ export function createRadialInventoryUI(ctx) {
       b.className = drop ? 'inv-drop-btn' : 'inv-use-btn';
       b.textContent = text;
       b.onclick = () => {
-        fn();
-        render();
+        const keepClosed = fn();
+        if (!keepClosed) render();
       };
       btns.appendChild(b);
     };
@@ -155,12 +164,37 @@ export function createRadialInventoryUI(ctx) {
       addBtn(`Выстрел (${arrows})`, () => {
         close();
         launchArrow(tool);
+        return true;
       });
       if (tool.slot !== 'bow_back') {
         addBtn('За спину', () => {
           if (getToolsInSlot('bow_back').length >= 1) return showToast('За спиной уже есть лук');
           tool.slot = 'bow_back';
           syncPlayerVisuals();
+        });
+      }
+    }
+
+    // Заточка и апгрейд орудий
+    if (getSharpenInfo && sharpenTool) {
+      const sh = getSharpenInfo(tool);
+      if (sh && sh.supported && sh.needed) {
+        addBtn('Точить', () => {
+          if (sharpenTool(tool)) {
+            close();
+            return true;
+          }
+        });
+      }
+    }
+    if (getUpgradeInfo && upgradeTool) {
+      const up = getUpgradeInfo(tool);
+      if (up && !up.maxed) {
+        addBtn(`Апгрейд +${up.nextLvl}`, () => {
+          if (upgradeTool(tool)) {
+            close();
+            return true;
+          }
         });
       }
     }
@@ -223,13 +257,14 @@ export function createRadialInventoryUI(ctx) {
         ? 'Плетёный (24)'
         : 'Нет рюкзака';
     const frontLabel = state.hasFrontPack ? ' + Нагрудный (16)' : '';
+    const cloakLabel = state.hasFurCloak ? ' · Накидка' : '';
 
     panelEl.innerHTML = `
       <div class="radial-card inv-radial-card">
         <div class="radial-top">
           <div>
             <div class="panel-title">Снаряжение</div>
-            <div class="panel-sub">${backPackLabel}${frontLabel} · Вещи: ${totalRes}/${cap}</div>
+            <div class="panel-sub">${backPackLabel}${frontLabel}${cloakLabel} · Вещи: ${totalRes}/${cap}</div>
           </div>
           <button id="ri-close" class="icon-btn">✕</button>
         </div>
@@ -256,8 +291,8 @@ export function createRadialInventoryUI(ctx) {
         id: 'back',
         angle: -52,
         title: 'Спина',
-        sub: backBows[0] ? 'Лук' : state.hasBigBackpack ? 'Походн.' : state.hasBackpack ? 'Рюкзак' : 'пусто',
-        active: !!backBows[0] || state.hasBackpack || state.hasBigBackpack,
+        sub: backBows[0] ? 'Лук' : state.hasFurCloak ? 'Накидка' : state.hasBigBackpack ? 'Походн.' : state.hasBackpack ? 'Рюкзак' : 'пусто',
+        active: !!backBows[0] || state.hasBackpack || state.hasBigBackpack || !!state.hasFurCloak,
       },
       {
         id: 'handR',
@@ -316,7 +351,7 @@ export function createRadialInventoryUI(ctx) {
       const filterRow = document.createElement('div');
       filterRow.className = 'tab-row';
       filterRow.style.marginBottom = '8px';
-      for (const [fid, flbl] of [['all', 'Все'], ['food', 'Еда'], ['combat', 'Бой/Яд'], ['res', 'Ресурсы']]) {
+      for (const [fid, flbl] of [['all', 'Все'], ['food', 'Еда'], ['combat', 'Бой/Мед'], ['res', 'Ресурсы']]) {
         const b = document.createElement('button');
         b.className = `tab-btn ${bagFilter === fid ? 'active' : ''}`;
         b.textContent = flbl;
@@ -332,7 +367,6 @@ export function createRadialInventoryUI(ctx) {
       list.className = 'inv-list';
       list.style.maxHeight = '29vh';
 
-      // Инструменты внутри рюкзака
       const packTools = getToolsInSlot('pack');
       if (bagFilter === 'all' && packTools.length > 0) {
         for (const t of packTools) renderToolRow(t, list);
@@ -340,8 +374,8 @@ export function createRadialInventoryUI(ctx) {
 
       let entries = Object.entries(state.inventory).filter(([, c]) => c > 0);
       if (bagFilter === 'food') entries = entries.filter(([k]) => FOOD_KEYS.has(k));
-      else if (bagFilter === 'combat') entries = entries.filter(([k]) => COMBAT_KEYS.has(k));
-      else if (bagFilter === 'res') entries = entries.filter(([k]) => !FOOD_KEYS.has(k) && !COMBAT_KEYS.has(k));
+      else if (bagFilter === 'combat') entries = entries.filter(([k]) => COMBAT_MED_KEYS.has(k));
+      else if (bagFilter === 'res') entries = entries.filter(([k]) => !FOOD_KEYS.has(k) && !COMBAT_MED_KEYS.has(k));
 
       if (!entries.length && (!packTools.length || bagFilter !== 'all')) {
         list.innerHTML = '<div class="inv-item">В этом разделе пусто</div>';
@@ -358,12 +392,31 @@ export function createRadialInventoryUI(ctx) {
           extraMeta = `<div id="raw-fish-freshness" class="inv-meta" style="${warn ? 'color:#f2957c' : ''}">Свежесть: ${minF}% ${warn ? '— скоро испортится!' : ''}</div>`;
         } else if (name === 'Испорченная рыба') {
           extraMeta = `<div class="inv-meta" style="color:#f2957c">Опасно есть · годится на наживку</div>`;
+        } else if (HEAL_ITEMS[name]) {
+          const h = HEAL_ITEMS[name];
+          const p = [];
+          if (h.bleed) p.push(`кровь −${h.bleed}`);
+          if (h.injury) p.push(`ушиб −${h.injury}`);
+          if (h.health) p.push(`+${h.health} HP`);
+          extraMeta = `<div class="inv-meta" style="color:#a9de87">Лечение: ${p.join(' · ')}</div>`;
+        } else if (name === 'Сырая шкура') {
+          extraMeta = `<div class="inv-meta">Выделай на сушилке для меховой накидки и апгрейдов</div>`;
         }
 
         row.innerHTML = `<div><div>${name} × ${count}</div>${extraMeta}</div>`;
         const btns = document.createElement('div');
         btns.className = 'btn-group';
 
+        if (HEAL_ITEMS[name] && applyTreatment) {
+          const btnHeal = document.createElement('button');
+          btnHeal.className = 'inv-use-btn';
+          btnHeal.textContent = 'Применить';
+          btnHeal.onclick = () => {
+            applyTreatment(name);
+            render();
+          };
+          btns.appendChild(btnHeal);
+        }
         if (EDIBLE_ITEMS[name]) {
           const btn = document.createElement('button');
           btn.className = 'inv-use-btn';
@@ -402,7 +455,6 @@ export function createRadialInventoryUI(ctx) {
       return;
     }
 
-    // Отображение конкретного слота экипировки
     const list = document.createElement('div');
     list.className = 'inv-list';
     list.style.maxHeight = '31vh';
@@ -412,7 +464,7 @@ export function createRadialInventoryUI(ctx) {
       handR: 'Правая рука',
       belt: state.hasBelt ? 'Пояс (до 2 предметов)' : 'Пояс не скрафчен — сделай в «Крафте»',
       sling: state.hasSling ? 'Лямка на плече (до 2 орудий)' : 'Лямка не скрафчена — сделай в «Крафте»',
-      back: 'Спина (лук и основной рюкзак)',
+      back: 'Спина (лук, рюкзак и накидка)',
     };
 
     const lbl = document.createElement('div');
@@ -456,6 +508,9 @@ export function createRadialInventoryUI(ctx) {
         list.appendChild(empty);
       }
     } else if (activeSlot === 'back') {
+      const cloakTxt = state.hasFurCloak
+        ? 'На плечах: Меховая накидка (защита от холода и дождя)'
+        : 'Накидки нет — выделай шкуры на сушилке и сшей в «Крафте»';
       const info = document.createElement('div');
       info.className = 'inv-item';
       info.innerHTML = `<div><div>${
@@ -463,10 +518,8 @@ export function createRadialInventoryUI(ctx) {
           ? 'Большой походный рюкзак (44 места)'
           : state.hasBackpack
             ? 'Плетёный рюкзак (24 места)'
-            : 'Спина свободна'
-      }</div><div class="inv-meta">${
-        state.hasFrontPack ? 'На груди висит второй рюкзак (+16 мест)' : 'В «Крафте» можно сделать нагрудный (+16) и походный (44) рюкзаки'
-      }</div></div>`;
+            : 'Рюкзака на спине нет'
+      }</div><div class="inv-meta">${cloakTxt}</div></div>`;
       list.appendChild(info);
     } else {
       const empty = document.createElement('div');
@@ -475,7 +528,6 @@ export function createRadialInventoryUI(ctx) {
       list.appendChild(empty);
     }
 
-    // Показываем остальные инструменты для быстрого перекладывания в 1 тап
     const others = state.tools.filter((t) => t.slot !== slotKey);
     if (others.length > 0) {
       const lbl2 = document.createElement('div');

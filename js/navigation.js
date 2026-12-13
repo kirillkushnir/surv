@@ -1,7 +1,12 @@
-import { getSoilAt, getPondFactor } from './world.js';
+import {
+  getPondFactor,
+  getBiomeAt,
+  isFordAt,
+  POIS,
+} from './world.js';
 
-const CELL_SIZE = 6; // размер одной клетки памяти в метрах
-const REVEAL_RADIUS = 17; // радиус обзора вокруг персонажа
+const CELL_SIZE = 8;      // размер одной клетки памяти в метрах (80×80 на 640×640)
+const REVEAL_RADIUS = 22; // радиус обзора вокруг персонажа
 
 function hash2(x, z) {
   let n = (Math.imul(x, 374761393) + Math.imul(z, 668265263)) | 0;
@@ -26,27 +31,41 @@ const CARDINALS = [
   { deg: 315, lbl: 'СЗ', major: false },
 ];
 
-const SOIL_FRESH_COLORS = {
-  water: [44, 114, 134],
-  sand: [184, 163, 116],
-  clay: [138, 98, 68],
-  rocky: [112, 118, 110],
-  loam: [76, 108, 62],
+const TERRAIN_FRESH_COLORS = {
+  water: [42, 114, 138],
+  ford: [110, 146, 148],
+  sand: [186, 166, 118],
+  birch_grove: [92, 132, 68],
+  taiga: [48, 84, 52],
+  rocky_hills: [120, 122, 112],
+  swamp: [76, 90, 52],
+  river_lake: [140, 138, 92],
 };
 
-const SOIL_FADED_COLORS = {
-  water: [56, 86, 94],
-  sand: [122, 114, 92],
-  clay: [96, 82, 68],
-  rocky: [88, 90, 86],
-  loam: [64, 76, 58],
+const TERRAIN_FADED_COLORS = {
+  water: [52, 82, 92],
+  ford: [82, 96, 98],
+  sand: [120, 112, 92],
+  birch_grove: [66, 82, 58],
+  taiga: [42, 60, 46],
+  rocky_hills: [86, 88, 84],
+  swamp: [56, 64, 48],
+  river_lake: [94, 92, 76],
+};
+
+const POI_COLORS = {
+  old_camp: '#f2b866',
+  ruins: '#d8cfc0',
+  grotto: '#a9b8c7',
+  fallen_log: '#b68f5c',
+  ford: '#6fd3e0',
 };
 
 export function createNavigationSystem({ state, world, packStash, getCameraYaw }) {
   const half = world.WORLD_SIZE / 2;
   const gridDim = Math.ceil(world.WORLD_SIZE / CELL_SIZE);
 
-  // visited: Map<cellIndex, { gx, gz, wx, wz, soil, seenAt, jitterX, jitterZ }>
+  // visited: Map<cellIndex, { gx, gz, wx, wz, terrain, seenAt, jitterX, jitterZ }>
   const visited = new Map();
 
   const compassCanvas = document.getElementById('compass-canvas');
@@ -81,11 +100,22 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
   function sampleCellTerrain(gx, gz) {
     const wx = -half + (gx + 0.5) * CELL_SIZE;
     const wz = -half + (gz + 0.5) * CELL_SIZE;
-    const isWater = getPondFactor(wx, wz) < 8.4;
-    const soil = isWater ? 'water' : getSoilAt(wx, wz).id;
-    const jx = (hash2(gx, gz) - 0.5) * 9.5;
-    const jz = (hash2(gx + 97, gz - 53) - 0.5) * 9.5;
-    return { gx, gz, wx, wz, soil, jitterX: jx, jitterZ: jz };
+    const wf = getPondFactor(wx, wz);
+
+    let terrain = 'birch_grove';
+    if (isFordAt(wx, wz)) {
+      terrain = 'ford';
+    } else if (wf < 8.4) {
+      terrain = 'water';
+    } else if (wf < 10.6) {
+      terrain = 'sand';
+    } else {
+      terrain = getBiomeAt(wx, wz).id;
+    }
+
+    const jx = (hash2(gx, gz) - 0.5) * 10.5;
+    const jz = (hash2(gx + 97, gz - 53) - 0.5) * 10.5;
+    return { gx, gz, wx, wz, terrain, jitterX: jx, jitterZ: jz };
   }
 
   function revealAround(px, pz) {
@@ -118,8 +148,8 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
 
   function getCellClarity(cell, nowDays, slowDecay = false) {
     const age = Math.max(0, nowDays - cell.seenAt);
-    const grace = slowDecay ? 3.2 : 1.1; // первые ~1.1 дня (для лагеря 3.2 дня) память 100% чёткая
-    const fadeSpan = slowDecay ? 6.5 : 3.2;
+    const grace = slowDecay ? 3.5 : 1.25;
+    const fadeSpan = slowDecay ? 7.0 : 3.5;
     if (age <= grace) return 1.0;
     return Math.max(0.16, 1.0 - (age - grace) / fadeSpan);
   }
@@ -140,9 +170,8 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
     c.clearRect(0, 0, w, h);
 
     const bearing = getCameraBearing();
-    const halfSpanRad = (78 * Math.PI) / 180; // видимое окно ±78°
+    const halfSpanRad = (78 * Math.PI) / 180;
 
-    // Деления шкалы каждые 15°
     c.strokeStyle = 'rgba(242, 244, 240, 0.28)';
     c.lineWidth = 1;
     for (let deg = 0; deg < 360; deg += 15) {
@@ -156,7 +185,6 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
       c.stroke();
     }
 
-    // Стороны света
     c.textAlign = 'center';
     c.textBaseline = 'middle';
     for (const pt of CARDINALS) {
@@ -168,7 +196,6 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
       c.fillText(pt.lbl, x, h * 0.44);
     }
 
-    // Метки костров, шалашей и оставленных рюкзаков на компасе
     const markers = [];
     for (const f of world.campfires) {
       markers.push({ x: f.x, z: f.z, color: f.fuel > 0 ? '#ff9d3b' : '#b89f82', r: 3.4 });
@@ -178,11 +205,23 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
       else if (obj.kind === 'tree' && obj.hasNotch) {
         markers.push({ x: obj.x, z: obj.z, color: '#ebd27f', r: 2.4 });
       }
+      else if (obj.kind === 'camp_struct' && obj.structType !== 'palisade') {
+  const col = obj.structType === 'stash' ? '#c49bff' : obj.structType === 'smoker' ? '#f0b65b' : '#7ec8e3';
+  markers.push({ x: obj.x, z: obj.z, color: col, r: 3.0 });
+}
     }
     if (packStash && packStash.droppedPacks) {
       for (const p of packStash.droppedPacks) {
         markers.push({ x: p.x, z: p.z, color: '#f56e5b', r: 4.0 });
       }
+    }
+    // Открытые точки интереса и броды в пределах 170 м
+    for (const poi of POIS) {
+      const dist = Math.hypot(poi.x - state.x, poi.z - state.z);
+      if (dist < 4 || dist > 170) continue;
+      const { gx, gz } = worldToGrid(poi.x, poi.z);
+      if (!visited.has(cellKey(gx, gz))) continue;
+      markers.push({ x: poi.x, z: poi.z, color: POI_COLORS[poi.type] || '#e3c87a', r: 2.8 });
     }
 
     for (const m of markers) {
@@ -198,7 +237,6 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
       c.fill();
     }
 
-    // Центральный треугольник-указатель
     c.fillStyle = '#d4f0be';
     c.beginPath();
     c.moveTo(w * 0.5, h - 1);
@@ -208,12 +246,11 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
     c.fill();
   }
 
-  // === ОТРИСОВКА КАРТЫ (МИНИ И ПОЛНОЭКРАННАЯ) С ЭФФЕКТОМ ЗАБЫВАНИЯ ===
+  // === ОТРИСОВКА КАРТЫ (МИНИ И ПОЛНОЭКРАННАЯ) С БИОМАМИ, POI И ЭФФЕКТОМ ЗАБЫВАНИЯ ===
   function drawMap(ctx, size, viewRadius, isFull = false) {
     const nowDays = getTotalDays();
     ctx.clearRect(0, 0, size, size);
 
-    // Фон тумана войны (неизведанная территория)
     ctx.fillStyle = '#141b17';
     ctx.fillRect(0, 0, size, size);
 
@@ -226,27 +263,26 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
 
     const cellPx = Math.ceil(CELL_SIZE * scale) + 0.8;
 
-    // 1. Рисуем исследованные клетки
+    // 1. Исследованные клетки с биомными цветами
     for (const cell of visited.values()) {
       const sx = toScreenX(cell.wx);
       const sy = toScreenY(cell.wz);
       if (sx < -cellPx || sx > size + cellPx || sy < -cellPx || sy > size + cellPx) continue;
 
       const clarity = getCellClarity(cell, nowDays, false);
-      const fresh = SOIL_FRESH_COLORS[cell.soil] || SOIL_FRESH_COLORS.loam;
-      const faded = SOIL_FADED_COLORS[cell.soil] || SOIL_FADED_COLORS.loam;
+      const fresh = TERRAIN_FRESH_COLORS[cell.terrain] || TERRAIN_FRESH_COLORS.birch_grove;
+      const faded = TERRAIN_FADED_COLORS[cell.terrain] || TERRAIN_FADED_COLORS.birch_grove;
 
       const r = Math.round(faded[0] + (fresh[0] - faded[0]) * clarity);
       const g = Math.round(faded[1] + (fresh[1] - faded[1]) * clarity);
       const b = Math.round(faded[2] + (fresh[2] - faded[2]) * clarity);
 
-      // Чем хуже память, тем более расплывчатое и смещённое «пятно»
       const blurShift = (1 - clarity) * 0.45;
       const ox = cell.jitterX * blurShift * scale;
       const oy = cell.jitterZ * blurShift * scale;
-      const expand = (1 - clarity) * 2.2;
+      const expand = (1 - clarity) * 2.0;
 
-      ctx.fillStyle = `rgba(${r},${g},${b},${(0.32 + clarity * 0.68).toFixed(2)})`;
+      ctx.fillStyle = `rgba(${r},${g},${b},${(0.34 + clarity * 0.66).toFixed(2)})`;
       ctx.fillRect(
         sx - cellPx * 0.5 + ox - expand * 0.5,
         sy - cellPx * 0.5 + oy - expand * 0.5,
@@ -255,14 +291,14 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
       );
     }
 
-    // 2. Рисуем ориентиры на открытых клетках (с забыванием точности!)
-    const drawLandmark = (wx, wz, color, rPx, slowDecay, labelIfFoggy = false) => {
+    // 2. Ориентиры и точки интереса на открытых клетках
+    const drawLandmark = (wx, wz, color, rPx, slowDecay, labelIfFoggy = false, shape = 'circle') => {
       const { gx, gz } = worldToGrid(wx, wz);
       const cell = visited.get(cellKey(gx, gz));
       if (!cell) return;
 
       const clarity = getCellClarity(cell, nowDays, slowDecay);
-      const drift = (1 - clarity); // 0 = точно, >0.4 = начинает «плавать» по памяти
+      const drift = 1 - clarity;
       const jx = (hash2(Math.round(wx * 3), Math.round(wz * 3)) - 0.5) * 14 * drift;
       const jz = (hash2(Math.round(wx * 3) + 41, Math.round(wz * 3) - 19) - 0.5) * 14 * drift;
 
@@ -270,22 +306,31 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
       const sy = toScreenY(wz + jz);
       if (sx < -12 || sx > size + 12 || sy < -12 || sy > size + 12) return;
 
-      if (clarity > 0.55) {
+      if (clarity > 0.52) {
         ctx.fillStyle = color;
-        ctx.globalAlpha = 0.5 + clarity * 0.5;
-        ctx.beginPath();
-        ctx.arc(sx, sy, rPx, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.globalAlpha = 0.55 + clarity * 0.45;
+        if (shape === 'diamond') {
+          ctx.beginPath();
+          ctx.moveTo(sx, sy - rPx);
+          ctx.lineTo(sx + rPx, sy);
+          ctx.lineTo(sx, sy + rPx);
+          ctx.lineTo(sx - rPx, sy);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(sx, sy, rPx, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.globalAlpha = 1;
       } else {
-        // Нечёткая память: мягкое размытое пятно и знак «?» («где-то тут было...»)
         ctx.fillStyle = color;
         ctx.globalAlpha = 0.22 + clarity * 0.25;
         ctx.beginPath();
-        ctx.arc(sx, sy, rPx * 2.1, 0, Math.PI * 2);
+        ctx.arc(sx, sy, rPx * 2.0, 0, Math.PI * 2);
         ctx.fill();
         if (labelIfFoggy || isFull) {
-          ctx.globalAlpha = 0.58;
+          ctx.globalAlpha = 0.6;
           ctx.fillStyle = '#e7e4d3';
           ctx.font = 'bold 9px sans-serif';
           ctx.textAlign = 'center';
@@ -296,26 +341,49 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
       }
     };
 
+    // Открытые точки интереса (руины, гроты, поваленные стволы, старые лагеря, броды)
+    for (const poi of POIS) {
+      drawLandmark(
+        poi.x,
+        poi.z,
+        POI_COLORS[poi.type] || '#f2b866',
+        isFull ? 4.2 : 3.8,
+        true,
+        true,
+        'diamond'
+      );
+    }
+
     for (let i = 0; i < world.interactables.length; i++) {
       const it = world.interactables[i];
-      if (it.kind === 'rock') {
-        drawLandmark(it.x, it.z, '#bfc4bf', isFull ? 2.4 : 2.1, false, false);
-      } else if (it.kind === 'bush' && it.berriesLeft > 0) {
-        drawLandmark(it.x, it.z, it.bushType === 'strawberry' ? '#e3645b' : '#8d68b8', isFull ? 2.2 : 1.9, false, false);
+      if (it.kind === 'rock' && !isFull) {
+        drawLandmark(it.x, it.z, '#bfc4bf', 1.8, false, false);
+      } else if (it.kind === 'bush' && it.berriesLeft > 0 && !isFull) {
+        drawLandmark(it.x, it.z, it.bushType === 'strawberry' ? '#e3645b' : '#8d68b8', 1.7, false, false);
       } else if (it.kind === 'tree' && it.hasNotch) {
-        drawLandmark(it.x, it.z, '#f0d678', isFull ? 3.2 : 2.8, true, true);
+        drawLandmark(it.x, it.z, '#f0d678', isFull ? 2.8 : 2.6, true, true);
       } else if (it.kind === 'shelter') {
-        drawLandmark(it.x, it.z, '#8ee667', isFull ? 4.4 : 3.8, true, true);
-      }
+        drawLandmark(it.x, it.z, '#8ee667', isFull ? 4.0 : 3.8, true, true);
+      } else if (it.kind === 'camp_struct') {
+  const col =
+    it.structType === 'stash'
+      ? '#c49bff'
+      : it.structType === 'smoker'
+        ? '#f0b65b'
+        : it.structType === 'canopy'
+          ? '#7ec8e3'
+          : '#9e886b';
+  drawLandmark(it.x, it.z, col, isFull ? 3.5 : 3.2, true, it.structType !== 'palisade');
+}
     }
 
     for (const f of world.campfires) {
-      drawLandmark(f.x, f.z, f.fuel > 0 ? '#ff9933' : '#b89b78', isFull ? 4.4 : 3.8, true, true);
+      drawLandmark(f.x, f.z, f.fuel > 0 ? '#ff9933' : '#b89b78', isFull ? 4.0 : 3.8, true, true);
     }
 
     if (packStash && packStash.droppedPacks) {
       for (const p of packStash.droppedPacks) {
-        drawLandmark(p.x, p.z, '#ff6454', isFull ? 5.0 : 4.2, true, true);
+        drawLandmark(p.x, p.z, '#ff6454', isFull ? 4.6 : 4.2, true, true);
       }
     }
 
@@ -324,18 +392,16 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
     const py = toScreenY(state.z);
     const bear = getCameraBearing();
 
-    // Конус взгляда
     ctx.save();
     ctx.translate(px, py);
     ctx.rotate(bear);
     ctx.fillStyle = 'rgba(218, 245, 198, 0.24)';
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.arc(0, 0, isFull ? 18 : 16, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55);
+    ctx.arc(0, 0, isFull ? 16 : 16, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55);
     ctx.closePath();
     ctx.fill();
 
-    // Стрелка игрока
     ctx.fillStyle = '#ffffff';
     ctx.strokeStyle = '#182419';
     ctx.lineWidth = 1.5;
@@ -349,7 +415,6 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
     ctx.stroke();
     ctx.restore();
 
-    // Подпись «С» (Север) вверху карты
     ctx.fillStyle = 'rgba(240, 134, 108, 0.9)';
     ctx.font = '700 10px sans-serif';
     ctx.textAlign = 'center';
@@ -360,12 +425,13 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
   function openFullMap() {
     if (!fullOverlay) return;
     fullOpen = true;
+    const biome = getBiomeAt(state.x, state.z);
     fullOverlay.innerHTML = `
       <div class="radial-card map-modal-card">
         <div class="radial-top">
           <div>
-            <div class="panel-title">Карта памяти</div>
-            <div class="panel-sub">Открывается по мере ходьбы · Старые места со временем тускнеют</div>
+            <div class="panel-title">Карта памяти · 640×640 м</div>
+            <div class="panel-sub">Сейчас: ${biome.name} · Старые места со временем тускнеют</div>
           </div>
           <button id="map-close" class="icon-btn">✕</button>
         </div>
@@ -376,8 +442,8 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
           <span><i style="background:#ff9933"></i>Костёр</span>
           <span><i style="background:#8ee667"></i>Шалаш</span>
           <span><i style="background:#ff6454"></i>Рюкзак</span>
-          <span><i style="background:#f0d678"></i>Зарубка</span>
-          <span><i style="background:#bfc4bf"></i>Камни</span>
+          <span><i style="background:#f2b866"></i>Находки</span>
+          <span><i style="background:#6fd3e0"></i>Брод</span>
           <span><b>?</b> — подзабыто</span>
         </div>
       </div>
@@ -418,7 +484,7 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
     if (drawTimer <= 0) {
       drawTimer = 0.25;
       if (miniCtx && miniCanvas) {
-        drawMap(miniCtx, miniCanvas.width, 46, false);
+        drawMap(miniCtx, miniCanvas.width, 64, false);
       }
       if (fullOpen && fullCtx && fullCanvas) {
         drawMap(fullCtx, fullCanvas.width, world.WORLD_SIZE * 0.5, true);
@@ -431,19 +497,26 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
     for (const [k, c] of visited.entries()) {
       cells.push([k, Math.round(c.seenAt * 100) / 100]);
     }
-    return { gridDim, cells };
+    return { gridDim, cellSize: CELL_SIZE, cells };
   }
 
   function restore(data) {
     visited.clear();
-    if (!data || !Array.isArray(data.cells)) return;
-    if (data.gridDim && data.gridDim !== gridDim) return;
+    if (!data || !Array.isArray(data.cells)) {
+      revealAround(state.x, state.z);
+      return;
+    }
+    if (data.gridDim !== gridDim) {
+      revealAround(state.x, state.z);
+      return;
+    }
     for (const [k, seenAt] of data.cells) {
       const gz = Math.floor(k / gridDim);
       const gx = k - gz * gridDim;
       if (gx < 0 || gx >= gridDim || gz < 0 || gz >= gridDim) continue;
       visited.set(k, { ...sampleCellTerrain(gx, gz), seenAt });
     }
+    revealAround(state.x, state.z);
   }
 
   revealAround(state.x, state.z);

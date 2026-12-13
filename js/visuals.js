@@ -1,5 +1,12 @@
 import * as THREE from 'three';
-import { getHeightAt, getSoilAt, getPondFactor, PONDS } from './world.js';
+import {
+  WATER_LEVEL,
+  getHeightAt,
+  getSoilAt,
+  getBiomeAt,
+  getPondFactor,
+} from './world.js';
+import { hash2 } from './biomes.js';
 import { createSkyDome } from './sky.js';
 import { loadRealPbrTextures } from './pbrTextures.js';
 
@@ -13,9 +20,13 @@ function createRng(seed) {
   };
 }
 
-// === 1. МУЛЬТИТЕКСТУРНЫЙ PBR-ШЕЙДЕР ЗЕМЛИ (фотосканы + бесшовный dual-scale + мокрота) ===
+function wrapIndex(v, n) {
+  return ((v % n) + n) % n;
+}
+
+// === 1. МУЛЬТИТЕКСТУРНЫЙ PBR-ШЕЙДЕР ЗЕМЛИ (5 биомов + фотосканы + бесшовный dual-scale + мокрота) ===
 function enhanceGroundMaterial(mat, sharedUniforms) {
-  mat.customProgramCacheKey = () => 'wild_ground_photo_pbr_v3';
+  mat.customProgramCacheKey = () => 'wild_ground_photo_pbr_v4_biomes';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uWetness = sharedUniforms.uWetness;
     shader.uniforms.uTexForest = sharedUniforms.uTexForest;
@@ -66,7 +77,6 @@ function enhanceGroundMaterial(mat, sharedUniforms) {
              u.y
            );
          }
-         // Двухмасштабное чтение с поворотом — полностью убирает «плитку» на фототекстурах
          vec3 sampleSeamless(sampler2D tex, vec2 xz, float scale, float blendNoise) {
            vec2 uv1 = xz * scale;
            if (uShaderLevel < 0.5) return texture2D(tex, uv1).rgb;
@@ -78,51 +88,66 @@ function enhanceGroundMaterial(mat, sharedUniforms) {
       .replace(
         '#include <color_fragment>',
         `vec2 xz = vWildWPos.xz;
-         float nMacro = wNoise(xz * 0.065);
-         float nMid = wNoise(xz * 0.24 + 11.4);
+         float nMacro = wNoise(xz * 0.055);
+         float nMid = wNoise(xz * 0.22 + 11.4);
          float nTile = wNoise(xz * 0.14 - 4.2);
 
-         // Читаем 4 слоя (если фото ещё не загружено — подкрашиваем фоллбэк реалистичной палитрой)
-         vec3 sForest = sampleSeamless(uTexForest, xz, 0.26, nTile);
-         vec3 cForest = mix(sForest * vec3(0.24, 0.34, 0.16), sForest, uRealFlags.x);
+         vec3 biomeVCol = vec3(0.35, 0.45, 0.26);
+         #ifdef USE_COLOR
+           biomeVCol = vColor.rgb;
+         #endif
+
+         // Оттенок биома из вершин чанка: для фототекстур мягко тонируем, для фоллбэка берём напрямую
+         vec3 photoTint = clamp(biomeVCol / vec3(0.35, 0.44, 0.26), vec3(0.60), vec3(1.32));
+
+         vec3 sForest = sampleSeamless(uTexForest, xz, 0.25, nTile);
+         vec3 cForest = mix(sForest * biomeVCol * 1.12, sForest * photoTint, uRealFlags.x);
 
          vec3 sSand = sampleSeamless(uTexSand, xz, 0.28, nTile);
-         vec3 cSand = mix(sSand * vec3(0.58, 0.51, 0.34), sSand, uRealFlags.y);
+         vec3 cSand = mix(sSand * vec3(0.58, 0.52, 0.35), sSand, uRealFlags.y);
 
-         vec3 sRock = sampleSeamless(uTexRock, xz, 0.22, nTile);
-         vec3 cRock = mix(sRock * vec3(0.32, 0.33, 0.31), sRock, uRealFlags.z);
+         vec3 sRock = sampleSeamless(uTexRock, xz, 0.21, nTile);
+         vec3 cRock = mix(sRock * vec3(0.36, 0.37, 0.35), sRock, uRealFlags.z);
 
          vec3 sClay = sampleSeamless(uTexClay, xz, 0.26, nTile);
-         vec3 cClay = mix(sClay * vec3(0.42, 0.28, 0.18), sClay, uRealFlags.w);
+         vec3 cClay = mix(sClay * vec3(0.42, 0.29, 0.19), sClay, uRealFlags.w);
 
-         // Плавные веса почв (совпадают с getSoilAt из world.js)
-         float clayN = sin(xz.x * 0.065 + 1.5) * sin(xz.y * 0.065 - 0.8);
-         float rockN = cos(xz.x * 0.058 - 2.1) * cos(xz.y * 0.055 + 1.4);
-         float wClay = smoothstep(0.28, 0.54, clayN + (nMid - 0.5) * 0.18);
-         float wRockSoil = smoothstep(0.34, 0.58, rockN + (nMid - 0.5) * 0.18);
+         float clayN = sin(xz.x * 0.045 + 1.5) * sin(xz.y * 0.045 - 0.8);
+         float rockN = cos(xz.x * 0.042 - 2.1) * cos(xz.y * 0.040 + 1.4);
+         float wClay = smoothstep(0.32, 0.58, clayN + (nMid - 0.5) * 0.18);
+         float wRockSoil = smoothstep(0.36, 0.62, rockN + (nMid - 0.5) * 0.18);
          float slope = 1.0 - clamp(vWildWNorm.y, 0.0, 1.0);
-         float wRock = clamp(max(wRockSoil, smoothstep(0.08, 0.28, slope)), 0.0, 1.0);
-         float wSand = 1.0 - smoothstep(-0.28, 0.32, vWildWPos.y + (nMid - 0.5) * 0.16);
+         float highRock = smoothstep(2.6, 4.6, vWildWPos.y + (nMacro - 0.5) * 1.2);
+         float wRock = clamp(max(max(wRockSoil, highRock * 0.85), smoothstep(0.07, 0.24, slope)), 0.0, 1.0);
 
-         vec3 groundCol = mix(cForest, cClay, wClay);
+         // Песок у кромки воды (относительно WATER_LEVEL = -0.32)
+         float hAboveWater = vWildWPos.y - (${WATER_LEVEL.toFixed(2)});
+         float sandMask = (1.0 - smoothstep(0.02, 0.58, hAboveWater + (nMid - 0.5) * 0.16))
+                        * smoothstep(-0.25, 0.08, hAboveWater);
+         // В болоте меньше яркого песка — там тёмный торф/глина
+         float sandyBiome = smoothstep(0.30, 0.48, biomeVCol.r + biomeVCol.g * 0.35);
+         float wSand = clamp(sandMask * mix(0.35, 1.0, sandyBiome), 0.0, 1.0);
+
+         vec3 groundCol = mix(cForest, cClay, wClay * 0.72);
          groundCol = mix(groundCol, cRock, wRock);
          groundCol = mix(groundCol, cSand, wSand);
 
-         // Природная вариативность яркости и влажность берега/дождя
-         groundCol *= 0.82 + nMacro * 0.28 + (nMid - 0.5) * 0.10;
-         float shoreWet = 1.0 - smoothstep(-0.34, 0.14, vWildWPos.y);
+         // Природная вариативность яркости и влажность берега/дождя/болотных низин
+         groundCol *= 0.84 + nMacro * 0.26 + (nMid - 0.5) * 0.10;
+         float shoreWet = 1.0 - smoothstep(-0.06, 0.42, hAboveWater);
          float puddleMask = smoothstep(0.46, 0.72, nMid * 0.7 + nMacro * 0.3) * uWetness;
          float wetAmt = clamp(max(shoreWet, uWetness * 0.68 + puddleMask * 0.35), 0.0, 1.0);
-         groundCol *= mix(1.0, 0.60, wetAmt);
+         groundCol *= mix(1.0, 0.58, wetAmt);
 
          diffuseColor.rgb = groundCol;`
       )
       .replace(
         '#include <roughnessmap_fragment>',
         `#include <roughnessmap_fragment>
-         float rShore = 1.0 - smoothstep(-0.34, 0.14, vWildWPos.y);
-         float rPuddle = smoothstep(0.50, 0.72, wNoise(vWildWPos.xz * 0.24 + 11.4)) * uWetness;
-         float rSlope = smoothstep(0.08, 0.28, 1.0 - clamp(vWildWNorm.y, 0.0, 1.0));
+         float rH = vWildWPos.y - (${WATER_LEVEL.toFixed(2)});
+         float rShore = 1.0 - smoothstep(-0.06, 0.42, rH);
+         float rPuddle = smoothstep(0.50, 0.72, wNoise(vWildWPos.xz * 0.22 + 11.4)) * uWetness;
+         float rSlope = smoothstep(0.07, 0.24, 1.0 - clamp(vWildWNorm.y, 0.0, 1.0));
          roughnessFactor = mix(0.90, 0.74, rSlope);
          roughnessFactor = mix(roughnessFactor, 0.18, clamp(max(rShore * 0.88, rPuddle * 0.94 + uWetness * 0.32), 0.0, 0.94));`
       );
@@ -158,11 +183,8 @@ function enhanceFoliageWind(mat, sharedUniforms, amp = 0.11) {
   mat.needsUpdate = true;
 }
 
-// === 3. ЖИВАЯ ШЕЙДЕРНАЯ ВОДА С ПЕРСПЕКТИВНЫМ ФРЕНЕЛЕМ И СОЛНЕЧНОЙ ДОРОЖКОЙ ===
+// === 3. ЖИВАЯ ШЕЙДЕРНАЯ ВОДА ДЛЯ ЧАНКОВ (река с течением, озеро, пруд, броды, болота) ===
 function createLivingWaterMaterial(sharedUniforms) {
-  const p0 = PONDS[0];
-  const p1 = PONDS[1];
-
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -177,15 +199,19 @@ function createLivingWaterMaterial(sharedUniforms) {
       uHorizonColor: sharedUniforms.uHorizonColor,
       uFogColor: sharedUniforms.uFogColor,
       uFogDensity: sharedUniforms.uFogDensity,
-      uPond0: { value: new THREE.Vector3(p0.x, p0.z, p0.scale) },
-      uPond1: { value: new THREE.Vector3(p1.x, p1.z, p1.scale) },
     },
     vertexShader: `
+      attribute float aDepth;
+      attribute vec2 aFlow;
       varying vec3 vWorldPos;
       varying float vFogDepth;
+      varying float vDepth;
+      varying vec2 vFlow;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
+        vDepth = aDepth;
+        vFlow = aFlow;
         vec4 mv = viewMatrix * wp;
         vFogDepth = -mv.z;
         gl_Position = projectionMatrix * mv;
@@ -201,11 +227,11 @@ function createLivingWaterMaterial(sharedUniforms) {
       uniform vec3 uHorizonColor;
       uniform vec3 uFogColor;
       uniform float uFogDensity;
-      uniform vec3 uPond0;
-      uniform vec3 uPond1;
 
       varying vec3 vWorldPos;
       varying float vFogDepth;
+      varying float vDepth;
+      varying vec2 vFlow;
 
       float hash21(vec2 p) {
         p = fract(p * vec2(123.34, 456.21));
@@ -224,31 +250,14 @@ function createLivingWaterMaterial(sharedUniforms) {
         );
       }
 
-      float pondDistOne(vec2 xz, vec3 p) {
-        vec2 d = (xz - p.xy) / p.z;
-        float a = atan(d.y, d.x);
-        float wobble = sin(a * 3.0) * 1.4 + cos(a * 2.0) * 1.1;
-        return length(d) + wobble;
-      }
-
-      float groundHeight(vec2 xz) {
-        float pd = min(pondDistOne(xz, uPond0), pondDistOne(xz, uPond1));
-        float hills = sin(xz.x * 0.045) * cos(xz.y * 0.045) * 1.15
-                    + sin(xz.x * 0.12 + xz.y * 0.09) * 0.3;
-        if (pd < 9.5) {
-          float depth = (1.0 - pd / 9.5) * 1.65;
-          return hills * 0.2 - depth;
-        }
-        return hills;
-      }
-
-      float waveHeight(vec2 p, float t) {
+      float waveHeight(vec2 p, vec2 flow, float t) {
+        vec2 fp = p - flow * t * 1.65;
         float w = 0.0;
-        w += sin(p.x * 1.35 + t * 1.45 + p.y * 0.45) * 0.30;
-        w += cos(p.y * 1.65 - t * 1.15 + p.x * 0.6) * 0.26;
-        w += (noise2(p * 1.4 + vec2(t * 0.45, -t * 0.32)) - 0.5) * 0.52;
+        w += sin(fp.x * 1.35 + t * 1.45 + fp.y * 0.45) * 0.30;
+        w += cos(fp.y * 1.65 - t * 1.15 + fp.x * 0.60) * 0.26;
+        w += (noise2(fp * 1.4 + vec2(t * 0.45, -t * 0.32)) - 0.5) * 0.52;
         if (uQuality > 0.5) {
-          w += (noise2(p * 3.5 - vec2(t * 0.72, t * 0.55)) - 0.5) * 0.25;
+          w += (noise2(fp * 3.4 - vec2(t * 0.72, t * 0.55)) - 0.5) * 0.25;
         }
         if (uRain > 0.05 && uQuality > 0.5) {
           vec2 cell = floor(p * 1.15);
@@ -263,59 +272,61 @@ function createLivingWaterMaterial(sharedUniforms) {
       }
 
       void main() {
+        float depth = vDepth;
+        if (depth <= 0.004) discard;
+
         vec2 xz = vWorldPos.xz;
-        float gY = groundHeight(xz);
-        float depth = -0.32 - gY;
-        if (depth <= 0.0) discard;
-
+        float flowSpeed = length(vFlow);
         float t = uTime;
-        float eps = 0.13;
-        float hC = waveHeight(xz, t);
-        float hX = waveHeight(xz + vec2(eps, 0.0), t);
-        float hZ = waveHeight(xz + vec2(0.0, eps), t);
+        float eps = 0.14;
+        float hC = waveHeight(xz, vFlow, t);
+        float hX = waveHeight(xz + vec2(eps, 0.0), vFlow, t);
+        float hZ = waveHeight(xz + vec2(0.0, eps), vFlow, t);
 
-        float normalStr = mix(0.24, 0.40, clamp(uQuality * 0.5, 0.0, 1.0));
+        float normalStr = mix(0.24, 0.42, clamp(uQuality * 0.5, 0.0, 1.0)) * (1.0 + flowSpeed * 0.45);
         vec3 N = normalize(vec3((hC - hX) * normalStr, 1.0, (hC - hZ) * normalStr));
-        // Настоящий перспективный вектор взгляда на каждый пиксель воды!
         vec3 V = normalize(cameraPosition - vWorldPos);
         vec3 L = normalize(uSunDir);
 
-        vec3 shallowCol = vec3(0.20, 0.38, 0.34);
-        vec3 deepCol = vec3(0.03, 0.13, 0.18);
-        float depthFactor = smoothstep(0.04, 1.15, depth);
+        vec3 shallowCol = vec3(0.20, 0.37, 0.32);
+        vec3 deepCol = vec3(0.03, 0.13, 0.19);
+        float depthFactor = smoothstep(0.04, 1.25, depth);
         vec3 waterCol = mix(shallowCol, deepCol, depthFactor);
 
         if (uQuality > 0.5) {
-          float c1 = noise2(xz * 2.4 + vec2(t * 0.55, t * 0.32));
-          float c2 = noise2(xz * 3.6 - vec2(t * 0.42, -t * 0.6));
+          vec2 cUv = xz - vFlow * t * 1.1;
+          float c1 = noise2(cUv * 2.3 + vec2(t * 0.52, t * 0.30));
+          float c2 = noise2(cUv * 3.5 - vec2(t * 0.40, -t * 0.58));
           float caust = pow(clamp(1.0 - abs(c1 - c2) * 3.1, 0.0, 1.0), 3.0);
           float sunUp = smoothstep(0.05, 0.45, L.y);
           waterCol += uSunColor * caust * (1.0 - depthFactor) * 0.30 * sunUp;
         }
 
-        // Реалистичное отражение неба по углу взгляда (Френель)
+        // Френель и отражение неба
         float NdotV = clamp(dot(N, V), 0.0, 1.0);
         float fresnel = 0.04 + 0.96 * pow(1.0 - NdotV, 4.0);
         vec3 R = reflect(-V, N);
         vec3 reflSky = mix(uHorizonColor, uSkyColor, clamp(R.y * 1.4, 0.0, 1.0));
         vec3 col = mix(waterCol, reflSky, clamp(fresnel * 0.92, 0.08, 0.92));
 
-        // Искристая солнечная дорожка по волнам
+        // Солнечная дорожка по волнам
         vec3 H = normalize(L + V);
         float specPow = uQuality > 1.5 ? 160.0 : 80.0;
         float spec = pow(max(dot(N, H), 0.0), specPow);
         float sunVis = smoothstep(0.02, 0.25, L.y) * (1.0 - uRain * 0.7);
         col += uSunColor * spec * 2.1 * sunVis;
 
-        // Береговая пена
-        float foamWave = sin(depth * 22.0 - t * 2.4 + noise2(xz * 2.2) * 4.5);
+        // Береговая пена + буруны на мелких речных бродах
+        float foamNoise = noise2((xz - vFlow * t * 1.4) * 2.2);
+        float foamWave = sin(depth * 22.0 - t * 2.4 + foamNoise * 4.5);
         float foamLine = smoothstep(0.24, 0.02, depth) * smoothstep(0.15, 0.75, foamWave * 0.5 + 0.5);
-        float foamRim = smoothstep(0.08, 0.01, depth);
-        float foam = clamp(foamLine * 0.55 + foamRim * 0.78, 0.0, 0.9);
+        float foamRim = smoothstep(0.075, 0.01, depth);
+        float fordRipple = flowSpeed * smoothstep(0.32, 0.06, depth) * smoothstep(0.45, 0.82, foamNoise) * 0.65;
+        float foam = clamp(foamLine * 0.52 + foamRim * 0.74 + fordRipple, 0.0, 0.92);
         vec3 foamColor = mix(vec3(0.76, 0.84, 0.82), uHorizonColor * 1.12, 0.35);
         col = mix(col, foamColor, foam * (0.45 + 0.55 * smoothstep(0.0, 0.4, L.y + 0.25)));
 
-        float alpha = smoothstep(0.0, 0.14, depth) * mix(0.62, 0.94, depthFactor);
+        float alpha = smoothstep(0.004, 0.14, depth) * mix(0.60, 0.94, depthFactor);
         alpha = clamp(alpha + foam * 0.28, 0.0, 0.96);
 
         float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
@@ -664,7 +675,288 @@ function createRainLensOverlay() {
   return { update, clear };
 }
 
-// === 7. ГЛАВНЫЙ МОДУЛЬ ВИЗУАЛА v1.2 ===
+// === 7. СКОЛЬЗЯЩИЙ ПУЛ ПОДЛЕСКА ВОКРУГ ИГРОКА (4 DRAW CALLS НА ВСЮ КАРТУ 640×640) ===
+function createSlidingDetailPool(scene, shared) {
+  const POOL_N = 18;           // 18×18 клеток
+  const HALF_N = POOL_N / 2;   // 9 клеток в каждую сторону
+  const CELL = 4;              // 4 м на клетку -> 72×72 м плотного подлеска вокруг игрока
+  const TOTAL_CELLS = POOL_N * POOL_N; // 324 клетки
+
+  const GRASS_PER = 16;  // 5184 макс. (Ultra)
+  const FERN_PER = 3;    // 972 макс.
+  const FLOWER_PER = 2;  // 648 макс.
+  const PEBBLE_PER = 3;  // 972 макс.
+
+  const grassMax = TOTAL_CELLS * GRASS_PER;
+  const fernsMax = TOTAL_CELLS * FERN_PER;
+  const flowersMax = TOTAL_CELLS * FLOWER_PER;
+  const pebblesMax = TOTAL_CELLS * PEBBLE_PER;
+
+  const grassMesh = new THREE.InstancedMesh(
+    createRichGrassGeometry(),
+    makeWindInstancedMaterial(shared, 0.42, 0.16, 0.84),
+    grassMax
+  );
+  grassMesh.castShadow = false;
+  grassMesh.receiveShadow = true;
+  grassMesh.frustumCulled = false;
+  scene.add(grassMesh);
+
+  const fernMesh = new THREE.InstancedMesh(
+    createFernGeometry(),
+    makeWindInstancedMaterial(shared, 0.24, 0.08, 0.82),
+    fernsMax
+  );
+  fernMesh.castShadow = false;
+  fernMesh.receiveShadow = true;
+  fernMesh.frustumCulled = false;
+  scene.add(fernMesh);
+
+  const flowerMesh = new THREE.InstancedMesh(
+    new THREE.DodecahedronGeometry(0.055, 0),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75 }),
+    flowersMax
+  );
+  flowerMesh.castShadow = false;
+  flowerMesh.frustumCulled = false;
+  scene.add(flowerMesh);
+
+  const pebbleMesh = new THREE.InstancedMesh(
+    new THREE.OctahedronGeometry(0.09, 0),
+    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0.05 }),
+    pebblesMax
+  );
+  pebbleMesh.castShadow = false;
+  pebbleMesh.receiveShadow = true;
+  pebbleMesh.frustumCulled = false;
+  scene.add(pebbleMesh);
+
+  const cellWorldX = new Int32Array(TOTAL_CELLS).fill(999999);
+  const cellWorldZ = new Int32Array(TOTAL_CELLS).fill(999999);
+
+  const dummy = new THREE.Object3D();
+  const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+  const col = new THREE.Color();
+
+  // Биомные палитры травы и папоротников
+  const cBirchA = new THREE.Color(0x527a34);
+  const cBirchB = new THREE.Color(0x84823e);
+  const cTaigaA = new THREE.Color(0x2f532a);
+  const cTaigaB = new THREE.Color(0x475e31);
+  const cSwampA = new THREE.Color(0x5b642c);
+  const cSwampB = new THREE.Color(0x736b32);
+  const cRockyA = new THREE.Color(0x6e733b);
+  const cRockyB = new THREE.Color(0x888147);
+
+  const cFern1 = new THREE.Color(0x32632d);
+  const cFern2 = new THREE.Color(0x4b7834);
+  const cFernSwamp = new THREE.Color(0x4d5f29);
+
+  const flowerPalette = [
+    new THREE.Color(0xf2ecc8),
+    new THREE.Color(0xebd26a),
+    new THREE.Color(0x9cbbe3),
+    new THREE.Color(0xe8a7b8),
+  ];
+
+  function cellRnd(cx, cz, salt) {
+    return hash2(cx * 31 + salt * 17, cz * 37 - salt * 23);
+  }
+
+  function fillCell(cx, cz, slot) {
+    const x0 = cx * CELL;
+    const z0 = cz * CELL;
+    const centerBiome = getBiomeAt(x0 + CELL * 0.5, z0 + CELL * 0.5);
+    const bId = centerBiome.id;
+
+    // 1. ТРАВА (чередуемые индексы: k * TOTAL_CELLS + slot для плавного масштабирования пресетов)
+    for (let k = 0; k < GRASS_PER; k++) {
+      const idx = k * TOTAL_CELLS + slot;
+      const r1 = cellRnd(cx, cz, k * 5 + 1);
+      const r2 = cellRnd(cx, cz, k * 5 + 2);
+      const r3 = cellRnd(cx, cz, k * 5 + 3);
+      const r4 = cellRnd(cx, cz, k * 5 + 4);
+
+      const x = x0 + r1 * CELL;
+      const z = z0 + r2 * CELL;
+      const y = getHeightAt(x, z);
+      const wf = getPondFactor(x, z);
+
+      let skip = y < WATER_LEVEL + 0.06 || wf < 10.1;
+      if (!skip) {
+        const soil = getSoilAt(x, z);
+        if (soil.id === 'water' || soil.id === 'sand') skip = true;
+        else if (soil.id === 'rocky' && r3 < 0.68) skip = true;
+        else if (bId === 'rocky_hills' && r3 < 0.45) skip = true;
+        else if (soil.id === 'clay' && bId !== 'swamp' && r3 < 0.35) skip = true;
+      }
+
+      if (skip) {
+        grassMesh.setMatrixAt(idx, zeroMat);
+        grassMesh.setColorAt(idx, cBirchA);
+        continue;
+      }
+
+      dummy.position.set(x, y - 0.02, z);
+      dummy.rotation.set((r3 - 0.5) * 0.14, r4 * Math.PI * 2, (r1 - 0.5) * 0.14);
+      const sc = (bId === 'swamp' ? 0.92 : 0.72) + r3 * 0.85;
+      const hMult = bId === 'swamp' ? 1.15 : bId === 'rocky_hills' ? 0.72 : 0.85;
+      dummy.scale.set(sc, sc * (hMult + r4 * 0.55), sc);
+      dummy.updateMatrix();
+      grassMesh.setMatrixAt(idx, dummy.matrix);
+
+      if (bId === 'taiga') col.copy(cTaigaA).lerp(cTaigaB, r4);
+      else if (bId === 'swamp') col.copy(cSwampA).lerp(cSwampB, r4);
+      else if (bId === 'rocky_hills') col.copy(cRockyA).lerp(cRockyB, r4);
+      else col.copy(cBirchA).lerp(cBirchB, r4 * 0.7);
+      col.multiplyScalar(0.84 + r3 * 0.28);
+      grassMesh.setColorAt(idx, col);
+    }
+
+    // 2. ПАПОРОТНИКИ (гуще в тайге и болоте)
+    const fernChance = bId === 'taiga' ? 0.85 : bId === 'swamp' ? 0.75 : bId === 'birch_grove' ? 0.42 : 0.12;
+    for (let k = 0; k < FERN_PER; k++) {
+      const idx = k * TOTAL_CELLS + slot;
+      const r1 = cellRnd(cx, cz, 200 + k * 4 + 1);
+      const r2 = cellRnd(cx, cz, 200 + k * 4 + 2);
+      const r3 = cellRnd(cx, cz, 200 + k * 4 + 3);
+
+      const x = x0 + r1 * CELL;
+      const z = z0 + r2 * CELL;
+      const y = getHeightAt(x, z);
+      const wf = getPondFactor(x, z);
+
+      if (r3 > fernChance || y < WATER_LEVEL + 0.08 || wf < 10.8) {
+        fernMesh.setMatrixAt(idx, zeroMat);
+        fernMesh.setColorAt(idx, cFern1);
+        continue;
+      }
+
+      dummy.position.set(x, y - 0.01, z);
+      dummy.rotation.set(0, r3 * Math.PI * 2, 0);
+      const sc = 0.76 + r1 * 0.84;
+      dummy.scale.set(sc, sc * (0.85 + r2 * 0.42), sc);
+      dummy.updateMatrix();
+      fernMesh.setMatrixAt(idx, dummy.matrix);
+
+      if (bId === 'swamp') col.copy(cFernSwamp).lerp(cFern1, r2);
+      else col.copy(cFern1).lerp(cFern2, r2);
+      col.multiplyScalar(0.85 + r3 * 0.25);
+      fernMesh.setColorAt(idx, col);
+    }
+
+    // 3. ПОЛЕВЫЕ ЦВЕТЫ (в основном в берёзовой роще и на речных полянах)
+    const flowerChance = bId === 'birch_grove' ? 0.62 : bId === 'river_lake' ? 0.45 : bId === 'taiga' ? 0.18 : 0.08;
+    for (let k = 0; k < FLOWER_PER; k++) {
+      const idx = k * TOTAL_CELLS + slot;
+      const r1 = cellRnd(cx, cz, 350 + k * 4 + 1);
+      const r2 = cellRnd(cx, cz, 350 + k * 4 + 2);
+      const r3 = cellRnd(cx, cz, 350 + k * 4 + 3);
+
+      const x = x0 + r1 * CELL;
+      const z = z0 + r2 * CELL;
+      const y = getHeightAt(x, z);
+      const wf = getPondFactor(x, z);
+
+      if (r3 > flowerChance || y < WATER_LEVEL + 0.14 || wf < 10.8) {
+        flowerMesh.setMatrixAt(idx, zeroMat);
+        flowerMesh.setColorAt(idx, flowerPalette[0]);
+        continue;
+      }
+
+      dummy.position.set(x, y + 0.16 + r3 * 0.12, z);
+      dummy.rotation.set(r1 * 3, r2 * 3, r3 * 3);
+      dummy.scale.setScalar(0.75 + r1 * 0.65);
+      dummy.updateMatrix();
+      flowerMesh.setMatrixAt(idx, dummy.matrix);
+      flowerMesh.setColorAt(idx, flowerPalette[Math.floor(r3 * flowerPalette.length) % flowerPalette.length]);
+    }
+
+    // 4. ГАЛЬКА И МЕЛКИЕ КАМНИ (много на холмах, берегах и бродах)
+    for (let k = 0; k < PEBBLE_PER; k++) {
+      const idx = k * TOTAL_CELLS + slot;
+      const r1 = cellRnd(cx, cz, 500 + k * 4 + 1);
+      const r2 = cellRnd(cx, cz, 500 + k * 4 + 2);
+      const r3 = cellRnd(cx, cz, 500 + k * 4 + 3);
+
+      const x = x0 + r1 * CELL;
+      const z = z0 + r2 * CELL;
+      const y = getHeightAt(x, z);
+      const wf = getPondFactor(x, z);
+      const soil = getSoilAt(x, z);
+
+      let chance = 0.20;
+      if (soil.subId === 'ford' || bId === 'rocky_hills' || soil.id === 'rocky') chance = 0.88;
+      else if (soil.id === 'sand' || bId === 'river_lake') chance = 0.65;
+
+      if (r3 > chance || wf < 7.3) {
+        pebbleMesh.setMatrixAt(idx, zeroMat);
+        pebbleMesh.setColorAt(idx, col.setRGB(0.5, 0.5, 0.48));
+        continue;
+      }
+
+      dummy.position.set(x, y + 0.02, z);
+      dummy.rotation.set(r1 * 3, r2 * 3, r3 * 3);
+      dummy.scale.set(0.6 + r1 * 1.1, 0.35 + r2 * 0.45, 0.6 + r3 * 1.1);
+      dummy.updateMatrix();
+      pebbleMesh.setMatrixAt(idx, dummy.matrix);
+
+      const shade = 0.40 + r3 * 0.34;
+      col.setRGB(shade, shade * 0.99, shade * 0.95);
+      pebbleMesh.setColorAt(idx, col);
+    }
+  }
+
+  let lastPcx = 999999;
+  let lastPcz = 999999;
+
+  function updateCenter(px, pz, force = false) {
+    const pcx = Math.floor(px / CELL);
+    const pcz = Math.floor(pz / CELL);
+    if (!force && pcx === lastPcx && pcz === lastPcz) return;
+    lastPcx = pcx;
+    lastPcz = pcz;
+
+    let anyUpdated = false;
+    for (let dz = -HALF_N; dz < HALF_N; dz++) {
+      const cz = pcz + dz;
+      const sz = wrapIndex(cz, POOL_N) * POOL_N;
+      for (let dx = -HALF_N; dx < HALF_N; dx++) {
+        const cx = pcx + dx;
+        const slot = sz + wrapIndex(cx, POOL_N);
+        if (!force && cellWorldX[slot] === cx && cellWorldZ[slot] === cz) continue;
+        cellWorldX[slot] = cx;
+        cellWorldZ[slot] = cz;
+        fillCell(cx, cz, slot);
+        anyUpdated = true;
+      }
+    }
+
+    if (anyUpdated) {
+      grassMesh.instanceMatrix.needsUpdate = true;
+      fernMesh.instanceMatrix.needsUpdate = true;
+      flowerMesh.instanceMatrix.needsUpdate = true;
+      pebbleMesh.instanceMatrix.needsUpdate = true;
+      if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
+      if (fernMesh.instanceColor) fernMesh.instanceColor.needsUpdate = true;
+      if (flowerMesh.instanceColor) flowerMesh.instanceColor.needsUpdate = true;
+      if (pebbleMesh.instanceColor) pebbleMesh.instanceColor.needsUpdate = true;
+    }
+  }
+
+  function applyPreset(p) {
+    grassMesh.count = Math.floor(grassMax * p.grassRatio);
+    fernMesh.count = Math.floor(fernsMax * p.fernRatio);
+    const flCount = Math.floor(flowersMax * p.flowerRatio);
+    flowerMesh.count = flCount;
+    flowerMesh.visible = flCount > 0;
+    pebbleMesh.count = Math.floor(pebblesMax * p.pebbleRatio);
+  }
+
+  return { updateCenter, applyPreset };
+}
+
+// === 8. ГЛАВНЫЙ МОДУЛЬ ВИЗУАЛА v1.4 ===
 export function createVisualsSystem({ renderer, scene, camera, world, sunLight, hemiLight, gfx }) {
   const skyDome = createSkyDome(scene);
 
@@ -711,172 +1003,27 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
   enhanceFoliageWind(world.materials.bush.wolfberry, shared, 0.055);
 
   const livingWaterMat = createLivingWaterMaterial(shared);
-  world.waterMesh.traverse((child) => {
-    if (child.isMesh) {
-      child.material = livingWaterMat;
-      child.receiveShadow = false;
-    }
-  });
+  if (world.setWaterMaterial) {
+    world.setWaterMaterial(livingWaterMat);
+  } else {
+    world.waterMesh.traverse((child) => {
+      if (child.isMesh) {
+        child.material = livingWaterMat;
+        child.receiveShadow = false;
+      }
+    });
+  }
 
   const atmo = createAtmosphereParticles(scene, renderer);
   const rainLens = createRainLensOverlay();
 
-  const detailMeshes = {
-    grass: null,
-    grassMax: 0,
-    ferns: null,
-    fernsMax: 0,
-    flowers: null,
-    flowersMax: 0,
-    pebbles: null,
-    pebblesMax: 0,
-  };
+  let detailPool = null;
 
   function buildGroundDetail() {
-    const rng = createRng(202612);
-    const half = world.WORLD_SIZE / 2 - 8;
-    const dummy = new THREE.Object3D();
-    const col = new THREE.Color();
-
-    const GRASS_MAX = 14000;
-    const grassGeo = createRichGrassGeometry();
-    const grassMat = makeWindInstancedMaterial(shared, 0.42, 0.16, 0.84);
-    const grassMesh = new THREE.InstancedMesh(grassGeo, grassMat, GRASS_MAX);
-    grassMesh.castShadow = false;
-    grassMesh.receiveShadow = true;
-
-    const cBase = new THREE.Color(0x4b6e30);
-    const cDry = new THREE.Color(0x7d7a3c);
-    const cLush = new THREE.Color(0x345c27);
-
-    let gCount = 0;
-    for (let i = 0; i < GRASS_MAX * 2 && gCount < GRASS_MAX; i++) {
-      const x = (rng() - 0.5) * half * 2;
-      const z = (rng() - 0.5) * half * 2;
-      if (getPondFactor(x, z) < 10.6) continue;
-      const soil = getSoilAt(x, z);
-      if (soil.id === 'water' || soil.id === 'sand') continue;
-      if (soil.id === 'rocky' && rng() < 0.72) continue;
-      if (soil.id === 'clay' && rng() < 0.42) continue;
-
-      const y = getHeightAt(x, z);
-      dummy.position.set(x, y - 0.02, z);
-      dummy.rotation.set((rng() - 0.5) * 0.12, rng() * Math.PI * 2, (rng() - 0.5) * 0.12);
-      const s = 0.75 + rng() * 0.85;
-      dummy.scale.set(s, s * (0.8 + rng() * 0.65), s);
-      dummy.updateMatrix();
-      grassMesh.setMatrixAt(gCount, dummy.matrix);
-
-      const t = rng();
-      if (t < 0.55) col.copy(cBase).lerp(cLush, rng() * 0.65);
-      else col.copy(cBase).lerp(cDry, rng() * 0.62);
-      col.multiplyScalar(0.84 + rng() * 0.28);
-      grassMesh.setColorAt(gCount, col);
-      gCount++;
+    if (!detailPool) {
+      detailPool = createSlidingDetailPool(scene, shared);
     }
-    grassMesh.instanceMatrix.needsUpdate = true;
-    if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
-    scene.add(grassMesh);
-    detailMeshes.grass = grassMesh;
-    detailMeshes.grassMax = gCount;
-
-    const FERN_MAX = 1300;
-    const fernGeo = createFernGeometry();
-    const fernMat = makeWindInstancedMaterial(shared, 0.24, 0.08, 0.82);
-    const fernMesh = new THREE.InstancedMesh(fernGeo, fernMat, FERN_MAX);
-    fernMesh.castShadow = false;
-    fernMesh.receiveShadow = true;
-
-    const cFern1 = new THREE.Color(0x32632d);
-    const cFern2 = new THREE.Color(0x4b7834);
-    let fCount = 0;
-    for (let i = 0; i < FERN_MAX * 3 && fCount < FERN_MAX; i++) {
-      const x = (rng() - 0.5) * half * 2;
-      const z = (rng() - 0.5) * half * 2;
-      if (getPondFactor(x, z) < 11.2) continue;
-      if (getSoilAt(x, z).id !== 'loam') continue;
-
-      const y = getHeightAt(x, z);
-      dummy.position.set(x, y - 0.01, z);
-      dummy.rotation.set(0, rng() * Math.PI * 2, 0);
-      const s = 0.78 + rng() * 0.88;
-      dummy.scale.set(s, s * (0.85 + rng() * 0.45), s);
-      dummy.updateMatrix();
-      fernMesh.setMatrixAt(fCount, dummy.matrix);
-
-      col.copy(cFern1).lerp(cFern2, rng()).multiplyScalar(0.85 + rng() * 0.25);
-      fernMesh.setColorAt(fCount, col);
-      fCount++;
-    }
-    fernMesh.instanceMatrix.needsUpdate = true;
-    if (fernMesh.instanceColor) fernMesh.instanceColor.needsUpdate = true;
-    scene.add(fernMesh);
-    detailMeshes.ferns = fernMesh;
-    detailMeshes.fernsMax = fCount;
-
-    const FLOWER_MAX = 550;
-    const flowerGeo = new THREE.DodecahedronGeometry(0.055, 0);
-    const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.75 });
-    const flowerMesh = new THREE.InstancedMesh(flowerGeo, flowerMat, FLOWER_MAX);
-    const flowerPalette = [
-      new THREE.Color(0xf2ecc8),
-      new THREE.Color(0xebd26a),
-      new THREE.Color(0x9cbbe3),
-      new THREE.Color(0xe8a7b8),
-    ];
-    let flCount = 0;
-    for (let i = 0; i < FLOWER_MAX * 3 && flCount < FLOWER_MAX; i++) {
-      const x = (rng() - 0.5) * half * 2;
-      const z = (rng() - 0.5) * half * 2;
-      if (getPondFactor(x, z) < 11.0) continue;
-      if (getSoilAt(x, z).id !== 'loam') continue;
-      const y = getHeightAt(x, z);
-      dummy.position.set(x, y + 0.16 + rng() * 0.12, z);
-      dummy.rotation.set(rng(), rng() * 3, rng());
-      dummy.scale.setScalar(0.75 + rng() * 0.65);
-      dummy.updateMatrix();
-      flowerMesh.setMatrixAt(flCount, dummy.matrix);
-      flowerMesh.setColorAt(flCount, flowerPalette[Math.floor(rng() * flowerPalette.length)]);
-      flCount++;
-    }
-    flowerMesh.instanceMatrix.needsUpdate = true;
-    if (flowerMesh.instanceColor) flowerMesh.instanceColor.needsUpdate = true;
-    scene.add(flowerMesh);
-    detailMeshes.flowers = flowerMesh;
-    detailMeshes.flowersMax = flCount;
-
-    const PEBBLE_MAX = 1100;
-    const pebbleGeo = new THREE.OctahedronGeometry(0.09, 0);
-    const pebbleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82, metalness: 0.05 });
-    const pebbleMesh = new THREE.InstancedMesh(pebbleGeo, pebbleMat, PEBBLE_MAX);
-    pebbleMesh.castShadow = false;
-    pebbleMesh.receiveShadow = true;
-
-    let pCount = 0;
-    for (let i = 0; i < PEBBLE_MAX * 3 && pCount < PEBBLE_MAX; i++) {
-      const x = (rng() - 0.5) * half * 2;
-      const z = (rng() - 0.5) * half * 2;
-      if (getPondFactor(x, z) < 7.6) continue;
-      if (getSoilAt(x, z).id === 'loam' && rng() < 0.78) continue;
-
-      const y = getHeightAt(x, z);
-      dummy.position.set(x, y + 0.02, z);
-      dummy.rotation.set(rng() * 3, rng() * 3, rng() * 3);
-      dummy.scale.set(0.6 + rng() * 1.1, 0.35 + rng() * 0.45, 0.6 + rng() * 1.1);
-      dummy.updateMatrix();
-      pebbleMesh.setMatrixAt(pCount, dummy.matrix);
-
-      const shade = 0.4 + rng() * 0.34;
-      col.setRGB(shade, shade * 0.99, shade * 0.95);
-      pebbleMesh.setColorAt(pCount, col);
-      pCount++;
-    }
-    pebbleMesh.instanceMatrix.needsUpdate = true;
-    if (pebbleMesh.instanceColor) pebbleMesh.instanceColor.needsUpdate = true;
-    scene.add(pebbleMesh);
-    detailMeshes.pebbles = pebbleMesh;
-    detailMeshes.pebblesMax = pCount;
-
+    detailPool.updateCenter(shared.uPlayerPos.value.x, shared.uPlayerPos.value.z, true);
     applyPreset(gfx.getPreset());
   }
 
@@ -887,15 +1034,7 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
     atmo.embers.visible = p.particles;
     atmo.mat.uniforms.uPixelRatio.value = renderer.getPixelRatio();
     if (!p.rainLens) rainLens.clear();
-
-    if (detailMeshes.grass) detailMeshes.grass.count = Math.floor(detailMeshes.grassMax * p.grassRatio);
-    if (detailMeshes.ferns) detailMeshes.ferns.count = Math.floor(detailMeshes.fernsMax * p.fernRatio);
-    if (detailMeshes.flowers) {
-      const c = Math.floor(detailMeshes.flowersMax * p.flowerRatio);
-      detailMeshes.flowers.count = c;
-      detailMeshes.flowers.visible = c > 0;
-    }
-    if (detailMeshes.pebbles) detailMeshes.pebbles.count = Math.floor(detailMeshes.pebblesMax * p.pebbleRatio);
+    if (detailPool) detailPool.applyPreset(p);
   }
 
   gfx.onChange(applyPreset);
@@ -939,7 +1078,6 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
 
     scene.background.copy(skyCol);
     scene.fog.color.copy(skyCol);
-    // В перспективной камере делаем туман чуть воздушнее, чтобы виднелась глубина леса
     scene.fog.density = atm.fogDensity * 0.76;
 
     tmpSunDir.set(sunLight.position.x - playerX, sunLight.position.y, sunLight.position.z - playerZ).normalize();
@@ -959,6 +1097,10 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
     shared.uTime.value += dt;
     shared.uRain.value = rainIntensity;
     shared.uPlayerPos.value.set(playerX, playerY, playerZ);
+
+    if (detailPool) {
+      detailPool.updateCenter(playerX, playerZ, false);
+    }
 
     const targetWet = rainIntensity > 0.05 ? Math.min(1, rainIntensity * 1.15) : 0;
     wetSmooth += (targetWet - wetSmooth) * Math.min(1, dt * (targetWet > wetSmooth ? 0.55 : 0.14));

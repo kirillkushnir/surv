@@ -1,0 +1,1294 @@
+import * as THREE from 'three';
+import {
+  CHUNK_SIZE,
+  MIN_CHUNK,
+  MAX_CHUNK,
+  WATER_LEVEL,
+  getHeightAt,
+  getNormalAt,
+  getSoilAt,
+  getBiomeAt,
+  getPondFactor,
+  getWaterFlowAt,
+  getRiverCenterX,
+  getRiverHalfWidth,
+  getPoisInChunk,
+  isNearPoi,
+  chunkHasWater,
+  hash2,
+} from './biomes.js';
+
+function createChunkRng(cx, cz) {
+  let s = ((Math.imul(cx + 911, 73856093) ^ Math.imul(cz + 353, 19349663)) + 202614) >>> 0;
+  return () => {
+    s = (s + 0x6D2B79F5) | 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pickWeighted(weights, r) {
+  let acc = 0;
+  for (let i = 0; i < weights.length; i++) {
+    acc += weights[i][1];
+    if (r <= acc) return weights[i][0];
+  }
+  return weights[weights.length - 1][0];
+}
+
+function chunkKey(cx, cz) {
+  return `${cx},${cz}`;
+}
+
+export function createChunkManager({
+  scene,
+  materials,
+  templates,
+  interactables,
+  colliders,
+}) {
+  const terrainGroup = new THREE.Group();
+  terrainGroup.name = 'chunk_terrain_group';
+  scene.add(terrainGroup);
+
+  const waterGroup = new THREE.Group();
+  waterGroup.name = 'chunk_water_group';
+  scene.add(waterGroup);
+
+  const propsGroup = new THREE.Group();
+  propsGroup.name = 'chunk_props_group';
+  scene.add(propsGroup);
+
+  // Общие легковесные геометрии и материалы для пней, зарубок и POI (минимум аллокаций)
+  const shared = {
+    stumpBody: new THREE.CylinderGeometry(0.28, 0.36, 0.42, 8),
+    stumpCap: new THREE.CylinderGeometry(0.26, 0.26, 0.04, 8),
+    notchRing: new THREE.CylinderGeometry(0.31, 0.33, 0.22, 8),
+    bareBark: new THREE.CylinderGeometry(0.29, 0.31, 0.45, 8),
+    poiRing: new THREE.RingGeometry(0.45, 0.58, 16),
+    poiCrate: new THREE.BoxGeometry(0.68, 0.42, 0.48),
+    poiWall: new THREE.BoxGeometry(1, 1, 1),
+    poiPillar: new THREE.CylinderGeometry(0.32, 0.38, 2.4, 7),
+    poiLog: new THREE.CylinderGeometry(0.22, 0.44, 6.2, 10),
+    poiBranch: new THREE.ConeGeometry(0.085, 1.35, 6),
+    poiRoot: new THREE.ConeGeometry(0.15, 0.85, 5),
+    poiStepStone: new THREE.CylinderGeometry(0.55, 0.68, 0.26, 7),
+    poiReed: new THREE.ConeGeometry(0.08, 1.05, 5),
+    poiHitSphere: new THREE.SphereGeometry(0.95, 6, 5),
+    matRuinStone: new THREE.MeshStandardMaterial({ color: 0x6c7369, roughness: 0.92, flatShading: true }),
+    matGrottoRock: new THREE.MeshStandardMaterial({ color: 0x4c514f, roughness: 0.94, flatShading: true }),
+    matGrottoDark: new THREE.MeshStandardMaterial({ color: 0x161a18, roughness: 1.0 }),
+    matMossLog: new THREE.MeshStandardMaterial({ color: 0x4b422d, roughness: 0.92, flatShading: true }),
+    matCampCrate: new THREE.MeshStandardMaterial({ color: 0x7a593b, roughness: 0.88, flatShading: true }),
+    matRuinMoss: new THREE.MeshStandardMaterial({ color: 0x3f5c31, roughness: 0.95, flatShading: true }),
+    matChestMetal: new THREE.MeshStandardMaterial({ color: 0x3b3d40, roughness: 0.55, metalness: 0.45 }),
+    matReed: new THREE.MeshStandardMaterial({ color: 0x5c7538, roughness: 0.86, flatShading: true }),
+    matPoiHint: new THREE.MeshBasicMaterial({ color: 0xebd79b, side: THREE.DoubleSide }),
+    matHit: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+    herbLeaf: new THREE.BoxGeometry(0.18, 0.025, 0.28),
+    herbStem: new THREE.CylinderGeometry(0.015, 0.02, 0.34, 4),
+    herbBloom: new THREE.SphereGeometry(0.055, 5, 4),
+    matHerbLeaf: new THREE.MeshStandardMaterial({ color: 0x458536, roughness: 0.78 }),
+    matYarrowBloom: new THREE.MeshStandardMaterial({ color: 0xf2f0dc, roughness: 0.72 }),
+    
+  };
+
+  // Палитра вершинного цвета земли по биомам и почвам
+  const colBirchLoam = new THREE.Color(0x5c7844);
+  const colTaigaMoss = new THREE.Color(0x3f593b);
+  const colRocky = new THREE.Color(0x6e7269);
+  const colSwamp = new THREE.Color(0x4f5b3a);
+  const colClay = new THREE.Color(0x886244);
+  const colSand = new THREE.Color(0xbba676);
+  const colBed = new THREE.Color(0x3d5148);
+  const colFord = new THREE.Color(0x7d8075);
+  const tmpCol = new THREE.Color();
+  const tmpNorm = { x: 0, y: 1, z: 0 };
+
+  let waterMaterial = materials.water;
+  let glbAssets = null;
+
+  const loadedChunks = new Map(); // key -> Chunk
+  const loadQueue = [];
+  const queuedKeys = new Set();
+
+  // Постоянное хранилище изменений мира (переживает выгрузку чанков и сохранение)
+  const mods = {
+    felledTrees: new Set(),
+    removedIds: new Set(),
+    treeMods: new Map(), // id -> { hasNotch, checkedUnderBark, branchesLeft, woodLeft, barkLeft, fruitsLeft, leavesLeft }
+    bushMods: new Map(), // id -> { berriesLeft, leavesLeft }
+    poiLooted: new Set(),
+  };
+
+  // === СБОРКА ТЕРРЕЙНА ЧАНКА 40×40 (без швов!) ===
+  function buildChunkTerrain(cx, cz) {
+    const SEG = 20; // шаг 2 м, 441 вершина — быстро и плавно
+    const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, SEG, SEG);
+    geo.rotateX(-Math.PI / 2);
+
+    const centerX = (cx + 0.5) * CHUNK_SIZE;
+    const centerZ = (cz + 0.5) * CHUNK_SIZE;
+    const pos = geo.attributes.position;
+    const norm = geo.attributes.normal;
+    const colors = new Float32Array(pos.count * 3);
+
+    for (let i = 0; i < pos.count; i++) {
+      const lx = pos.getX(i);
+      const lz = pos.getZ(i);
+      const wx = centerX + lx;
+      const wz = centerZ + lz;
+      const y = getHeightAt(wx, wz);
+      pos.setY(i, y);
+
+      getNormalAt(wx, wz, tmpNorm);
+      norm.setXYZ(i, tmpNorm.x, tmpNorm.y, tmpNorm.z);
+
+      const soil = getSoilAt(wx, wz);
+      const biome = getBiomeAt(wx, wz);
+      const w = biome.weights;
+
+      if (soil.id === 'water') {
+        tmpCol.copy(colBed);
+      } else if (soil.subId === 'ford') {
+        tmpCol.copy(colFord);
+      } else if (soil.id === 'sand') {
+        tmpCol.copy(colSand);
+      } else if (soil.id === 'clay' && biome.id !== 'swamp') {
+        tmpCol.copy(colClay);
+      } else if (soil.id === 'rocky') {
+        tmpCol.copy(colRocky);
+      } else {
+        tmpCol.setRGB(
+          colBirchLoam.r * w.birch_grove + colTaigaMoss.r * w.taiga + colRocky.r * w.rocky_hills + colSwamp.r * w.swamp,
+          colBirchLoam.g * w.birch_grove + colTaigaMoss.g * w.taiga + colRocky.g * w.rocky_hills + colSwamp.g * w.swamp,
+          colBirchLoam.b * w.birch_grove + colTaigaMoss.b * w.taiga + colRocky.b * w.rocky_hills + colSwamp.b * w.swamp
+        );
+      }
+
+      const shade = 0.93 + Math.sin(wx * 0.45 + wz * 0.38) * 0.06;
+      colors[i * 3] = tmpCol.r * shade;
+      colors[i * 3 + 1] = tmpCol.g * shade;
+      colors[i * 3 + 2] = tmpCol.b * shade;
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeBoundingSphere();
+
+    const mesh = new THREE.Mesh(geo, materials.ground);
+    mesh.position.set(centerX, 0, centerZ);
+    mesh.receiveShadow = true;
+    mesh.userData.isGround = true;
+    mesh.userData.chunkKey = chunkKey(cx, cz);
+    return mesh;
+  }
+
+  // === СБОРКА ВОДНОЙ ПЛОСКОСТИ ЧАНКА (с предрасчитанной глубиной aDepth и течением aFlow) ===
+  function buildChunkWater(cx, cz) {
+    const SEG = 14;
+    const geo = new THREE.PlaneGeometry(CHUNK_SIZE, CHUNK_SIZE, SEG, SEG);
+    geo.rotateX(-Math.PI / 2);
+
+    const centerX = (cx + 0.5) * CHUNK_SIZE;
+    const centerZ = (cz + 0.5) * CHUNK_SIZE;
+    const pos = geo.attributes.position;
+    const depths = new Float32Array(pos.count);
+    const flows = new Float32Array(pos.count * 2);
+
+    for (let i = 0; i < pos.count; i++) {
+      const wx = centerX + pos.getX(i);
+      const wz = centerZ + pos.getZ(i);
+      depths[i] = WATER_LEVEL - getHeightAt(wx, wz);
+      const fl = getWaterFlowAt(wx, wz);
+      flows[i * 2] = fl.vx;
+      flows[i * 2 + 1] = fl.vz;
+    }
+
+    geo.setAttribute('aDepth', new THREE.BufferAttribute(depths, 1));
+    geo.setAttribute('aFlow', new THREE.BufferAttribute(flows, 2));
+
+    // Оставляем только треугольники, где реально есть вода
+    const idx = geo.index.array;
+    const kept = [];
+    for (let i = 0; i < idx.length; i += 3) {
+      const a = idx[i], b = idx[i + 1], c = idx[i + 2];
+      if (depths[a] > 0.005 || depths[b] > 0.005 || depths[c] > 0.005) {
+        kept.push(a, b, c);
+      }
+    }
+    if (kept.length === 0) {
+      geo.dispose();
+      return null;
+    }
+    geo.setIndex(kept);
+
+    const mesh = new THREE.Mesh(geo, waterMaterial);
+    mesh.position.set(centerX, WATER_LEVEL, centerZ);
+    mesh.receiveShadow = false;
+    mesh.userData.isWater = true;
+    return mesh;
+  }
+
+  // === СОЗДАНИЕ ПЕНЬКА (при повторной загрузке срубленного дерева) ===
+  function spawnStump(chunk, x, z, treeType, scale) {
+    const y = getHeightAt(x, z);
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.scale.setScalar(scale);
+
+    const body = new THREE.Mesh(shared.stumpBody, materials.bark[treeType] || materials.bark.pine);
+    body.position.y = 0.21;
+    body.castShadow = true;
+    body.receiveShadow = true;
+    g.add(body);
+
+    const cap = new THREE.Mesh(shared.stumpCap, materials.woodCut);
+    cap.position.y = 0.42;
+    g.add(cap);
+
+    chunk.group.add(g);
+    const col = { x, z, radius: 0.34 * scale, ref: g };
+    colliders.push(col);
+    chunk.colliders.push(col);
+  }
+
+  function applyGlbToItem(item) {
+    if (!glbAssets || item.hasGlbModel) return;
+
+    if (item.kind === 'tree' && glbAssets.has(item.treeType)) {
+      const keepNest = item.birdNest ? item.birdNest.mesh : null;
+      for (let i = item.mesh.children.length - 1; i >= 0; i--) {
+        const ch = item.mesh.children[i];
+        if (keepNest && ch === keepNest) continue;
+        item.mesh.remove(ch);
+      }
+      const inst = glbAssets.instantiate(item.treeType);
+      if (inst) {
+        item.mesh.add(inst.scene);
+        item.hasGlbModel = true;
+      }
+      return;
+    }
+
+    if (item.kind === 'rock') {
+      const hasSpecific = glbAssets.has(`rock_${item.rockType}`);
+      const key = hasSpecific ? `rock_${item.rockType}` : glbAssets.has('rock') ? 'rock' : null;
+      if (!key) return;
+      const rockTints = { flint: 0x565c66, granite: 0xffffff, limestone: 0xebe2cb };
+      const inst = glbAssets.instantiate(key, {
+        tintHex: hasSpecific ? null : rockTints[item.rockType] || null,
+      });
+      if (inst) {
+        const old = item.mesh;
+        const parent = old.parent;
+        const y = getHeightAt(item.x, item.z);
+        const g = new THREE.Group();
+        g.position.set(item.x, y, item.z);
+        g.rotation.y = old.rotation.y;
+        g.scale.setScalar(Math.max(0.65, item.radius * 1.9));
+        g.add(inst.scene);
+        g.userData.interactable = item;
+        if (parent) {
+          parent.remove(old);
+          parent.add(g);
+        }
+        item.mesh = g;
+        item.hasGlbModel = true;
+      }
+    }
+  }
+
+  // === СБОРКА ТОЧЕК ИНТЕРЕСА (POI) ===
+  function buildPoi(poi, chunk) {
+    const y = getHeightAt(poi.x, poi.z);
+    const root = new THREE.Group();
+    root.position.set(poi.x, y, poi.z);
+    root.rotation.y = poi.rotY || 0;
+    chunk.group.add(root);
+
+    const addPoiCollider = (lx, lz, radius) => {
+      const cos = Math.cos(poi.rotY || 0);
+      const sin = Math.sin(poi.rotY || 0);
+      const wx = poi.x + lx * cos + lz * sin;
+      const wz = poi.z - lx * sin + lz * cos;
+      const c = { x: wx, z: wz, radius, ref: root };
+      colliders.push(c);
+      chunk.colliders.push(c);
+    };
+
+    const addLootSpot = (lx, lz, label) => {
+      if (!poi.loot || mods.poiLooted.has(poi.id)) return;
+      const cos = Math.cos(poi.rotY || 0);
+      const sin = Math.sin(poi.rotY || 0);
+      const wx = poi.x + lx * cos + lz * sin;
+      const wz = poi.z - lx * sin + lz * cos;
+      const wy = getHeightAt(wx, wz);
+
+      const g = new THREE.Group();
+      g.position.set(wx, wy, wz);
+
+      // Деревянный сундук/ящик с крышкой и тёмными обручами
+      const base = new THREE.Mesh(shared.poiCrate, shared.matCampCrate);
+      base.position.y = 0.22;
+      base.castShadow = true;
+      base.receiveShadow = true;
+      g.add(base);
+
+      const lid = new THREE.Mesh(shared.poiCrate, materials.campfireLog);
+      lid.scale.set(1.06, 0.34, 1.06);
+      lid.position.y = 0.46;
+      lid.castShadow = true;
+      g.add(lid);
+
+      const band = new THREE.Mesh(shared.poiCrate, shared.matChestMetal);
+      band.scale.set(1.08, 0.16, 0.22);
+      band.position.y = 0.36;
+      g.add(band);
+
+      const ring = new THREE.Mesh(shared.poiRing, shared.matPoiHint);
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.06;
+      g.add(ring);
+
+      const hit = new THREE.Mesh(shared.poiHitSphere, shared.matHit);
+      hit.position.y = 0.38;
+      g.add(hit);
+
+      const data = {
+        id: poi.id,
+        kind: 'poi_loot',
+        poiType: poi.type,
+        name: label || poi.name,
+        desc: poi.desc,
+        loot: poi.loot,
+        mesh: g,
+        x: wx,
+        z: wz,
+        radius: 0.65,
+        chunkKey: chunk.key,
+      };
+      g.userData.interactable = data;
+      chunk.group.add(g);
+      interactables.push(data);
+      chunk.interactables.push(data);
+    };
+
+    if (poi.type === 'ruins') {
+      const stoneA = materials.rocks.granite;
+      const stoneB = materials.rocks.limestone;
+
+      // Потрескавшийся каменный пол в центре
+      const floor = new THREE.Mesh(shared.poiWall, stoneB);
+      floor.scale.set(5.4, 0.22, 4.6);
+      floor.position.set(-0.4, 0.02, -0.1);
+      floor.receiveShadow = true;
+      root.add(floor);
+
+      // Ступенчатые полуразрушенные стены с текстурой породы (утоплены в землю)
+      const blocks = [
+        { x: -3.2, z: -2.0, sx: 2.1, sy: 2.25, sz: 0.68, ry: 0.04, mat: stoneA, moss: true },
+        { x: -1.3, z: -2.0, sx: 1.7, sy: 1.45, sz: 0.64, ry: -0.03, mat: stoneB, moss: true },
+        { x: 1.8, z: -1.7, sx: 2.2, sy: 1.55, sz: 0.64, ry: -0.09, mat: stoneA, moss: true },
+        { x: 3.1, z: -1.6, sx: 1.1, sy: 0.88, sz: 0.62, ry: 0.06, mat: stoneB, moss: false },
+        { x: -4.0, z: -0.4, sx: 0.68, sy: 1.85, sz: 2.2, ry: 0.06, mat: stoneA, moss: true },
+        { x: -3.9, z: 1.5, sx: 0.64, sy: 0.95, sz: 1.6, ry: -0.05, mat: stoneB, moss: false },
+        { x: 2.8, z: 1.2, sx: 0.64, sy: 1.15, sz: 2.0, ry: -0.04, mat: stoneA, moss: true },
+      ];
+      for (const b of blocks) {
+        const m = new THREE.Mesh(shared.poiWall, b.mat);
+        m.scale.set(b.sx, b.sy, b.sz);
+        m.position.set(b.x, b.sy * 0.5 - 0.22, b.z);
+        m.rotation.y = b.ry;
+        m.castShadow = true;
+        m.receiveShadow = true;
+        root.add(m);
+
+        if (b.moss) {
+          const moss = new THREE.Mesh(shared.poiWall, shared.matRuinMoss);
+          moss.scale.set(b.sx * 0.82, 0.14, b.sz * 1.06);
+          moss.position.set(b.x, b.sy - 0.20, b.z);
+          moss.rotation.y = b.ry;
+          root.add(moss);
+        }
+        addPoiCollider(b.x, b.z, Math.max(b.sx, b.sz) * 0.36);
+      }
+
+      // Сломанная колонна + упавший обломок рядом
+      const pillar = new THREE.Mesh(shared.poiPillar, stoneB);
+      pillar.scale.set(1.05, 0.85, 1.05);
+      pillar.position.set(0.35, 0.85, -1.85);
+      pillar.rotation.z = 0.07;
+      pillar.castShadow = true;
+      pillar.receiveShadow = true;
+      root.add(pillar);
+      addPoiCollider(0.35, -1.85, 0.5);
+
+      const fallenCol = new THREE.Mesh(shared.poiPillar, stoneB);
+      fallenCol.scale.set(0.95, 0.65, 0.95);
+      fallenCol.position.set(0.9, 0.26, -0.45);
+      fallenCol.rotation.set(0, 0.5, Math.PI / 2);
+      fallenCol.castShadow = true;
+      fallenCol.receiveShadow = true;
+      root.add(fallenCol);
+
+      // Покосившаяся старая балка и осыпавшиеся камни у стен
+      const beam = new THREE.Mesh(shared.poiLog, materials.campfireLog);
+      beam.scale.set(0.28, 0.58, 0.28);
+      beam.position.set(-2.2, 0.85, -1.2);
+      beam.rotation.set(0.35, 0.4, 1.05);
+      beam.castShadow = true;
+      root.add(beam);
+
+      const rubble = [
+        [-2.7, -1.2, 0.45],
+        [-3.4, 2.5, 0.52],
+        [2.3, -1.0, 0.42],
+        [3.1, 2.3, 0.48],
+        [-0.8, 1.8, 0.36],
+      ];
+      for (const [rx, rz, rs] of rubble) {
+        const st = new THREE.Mesh(templates.rockGeo, stoneA);
+        st.position.set(rx, rs * 0.42, rz);
+        st.scale.set(rs * 1.25, rs * 0.68, rs);
+        st.rotation.set(rx, rz, rx * 0.7);
+        st.castShadow = true;
+        st.receiveShadow = true;
+        root.add(st);
+      }
+
+      addLootSpot(-1.0, 0.55, 'Тайник в руинах');
+    } 
+
+    else if (poi.type === 'grotto') {
+      // Каменный свод и тёмная ниша грота
+      const leftWall = new THREE.Mesh(templates.rockGeo, shared.matGrottoRock);
+      leftWall.scale.set(2.3, 2.6, 2.8);
+      leftWall.position.set(-2.3, 1.4, -0.4);
+      leftWall.castShadow = true;
+      leftWall.receiveShadow = true;
+      root.add(leftWall);
+
+      const rightWall = new THREE.Mesh(templates.rockGeo, shared.matGrottoRock);
+      rightWall.scale.set(2.2, 2.4, 2.7);
+      rightWall.position.set(2.3, 1.3, -0.3);
+      rightWall.castShadow = true;
+      rightWall.receiveShadow = true;
+      root.add(rightWall);
+
+      const roof = new THREE.Mesh(templates.rockGeo, shared.matGrottoRock);
+      roof.scale.set(4.1, 1.5, 3.3);
+      roof.position.set(0, 3.1, -0.6);
+      roof.castShadow = true;
+      roof.receiveShadow = true;
+      root.add(roof);
+
+      const back = new THREE.Mesh(templates.rockGeo, shared.matGrottoDark);
+      back.scale.set(2.6, 2.2, 1.8);
+      back.position.set(0, 1.2, -2.1);
+      root.add(back);
+
+      addPoiCollider(-2.3, -0.4, 1.9);
+      addPoiCollider(2.3, -0.3, 1.8);
+      addPoiCollider(0, -2.1, 2.1);
+      addLootSpot(0, 0.9, 'Россыпь в гроте');
+    } 
+
+    else if (poi.type === 'fallen_log') {
+      const barkMat = materials.bark.pine;
+
+      // Ствол: толстым концом к пню (-X), тонким в землю (+X)
+      const trunk = new THREE.Mesh(shared.poiLog, barkMat);
+      trunk.rotation.z = -Math.PI / 2 - 0.026;
+      trunk.position.set(0, 0.28, 0);
+      trunk.castShadow = true;
+      trunk.receiveShadow = true;
+      root.add(trunk);
+
+      const baseCut = new THREE.Mesh(shared.stumpCap, materials.woodCut);
+      baseCut.scale.set(1.55, 1, 1.55);
+      baseCut.rotation.z = Math.PI / 2 - 0.026;
+      baseCut.position.set(-3.1, 0.36, 0);
+      root.add(baseCut);
+
+      // Сломанный пень с корнями
+      const stubX = -3.95;
+      const stub = new THREE.Mesh(shared.stumpBody, barkMat);
+      stub.scale.set(1.35, 1.55, 1.35);
+      stub.position.set(stubX, 0.30, 0.08);
+      stub.rotation.z = 0.12;
+      stub.castShadow = true;
+      stub.receiveShadow = true;
+      root.add(stub);
+
+      const stubCap = new THREE.Mesh(shared.stumpCap, materials.woodCut);
+      stubCap.scale.set(1.32, 1, 1.32);
+      stubCap.position.set(stubX - 0.04, 0.63, 0.08);
+      stubCap.rotation.z = 0.12;
+      root.add(stubCap);
+
+      for (let r = 0; r < 4; r++) {
+        const a = (r / 4) * Math.PI * 2 + 0.35;
+        const rootCone = new THREE.Mesh(shared.poiRoot, barkMat);
+        rootCone.position.set(stubX + Math.cos(a) * 0.42, 0.12, 0.08 + Math.sin(a) * 0.42);
+        rootCone.rotation.set(Math.sin(a) * 0.85, 0, -Math.cos(a) * 0.85);
+        rootCone.castShadow = true;
+        root.add(rootCone);
+      }
+
+      // Сучья вдоль ствола
+      const branches = [
+        { x: -0.9, y: 0.42, z: 0.24, rx: 0.58, rz: -0.82, s: 1.05 },
+        { x: 0.4,  y: 0.38, z: -0.22, rx: -0.62, rz: -0.78, s: 0.95 },
+        { x: 1.5,  y: 0.34, z: 0.18, rx: 0.48, rz: -0.92, s: 0.82 },
+        { x: 2.3,  y: 0.28, z: -0.14, rx: -0.52, rz: -0.98, s: 0.68 },
+      ];
+      for (const br of branches) {
+        const b = new THREE.Mesh(shared.poiBranch, barkMat);
+        b.scale.setScalar(br.s);
+        b.position.set(br.x, br.y, br.z);
+        b.rotation.set(br.rx, 0, br.rz);
+        b.castShadow = true;
+        root.add(b);
+      }
+
+      // Собираемые белые грибы прямо на коре (исчезают после сбора и запоминаются в сейве)
+      const mushId = `${poi.id}_mush`;
+      if (!mods.removedIds.has(mushId)) {
+        const cos = Math.cos(poi.rotY || 0);
+        const sin = Math.sin(poi.rotY || 0);
+        const lx = -0.35;
+        const lz = 0.0;
+        const mwx = poi.x + lx * cos + lz * sin;
+        const mwz = poi.z - lx * sin + lz * cos;
+
+        const logMush = new THREE.Group();
+        logMush.position.set(mwx, y + 0.59, mwz);
+        logMush.rotation.y = poi.rotY || 0;
+        logMush.scale.setScalar(0.8);
+        logMush.add(new THREE.Mesh(templates.mushStems, materials.mushStem));
+        logMush.add(new THREE.Mesh(templates.mushCaps, materials.mushCap.porcini));
+
+        // Невидимая сфера для удобного тапа по грибам
+        const mushHit = new THREE.Mesh(shared.poiHitSphere, shared.matHit);
+        mushHit.scale.setScalar(0.55);
+        mushHit.position.y = 0.2;
+        logMush.add(mushHit);
+
+        const mushData = {
+          id: mushId,
+          kind: 'mushroom',
+          mushType: 'porcini',
+          name: 'Грибы на валежнике',
+          itemName: 'Белый гриб',
+          desc: 'Крепкие белые грибы, выросшие на старой коре',
+          mesh: logMush,
+          x: mwx,
+          z: mwz,
+          radius: 0.35,
+          chunkKey: chunk.key,
+        };
+        logMush.userData.interactable = mushData;
+        chunk.group.add(logMush);
+        interactables.push(mushData);
+        chunk.interactables.push(mushData);
+      }
+
+      // Плотная цепочка коллайдеров на пень и весь ствол без щелей
+      addPoiCollider(stubX, 0.08, 0.62);
+      addPoiCollider(-2.85, 0, 0.55);
+      addPoiCollider(-2.05, 0, 0.52);
+      addPoiCollider(-1.25, 0, 0.48);
+      addPoiCollider(-0.45, 0, 0.45);
+      addPoiCollider(0.35, 0, 0.42);
+      addPoiCollider(1.15, 0, 0.38);
+      addPoiCollider(1.95, 0, 0.35);
+      addPoiCollider(2.70, 0, 0.32);
+
+      addLootSpot(0.4, 1.15, poi.name);
+    }
+
+    else if (poi.type === 'old_camp') {
+      // Старое кострище из камней
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const st = new THREE.Mesh(templates.rockGeo, materials.rocks.granite);
+        st.scale.setScalar(0.18);
+        st.position.set(Math.cos(a) * 0.62, 0.1, Math.sin(a) * 0.62);
+        root.add(st);
+      }
+      // Бревно-сиденье
+      const seat = new THREE.Mesh(shared.poiLog, shared.matMossLog);
+      seat.scale.set(0.42, 0.38, 0.42);
+      seat.rotation.z = Math.PI / 2;
+      seat.position.set(0, 0.2, 1.9);
+      seat.castShadow = true;
+      root.add(seat);
+      addPoiCollider(0, 1.9, 0.6);
+
+      // Покосившийся каркас навеса
+      const lean = new THREE.Mesh(shared.poiWall, materials.shelterRoof);
+      lean.scale.set(2.4, 0.12, 1.6);
+      lean.position.set(-1.8, 0.95, -1.6);
+      lean.rotation.set(0.62, 0.25, -0.12);
+      lean.castShadow = true;
+      root.add(lean);
+      addPoiCollider(-1.8, -1.6, 1.1);
+
+      addLootSpot(1.35, -0.8, 'Брошенный ящик лагеря');
+    } else if (poi.type === 'ford') {
+      // Каменные «ступеньки» и камыш по берегам брода, чтобы переправу было видно издалека
+      const rx = getRiverCenterX(poi.z);
+      const rw = getRiverHalfWidth(poi.z);
+      for (let i = -3; i <= 3; i++) {
+        const sx = rx + (i / 3) * (rw * 0.88);
+        const sz = poi.z + (hash2(i * 13, Math.round(poi.z)) - 0.5) * 4.5;
+        const st = new THREE.Mesh(shared.poiStepStone, shared.matRuinStone);
+        st.position.set(sx, WATER_LEVEL - 0.02, sz);
+        st.scale.set(0.85 + (i % 2) * 0.2, 1, 0.8 + Math.abs(i) * 0.06);
+        st.receiveShadow = true;
+        chunk.group.add(st);
+      }
+      for (const side of [-1, 1]) {
+        for (let r = -2; r <= 2; r++) {
+          const rxPos = rx + side * (rw + 1.4 + (r % 2) * 0.8);
+          const rzPos = poi.z + r * 2.4;
+          const ry = getHeightAt(rxPos, rzPos);
+          const reed = new THREE.Mesh(shared.poiReed, shared.matReed);
+          reed.position.set(rxPos, ry + 0.45, rzPos);
+          reed.scale.set(1.2, 0.85 + Math.abs(r) * 0.14, 1.2);
+          chunk.group.add(reed);
+        }
+      }
+    }
+  }
+
+  // === СПАВН ИНТЕРАКТИВНЫХ ОБЪЕКТОВ В ЧАНКЕ ===
+  function populateChunk(chunk) {
+    const { cx, cz, key } = chunk;
+    const rng = createChunkRng(cx, cz);
+    const x0 = cx * CHUNK_SIZE;
+    const z0 = cz * CHUNK_SIZE;
+    const centerBiome = getBiomeAt(x0 + CHUNK_SIZE * 0.5, z0 + CHUNK_SIZE * 0.5);
+    const localCols = [];
+
+    const tooCloseLocal = (x, z, minD) => {
+      const sq = minD * minD;
+      for (let i = 0; i < localCols.length; i++) {
+        const dx = localCols[i].x - x;
+        const dz = localCols[i].z - z;
+        if (dx * dx + dz * dz < sq) return true;
+      }
+      return false;
+    };
+
+    // 1. Точки интереса в этом чанке
+    const chunkPois = getPoisInChunk(cx, cz);
+    for (const poi of chunkPois) {
+      buildPoi(poi, chunk);
+      localCols.push({ x: poi.x, z: poi.z });
+    }
+
+    // 2. Деревья
+    const treeAttempts = centerBiome.treeTarget * 2 + 4;
+    let treeIdx = 0;
+    for (let i = 0; i < treeAttempts && treeIdx < centerBiome.treeTarget + 2; i++) {
+      const x = x0 + 2 + rng() * (CHUNK_SIZE - 4);
+      const z = z0 + 2 + rng() * (CHUNK_SIZE - 4);
+      const type = pickWeighted(getBiomeAt(x, z).treeWeights, rng());
+      const scale = 0.82 + rng() * 0.48;
+      const rotY = rng() * Math.PI * 2;
+
+      if (Math.hypot(x, z) < 5.5) continue;
+      if (getPondFactor(x, z) < 11.2) continue;
+      if (getHeightAt(x, z) < WATER_LEVEL + 0.08) continue;
+      if (isNearPoi(x, z, 1.5)) continue;
+      if (tooCloseLocal(x, z, 3.9)) continue;
+
+      const id = `c_${cx}_${cz}_t_${treeIdx++}`;
+      localCols.push({ x, z });
+
+      if (mods.felledTrees.has(id)) {
+        spawnStump(chunk, x, z, type, scale);
+        continue;
+      }
+
+      const y = getHeightAt(x, z);
+      const group = new THREE.Group();
+      group.position.set(x, y, z);
+      group.scale.setScalar(scale);
+      group.rotation.y = rotY;
+
+      const trunk = new THREE.Mesh(templates.trunks[type], materials.bark[type]);
+      trunk.castShadow = true;
+      trunk.receiveShadow = true;
+      group.add(trunk);
+
+      const crown = new THREE.Mesh(templates.crowns[type], materials.foliage[type]);
+      crown.castShadow = true;
+      crown.receiveShadow = true;
+      group.add(crown);
+
+      if (type === 'apple') {
+        group.add(new THREE.Mesh(templates.appleFruits, materials.appleFruit));
+      }
+
+      const names = { pine: 'Сосна', birch: 'Берёза', apple: 'Дикая яблоня' };
+      const savedMod = mods.treeMods.get(id);
+      const data = {
+        id,
+        kind: 'tree',
+        treeType: type,
+        trunkColor: type === 'birch' ? 0xd9d6cc : type === 'apple' ? 0x5c4332 : 0x543c2c,
+        scale,
+        name: names[type],
+        mesh: group,
+        trunkMesh: trunk,
+        x,
+        z,
+        radius: 0.45 * scale,
+        branchesLeft: savedMod ? savedMod.branchesLeft : 3,
+        woodLeft: savedMod ? savedMod.woodLeft : 3,
+        barkLeft: savedMod ? savedMod.barkLeft : 2,
+        leavesLeft: savedMod ? savedMod.leavesLeft : 3,
+        fruitsLeft: savedMod ? savedMod.fruitsLeft : type === 'apple' ? 3 : type === 'pine' ? 2 : 0,
+        hasNotch: savedMod ? !!savedMod.hasNotch : false,
+        checkedUnderBark: savedMod ? !!savedMod.checkedUnderBark : false,
+        chunkKey: key,
+      };
+
+      if (data.hasNotch) {
+        const ring = new THREE.Mesh(shared.notchRing, materials.woodNotch);
+        ring.position.y = 1.25;
+        group.add(ring);
+      }
+      if (data.barkLeft < 2) {
+        const patch = new THREE.Mesh(shared.bareBark, materials.woodBare);
+        patch.position.y = 0.85;
+        group.add(patch);
+      }
+
+      group.userData.interactable = data;
+      chunk.group.add(group);
+      interactables.push(data);
+      chunk.interactables.push(data);
+
+      const col = { x, z, radius: data.radius, ref: data };
+      colliders.push(col);
+      chunk.colliders.push(col);
+      applyGlbToItem(data);
+    }
+
+    // 3. Камни
+    const rockPalette = {
+      flint: { name: 'Кремень', desc: 'Острые сколы. Идеален для ножа, копья и стрел.' },
+      granite: { name: 'Гранит', desc: 'Тяжёлый и прочный. Подойдёт для топора.' },
+      limestone: { name: 'Известняк', desc: 'Мягкая порода, легко крошится.' },
+    };
+    const rockAttempts = centerBiome.rockTarget * 2 + 2;
+    let rockIdx = 0;
+    for (let i = 0; i < rockAttempts && rockIdx < centerBiome.rockTarget + 1; i++) {
+      const x = x0 + 2 + rng() * (CHUNK_SIZE - 4);
+      const z = z0 + 2 + rng() * (CHUNK_SIZE - 4);
+      const rType = pickWeighted(getBiomeAt(x, z).rockWeights, rng());
+      const size = 0.34 + rng() * 0.30;
+      const rx = rng(), ry = rng() * 3, rz = rng();
+
+      if (Math.hypot(x, z) < 3.5) continue;
+      if (getPondFactor(x, z) < 8.3) continue;
+      if (tooCloseLocal(x, z, 2.2)) continue;
+
+      const id = `c_${cx}_${cz}_r_${rockIdx++}`;
+      if (mods.removedIds.has(id)) continue;
+
+      localCols.push({ x, z });
+      const info = rockPalette[rType];
+      const y = getHeightAt(x, z);
+      const mesh = new THREE.Mesh(templates.rockGeo, materials.rocks[rType]);
+      mesh.position.set(x, y + size * 0.45, z);
+      mesh.scale.set(size * 1.2, size * 0.72, size);
+      mesh.rotation.set(rx, ry, rz);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+
+      const data = {
+        id,
+        kind: 'rock',
+        rockType: rType,
+        name: info.name,
+        desc: info.desc,
+        mesh,
+        x,
+        z,
+        radius: size * 0.9,
+        inspected: false,
+        chunkKey: key,
+      };
+      mesh.userData.interactable = data;
+      chunk.group.add(mesh);
+      interactables.push(data);
+      chunk.interactables.push(data);
+
+      const col = { x, z, radius: data.radius * 0.7, ref: data };
+      colliders.push(col);
+      chunk.colliders.push(col);
+      applyGlbToItem(data);
+    }
+
+    // 4. Ягодные кусты
+    const bushAttempts = centerBiome.bushTarget * 2 + 1;
+    let bushIdx = 0;
+    for (let i = 0; i < bushAttempts && bushIdx < centerBiome.bushTarget + 1; i++) {
+      const x = x0 + 2 + rng() * (CHUNK_SIZE - 4);
+      const z = z0 + 2 + rng() * (CHUNK_SIZE - 4);
+      const bType = pickWeighted(getBiomeAt(x, z).bushWeights, rng());
+
+      if (Math.hypot(x, z) < 4.5) continue;
+      if (getPondFactor(x, z) < 10.2) continue;
+      if (getHeightAt(x, z) < WATER_LEVEL + 0.05) continue;
+      if (isNearPoi(x, z, 0.5)) continue;
+      if (tooCloseLocal(x, z, 2.0)) continue;
+
+      const id = `c_${cx}_${cz}_b_${bushIdx++}`;
+      localCols.push({ x, z });
+
+      const y = getHeightAt(x, z);
+      const group = new THREE.Group();
+      group.position.set(x, y, z);
+
+      const leaves = new THREE.Mesh(templates.bushLeaves, materials.bush[bType]);
+      leaves.castShadow = true;
+      leaves.receiveShadow = true;
+      group.add(leaves);
+
+      const berries = new THREE.Mesh(templates.bushBerries, materials.berry[bType]);
+      group.add(berries);
+
+      const savedBush = mods.bushMods.get(id);
+      const isSafe = bType === 'strawberry';
+      const berriesLeft = savedBush ? savedBush.berriesLeft : 3;
+      if (berriesLeft <= 0) berries.visible = false;
+
+      const data = {
+        id,
+        kind: 'bush',
+        bushType: bType,
+        name: isSafe ? 'Куст земляники' : 'Куст тёмных ягод',
+        itemName: isSafe ? 'Земляника' : 'Волчья ягода',
+        desc: isSafe ? 'Сладкие красные ягоды' : 'Терпкие фиолетовые ягоды — осторожнее',
+        mesh: group,
+        berryMeshes: [berries],
+        berriesLeft,
+        leavesLeft: savedBush ? savedBush.leavesLeft : 2,
+        x,
+        z,
+        radius: 0.5,
+        chunkKey: key,
+      };
+      group.userData.interactable = data;
+      chunk.group.add(group);
+      interactables.push(data);
+      chunk.interactables.push(data);
+    }
+
+    // 5. Грибы
+    const mushMeta = {
+      porcini: { name: 'Белые грибы', item: 'Белый гриб', desc: 'Крепкий съедобный гриб (вкуснее на костре)' },
+      russula: { name: 'Сыроежки', item: 'Сыроежка', desc: 'Сырыми могут скрутить живот — лучше пожарить' },
+      amanita: { name: 'Мухоморы', item: 'Мухомор', desc: 'Ядовитый гриб с красной шляпкой' },
+    };
+    const mushAttempts = centerBiome.mushTarget * 2 + 1;
+    let mushIdx = 0;
+    for (let i = 0; i < mushAttempts && mushIdx < centerBiome.mushTarget + 1; i++) {
+      const x = x0 + 2 + rng() * (CHUNK_SIZE - 4);
+      const z = z0 + 2 + rng() * (CHUNK_SIZE - 4);
+      const mType = pickWeighted(getBiomeAt(x, z).mushWeights, rng());
+
+      if (Math.hypot(x, z) < 4.0) continue;
+      if (getPondFactor(x, z) < 10.6) continue;
+      if (getHeightAt(x, z) < WATER_LEVEL + 0.04) continue;
+      if (tooCloseLocal(x, z, 1.5)) continue;
+
+      const id = `c_${cx}_${cz}_m_${mushIdx++}`;
+      if (mods.removedIds.has(id)) continue;
+
+      const meta = mushMeta[mType];
+      const y = getHeightAt(x, z);
+      const group = new THREE.Group();
+      group.position.set(x, y, z);
+      group.add(new THREE.Mesh(templates.mushStems, materials.mushStem));
+      group.add(new THREE.Mesh(templates.mushCaps, materials.mushCap[mType]));
+
+      const data = {
+        id,
+        kind: 'mushroom',
+        mushType: mType,
+        name: meta.name,
+        itemName: meta.item,
+        desc: meta.desc,
+        mesh: group,
+        x,
+        z,
+        radius: 0.35,
+        chunkKey: key,
+      };
+      group.userData.interactable = data;
+      chunk.group.add(group);
+      interactables.push(data);
+      chunk.interactables.push(data);
+    }
+
+    // 6. Лечебные травы (Подорожник и Тысячелистник)
+    const herbTarget = centerBiome.id === 'birch_grove' || centerBiome.id === 'river_lake' ? 3 : 2;
+    let herbIdx = 0;
+    for (let i = 0; i < herbTarget * 3 && herbIdx < herbTarget; i++) {
+      const x = x0 + 2 + rng() * (CHUNK_SIZE - 4);
+      const z = z0 + 2 + rng() * (CHUNK_SIZE - 4);
+      const hType = rng() < 0.55 ? 'plantain' : 'yarrow';
+
+      if (Math.hypot(x, z) < 3.5) continue;
+      if (getPondFactor(x, z) < 10.2) continue;
+      if (getHeightAt(x, z) < WATER_LEVEL + 0.06) continue;
+      if (tooCloseLocal(x, z, 1.5)) continue;
+
+      const id = `c_${cx}_${cz}_h_${herbIdx++}`;
+      if (mods.removedIds.has(id)) continue;
+
+      const y = getHeightAt(x, z);
+      const group = new THREE.Group();
+      group.position.set(x, y, z);
+
+      if (hType === 'plantain') {
+        for (let k = 0; k < 4; k++) {
+          const a = (k / 4) * Math.PI * 2 + 0.3;
+          const lf = new THREE.Mesh(shared.herbLeaf, shared.matHerbLeaf);
+          lf.position.set(Math.cos(a) * 0.11, 0.06, Math.sin(a) * 0.11);
+          lf.rotation.set(0.32, a, 0.1);
+          group.add(lf);
+        }
+      } else {
+        for (let k = 0; k < 3; k++) {
+          const a = (k / 3) * Math.PI * 2;
+          const ox = Math.cos(a) * 0.09;
+          const oz = Math.sin(a) * 0.09;
+          const stem = new THREE.Mesh(shared.herbStem, shared.matHerbLeaf);
+          stem.position.set(ox, 0.17, oz);
+          group.add(stem);
+          const fl = new THREE.Mesh(shared.herbBloom, shared.matYarrowBloom);
+          fl.position.set(ox, 0.36, oz);
+          group.add(fl);
+        }
+      }
+
+      const hit = new THREE.Mesh(shared.poiHitSphere, shared.matHit);
+      hit.scale.setScalar(0.5);
+      hit.position.y = 0.2;
+      group.add(hit);
+
+      const isPl = hType === 'plantain';
+      const data = {
+        id,
+        kind: 'herb',
+        herbType: hType,
+        name: isPl ? 'Кустик подорожника' : 'Кустик тысячелистника',
+        itemName: isPl ? 'Подорожник' : 'Тысячелистник',
+        desc: isPl
+          ? 'Снимает боль от ушибов и ослабляет кровотечение'
+          : 'Сильная кровоостанавливающая трава (основа припарки)',
+        mesh: group,
+        x,
+        z,
+        radius: 0.35,
+        chunkKey: key,
+      };
+      group.userData.interactable = data;
+      chunk.group.add(group);
+      interactables.push(data);
+      chunk.interactables.push(data);
+    }
+  }
+
+  // === ЗАГРУЗКА И ВЫГРУЗКА ЧАНКОВ ===
+  function loadChunkNow(cx, cz) {
+    const key = chunkKey(cx, cz);
+    if (loadedChunks.has(key)) return loadedChunks.get(key);
+
+    const terrainMesh = buildChunkTerrain(cx, cz);
+    terrainGroup.add(terrainMesh);
+
+    let waterMesh = null;
+    if (chunkHasWater(cx, cz)) {
+      waterMesh = buildChunkWater(cx, cz);
+      if (waterMesh) waterGroup.add(waterMesh);
+    }
+
+    const group = new THREE.Group();
+    propsGroup.add(group);
+
+    const chunk = {
+      cx,
+      cz,
+      key,
+      centerX: (cx + 0.5) * CHUNK_SIZE,
+      centerZ: (cz + 0.5) * CHUNK_SIZE,
+      terrainMesh,
+      waterMesh,
+      group,
+      interactables: [],
+      colliders: [],
+    };
+
+    populateChunk(chunk);
+    loadedChunks.set(key, chunk);
+    return chunk;
+  }
+
+  function unloadChunk(chunk) {
+    // Сохраняем актуальные правки деревьев/кустов перед выгрузкой
+    for (const item of chunk.interactables) {
+      if (item.kind === 'tree') recordTreeMod(item);
+      else if (item.kind === 'bush') recordBushMod(item);
+
+      const idx = interactables.indexOf(item);
+      if (idx !== -1) interactables.splice(idx, 1);
+    }
+
+    for (const c of chunk.colliders) {
+      const idx = colliders.indexOf(c);
+      if (idx !== -1) colliders.splice(idx, 1);
+    }
+
+    terrainGroup.remove(chunk.terrainMesh);
+    chunk.terrainMesh.geometry.dispose();
+
+    if (chunk.waterMesh) {
+      waterGroup.remove(chunk.waterMesh);
+      chunk.waterMesh.geometry.dispose();
+    }
+
+    propsGroup.remove(chunk.group);
+    loadedChunks.delete(chunk.key);
+  }
+
+  function preloadAround(px, pz, radiusChunks = 2) {
+    const pcx = Math.max(MIN_CHUNK, Math.min(MAX_CHUNK, Math.floor(px / CHUNK_SIZE)));
+    const pcz = Math.max(MIN_CHUNK, Math.min(MAX_CHUNK, Math.floor(pz / CHUNK_SIZE)));
+    for (let dz = -radiusChunks; dz <= radiusChunks; dz++) {
+      const cz = pcz + dz;
+      if (cz < MIN_CHUNK || cz > MAX_CHUNK) continue;
+      for (let dx = -radiusChunks; dx <= radiusChunks; dx++) {
+        const cx = pcx + dx;
+        if (cx < MIN_CHUNK || cx > MAX_CHUNK) continue;
+        loadChunkNow(cx, cz);
+      }
+    }
+  }
+
+  function update(px, pz, viewDist = 85, detailDist = 48) {
+    const pcx = Math.max(MIN_CHUNK, Math.min(MAX_CHUNK, Math.floor(px / CHUNK_SIZE)));
+    const pcz = Math.max(MIN_CHUNK, Math.min(MAX_CHUNK, Math.floor(pz / CHUNK_SIZE)));
+
+    const loadR = Math.max(2, Math.min(4, Math.ceil((viewDist + 16) / CHUNK_SIZE)));
+    const unloadR = loadR + 1;
+
+    // 1. Ставим недостающие чанки в очередь
+    for (let dz = -loadR; dz <= loadR; dz++) {
+      const cz = pcz + dz;
+      if (cz < MIN_CHUNK || cz > MAX_CHUNK) continue;
+      for (let dx = -loadR; dx <= loadR; dx++) {
+        const cx = pcx + dx;
+        if (cx < MIN_CHUNK || cx > MAX_CHUNK) continue;
+        const key = chunkKey(cx, cz);
+        if (!loadedChunks.has(key) && !queuedKeys.has(key)) {
+          queuedKeys.add(key);
+          loadQueue.push({ cx, cz, key });
+        }
+      }
+    }
+
+    // 2. Грузим до 2 ближайших чанков за тик (без фризов на телефоне)
+    if (loadQueue.length > 0) {
+      loadQueue.sort((a, b) => {
+        const da = (a.cx - pcx) ** 2 + (a.cz - pcz) ** 2;
+        const db = (b.cx - pcx) ** 2 + (b.cz - pcz) ** 2;
+        return da - db;
+      });
+      let budget = 2;
+      while (budget > 0 && loadQueue.length > 0) {
+        const next = loadQueue.shift();
+        queuedKeys.delete(next.key);
+        if (Math.abs(next.cx - pcx) > loadR || Math.abs(next.cz - pcz) > loadR) continue;
+        if (!loadedChunks.has(next.key)) {
+          loadChunkNow(next.cx, next.cz);
+          budget--;
+        }
+      }
+    }
+
+    // 3. Выгружаем дальние чанки и отсекаем объекты по дальности
+    const vSq = viewDist * viewDist;
+    const dSq = detailDist * detailDist;
+    const chunkCullDist = viewDist + CHUNK_SIZE * 0.8;
+    const chunkCullSq = chunkCullDist * chunkCullDist;
+
+    for (const chunk of loadedChunks.values()) {
+      if (Math.abs(chunk.cx - pcx) > unloadR || Math.abs(chunk.cz - pcz) > unloadR) {
+        unloadChunk(chunk);
+        continue;
+      }
+
+      const cdx = chunk.centerX - px;
+      const cdz = chunk.centerZ - pz;
+      const chunkNear = cdx * cdx + cdz * cdz <= chunkCullSq;
+      chunk.group.visible = chunkNear;
+      chunk.terrainMesh.visible = chunkNear;
+      if (chunk.waterMesh) chunk.waterMesh.visible = chunkNear;
+      if (!chunkNear) continue;
+
+      for (let i = 0; i < chunk.interactables.length; i++) {
+        const it = chunk.interactables[i];
+        if (!it.mesh) continue;
+        const dx = it.x - px;
+        const dz = it.z - pz;
+        const distSq = dx * dx + dz * dz;
+        const isLarge = it.kind === 'tree' || it.kind === 'poi_loot';
+        it.mesh.visible = distSq <= (isLarge ? vSq : dSq);
+      }
+    }
+  }
+
+  // === ЗАПИСЬ ИЗМЕНЕНИЙ ДЛЯ ПЕРСИСТЕНТНОСТИ И СЕЙВОВ ===
+  function recordTreeFelled(tree) {
+    if (!tree || !tree.id) return;
+    mods.felledTrees.add(tree.id);
+    mods.treeMods.delete(tree.id);
+    if (tree.chunkKey) {
+      const ch = loadedChunks.get(tree.chunkKey);
+      if (ch) {
+        const idx = ch.interactables.indexOf(tree);
+        if (idx !== -1) ch.interactables.splice(idx, 1);
+      }
+    }
+  }
+
+  function recordRemoved(item) {
+    if (!item || !item.id) return;
+    if (item.kind === 'poi_loot') mods.poiLooted.add(item.id);
+else if (item.kind === 'rock' || item.kind === 'mushroom' || item.kind === 'herb') mods.removedIds.add(item.id);
+    if (item.chunkKey) {
+      const ch = loadedChunks.get(item.chunkKey);
+      if (ch) {
+        const idx = ch.interactables.indexOf(item);
+        if (idx !== -1) ch.interactables.splice(idx, 1);
+      }
+    }
+  }
+
+  function recordTreeMod(tree) {
+    if (!tree || tree.kind !== 'tree' || !tree.id) return;
+    const defFruits = tree.treeType === 'apple' ? 3 : tree.treeType === 'pine' ? 2 : 0;
+    const leaves = tree.leavesLeft === undefined ? 3 : tree.leavesLeft;
+    const changed =
+      tree.hasNotch ||
+      tree.checkedUnderBark ||
+      tree.branchesLeft !== 3 ||
+      tree.woodLeft !== 3 ||
+      tree.barkLeft !== 2 ||
+      leaves !== 3 ||
+      tree.fruitsLeft !== defFruits;
+
+    if (!changed) return;
+    mods.treeMods.set(tree.id, {
+      id: tree.id,
+      hasNotch: !!tree.hasNotch,
+      checkedUnderBark: !!tree.checkedUnderBark,
+      branchesLeft: tree.branchesLeft,
+      woodLeft: tree.woodLeft,
+      barkLeft: tree.barkLeft,
+      fruitsLeft: tree.fruitsLeft,
+      leavesLeft: leaves,
+    });
+  }
+
+  function recordBushMod(bush) {
+    if (!bush || bush.kind !== 'bush' || !bush.id) return;
+    const leaves = bush.leavesLeft === undefined ? 2 : bush.leavesLeft;
+    if (bush.berriesLeft === 3 && leaves === 2) return;
+    mods.bushMods.set(bush.id, {
+      id: bush.id,
+      berriesLeft: bush.berriesLeft,
+      leavesLeft: leaves,
+    });
+  }
+
+  function serializeMods() {
+    // Синхронизируем текущие загруженные чанки перед сохранением
+    for (const ch of loadedChunks.values()) {
+      for (const it of ch.interactables) {
+        if (it.kind === 'tree') recordTreeMod(it);
+        else if (it.kind === 'bush') recordBushMod(it);
+      }
+    }
+    return {
+      felledTrees: [...mods.felledTrees],
+      removedIds: [...mods.removedIds],
+      poiLooted: [...mods.poiLooted],
+      treeMods: [...mods.treeMods.values()],
+      bushMods: [...mods.bushMods.values()],
+    };
+  }
+
+  function restoreMods(data, reloadX = 0, reloadZ = 0) {
+    mods.felledTrees.clear();
+    mods.removedIds.clear();
+    mods.poiLooted.clear();
+    mods.treeMods.clear();
+    mods.bushMods.clear();
+
+    if (data) {
+      for (const id of data.felledTrees || []) mods.felledTrees.add(id);
+      for (const id of data.removedIds || data.removedStatics || []) mods.removedIds.add(id);
+      for (const id of data.poiLooted || []) mods.poiLooted.add(id);
+      for (const m of data.treeMods || []) mods.treeMods.set(m.id, { ...m });
+      for (const m of data.bushMods || []) mods.bushMods.set(m.id, { ...m });
+    }
+
+    // Полностью перестраиваем активные чанки вокруг сохранённой позиции игрока
+    loadQueue.length = 0;
+    queuedKeys.clear();
+    for (const ch of [...loadedChunks.values()]) {
+      unloadChunk(ch);
+    }
+    preloadAround(reloadX, reloadZ, 2);
+  }
+
+  function setWaterMaterial(mat) {
+    waterMaterial = mat;
+    for (const ch of loadedChunks.values()) {
+      if (ch.waterMesh) ch.waterMesh.material = mat;
+    }
+  }
+
+  function setAssets(assets) {
+    glbAssets = assets;
+    for (const ch of loadedChunks.values()) {
+      for (const it of ch.interactables) applyGlbToItem(it);
+    }
+  }
+
+  return {
+    terrainGroup,
+    waterGroup,
+    loadedChunks,
+    preloadAround,
+    update,
+    setWaterMaterial,
+    setAssets,
+    recordTreeFelled,
+    recordRemoved,
+    recordTreeMod,
+    recordBushMod,
+    serializeMods,
+    restoreMods,
+  };
+}

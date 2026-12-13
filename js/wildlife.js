@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { getHeightAt, getPondFactor } from './world.js';
+import {
+  WATER_LEVEL,
+  getHeightAt,
+  getPondFactor,
+  getBiomeAt,
+} from './world.js';
 
 function createRng(seed) {
   let s = seed >>> 0;
@@ -9,6 +14,15 @@ function createRng(seed) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+function hashString01(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0) / 4294967296;
 }
 
 const MATS = {
@@ -22,8 +36,35 @@ const MATS = {
   hitbox: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
 };
 
+// Общие геометрии — ноль утечек GPU при динамическом спавне/выгрузке на карте 640×640
 const GEO_SEG = new THREE.SphereGeometry(0.08, 6, 5);
 const GEO_EGG = new THREE.SphereGeometry(0.075, 7, 6);
+const GEO_NEST_BOWL = new THREE.CylinderGeometry(0.28, 0.18, 0.14, 8);
+const GEO_SNAKE_EYE = new THREE.BoxGeometry(0.028, 0.028, 0.028);
+const GEO_SNAKE_HIT = new THREE.CylinderGeometry(0.48, 0.48, 0.45, 7);
+const GEO_MOUND = new THREE.CylinderGeometry(0.55, 0.85, 0.26, 8);
+const GEO_HOLE = new THREE.CircleGeometry(0.32, 8);
+const GEO_NEST_STONE = new THREE.DodecahedronGeometry(0.16, 0);
+
+// Сколько змеиных гнёзд держать вокруг игрока в зависимости от биома
+const BIOME_SNAKE_TARGET = {
+  swamp: 7,
+  rocky_hills: 7,
+  taiga: 5,
+  river_lake: 5,
+  birch_grove: 4,
+};
+
+// Вероятность принять точку спавна гнезда в конкретном биоме
+const BIOME_SNAKE_ACCEPT = {
+  swamp: 1.0,
+  rocky_hills: 0.95,
+  taiga: 0.72,
+  river_lake: 0.65,
+  birch_grove: 0.52,
+};
+
+const NEST_DESPAWN_DIST = 96;
 
 export function createWildlifeSystem(ctx) {
   const {
@@ -45,50 +86,90 @@ export function createWildlifeSystem(ctx) {
 
   const rng = createRng(202685);
   const birdNests = [];
+  const nestStateByTreeId = new Map(); // treeId -> { eggs, maxEggs, respawnTimer, activeNest }
+
   const snakes = [];
   const snakeNests = [];
+  const lootedNestCells = new Set();
 
-  // === 1. ПТИЧЬИ ГНЁЗДА НА ДЕРЕВЬЯХ ===
-  function populateBirdNests() {
-    const trees = world.interactables.filter((o) => o.kind === 'tree');
-    for (const tree of trees) {
-      if (rng() > 0.24) continue;
+  let nestScanTimer = 0.2;
+  let snakeEcoTimer = 1.0;
 
-      const nestGroup = new THREE.Group();
-      const angle = rng() * Math.PI * 2;
-      const dist = tree.treeType === 'pine' ? 0.62 : 0.72;
-      const localY = tree.treeType === 'pine' ? 2.45 : 2.38;
-      nestGroup.position.set(Math.cos(angle) * dist, localY, Math.sin(angle) * dist);
+  function cellKey16(x, z) {
+    return `${Math.floor(x / 16)},${Math.floor(z / 16)}`;
+  }
 
-      const bowl = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28, 0.18, 0.14, 8),
-        MATS.nestTwig
-      );
-      bowl.castShadow = true;
-      nestGroup.add(bowl);
+  // === 1. ПТИЧЬИ ГНЁЗДА НА ДЕРЕВЬЯХ (ДЕТЕРМИНИРОВАННО ДЛЯ ВСЕХ ЧАНКОВ) ===
+  function attachNestToTree(tree) {
+    tree._nestChecked = true;
+    const h = hashString01(tree.id || `${Math.round(tree.x)}_${Math.round(tree.z)}`);
+    if (h > 0.24) return;
 
-      const eggCount = rng() < 0.45 ? 3 : 2;
-      const eggMeshes = [];
-      for (let i = 0; i < eggCount; i++) {
-        const ea = (i / eggCount) * Math.PI * 2;
-        const egg = new THREE.Mesh(GEO_EGG, MATS.egg);
-        egg.scale.set(0.85, 1.18, 0.85);
-        egg.position.set(Math.cos(ea) * 0.09, 0.07, Math.sin(ea) * 0.09);
-        nestGroup.add(egg);
-        eggMeshes.push(egg);
+    const h2 = hashString01(`${tree.id}_ang`);
+    const angle = h2 * Math.PI * 2;
+    const dist = tree.treeType === 'pine' ? 0.62 : 0.72;
+    const localY = tree.treeType === 'pine' ? 2.45 : 2.38;
+
+    const nestGroup = new THREE.Group();
+    nestGroup.position.set(Math.cos(angle) * dist, localY, Math.sin(angle) * dist);
+
+    const bowl = new THREE.Mesh(GEO_NEST_BOWL, MATS.nestTwig);
+    bowl.castShadow = true;
+    nestGroup.add(bowl);
+
+    let saved = nestStateByTreeId.get(tree.id);
+    if (!saved) {
+      const eggCount = hashString01(`${tree.id}_cnt`) < 0.45 ? 3 : 2;
+      saved = { eggs: eggCount, maxEggs: eggCount, respawnTimer: 0, activeNest: null };
+      nestStateByTreeId.set(tree.id, saved);
+    }
+
+    const eggMeshes = [];
+    for (let i = 0; i < saved.maxEggs; i++) {
+      const ea = (i / saved.maxEggs) * Math.PI * 2;
+      const egg = new THREE.Mesh(GEO_EGG, MATS.egg);
+      egg.scale.set(0.85, 1.18, 0.85);
+      egg.position.set(Math.cos(ea) * 0.09, 0.07, Math.sin(ea) * 0.09);
+      egg.visible = saved.eggs > 0;
+      nestGroup.add(egg);
+      eggMeshes.push(egg);
+    }
+
+    tree.mesh.add(nestGroup);
+    const nestData = {
+      tree,
+      mesh: nestGroup,
+      eggMeshes,
+      get eggs() {
+        return saved.eggs;
+      },
+      set eggs(v) {
+        saved.eggs = v;
+      },
+      maxEggs: saved.maxEggs,
+      stateRef: saved,
+    };
+    saved.activeNest = nestData;
+    tree.birdNest = nestData;
+    birdNests.push(nestData);
+  }
+
+  function syncBirdNestsWithLoadedChunks() {
+    // Очищаем ссылки на деревья из выгруженных чанков
+    for (let i = birdNests.length - 1; i >= 0; i--) {
+      const n = birdNests[i];
+      if (!n.tree.mesh || !n.tree.mesh.parent) {
+        if (n.stateRef && n.stateRef.activeNest === n) n.stateRef.activeNest = null;
+        birdNests.splice(i, 1);
       }
+    }
 
-      tree.mesh.add(nestGroup);
-      const nestData = {
-        tree,
-        mesh: nestGroup,
-        eggMeshes,
-        eggs: eggCount,
-        maxEggs: eggCount,
-        respawnTimer: 0,
-      };
-      tree.birdNest = nestData;
-      birdNests.push(nestData);
+    // Вешаем гнёзда на вновь подгруженные деревья
+    for (let i = 0; i < world.interactables.length; i++) {
+      const obj = world.interactables[i];
+      if (obj.kind === 'tree' && !obj._nestChecked) {
+        attachNestToTree(obj);
+      }
     }
   }
 
@@ -100,7 +181,7 @@ export function createWildlifeSystem(ctx) {
     }
     const taken = nest.eggs;
     nest.eggs = 0;
-    nest.respawnTimer = 1800; // ~30 реальных минут (или 1-2 игровых дня)
+    nest.stateRef.respawnTimer = 1800; // ~30 реальных минут (или 1-2 игровых дня)
     for (const m of nest.eggMeshes) m.visible = false;
 
     playerAnim.play('gather');
@@ -109,7 +190,7 @@ export function createWildlifeSystem(ctx) {
     showToast(`Из гнезда собрано: Птичье яйцо × ${taken} (можно выпить сырым или пожарить на костре)`);
   }
 
-  // === 2. ЗМЕИ И ЗМЕИНЫЕ ГНЁЗДА ===
+  // === 2. ЗМЕИ И ЗМЕИНЫЕ ГНЁЗДА (СКОЛЬЗЯЩИЙ РАДИУС + БИОМЫ) ===
   function createSnakeMesh() {
     const group = new THREE.Group();
     const segs = [];
@@ -121,7 +202,7 @@ export function createWildlifeSystem(ctx) {
     group.add(head);
 
     for (const side of [-1, 1]) {
-      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.028, 0.028), MATS.snakeEye);
+      const eye = new THREE.Mesh(GEO_SNAKE_EYE, MATS.snakeEye);
       eye.position.set(side * 0.05, 0.1, 0.34);
       group.add(eye);
     }
@@ -136,8 +217,7 @@ export function createWildlifeSystem(ctx) {
       segs.push(seg);
     }
 
-    // Невидимый хитбокс для удобного тапа на экране телефона
-    const hit = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.45, 7), MATS.hitbox);
+    const hit = new THREE.Mesh(GEO_SNAKE_HIT, MATS.hitbox);
     hit.position.y = 0.22;
     group.add(hit);
 
@@ -156,7 +236,7 @@ export function createWildlifeSystem(ctx) {
     mesh.rotation.y = angle;
 
     const data = {
-      id: `snake_${snakes.length}_${Date.now()}`,
+      id: `snake_${Date.now()}_${Math.floor(rng() * 10000)}`,
       kind: 'snake',
       name: 'Лесная гадюка',
       mesh,
@@ -188,26 +268,26 @@ export function createWildlifeSystem(ctx) {
     const group = new THREE.Group();
     group.position.set(x, y, z);
 
-    const mound = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.85, 0.26, 8), MATS.snakeMound);
+    const mound = new THREE.Mesh(GEO_MOUND, MATS.snakeMound);
     mound.position.y = 0.1;
     mound.receiveShadow = true;
     mound.castShadow = true;
     group.add(mound);
 
-    const hole = new THREE.Mesh(new THREE.CircleGeometry(0.32, 8), MATS.snakeHole);
+    const hole = new THREE.Mesh(GEO_HOLE, MATS.snakeHole);
     hole.rotation.x = -Math.PI / 2;
     hole.position.y = 0.235;
     group.add(hole);
 
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + 0.4;
-      const st = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 0), world.materials.rocks.granite);
+      const st = new THREE.Mesh(GEO_NEST_STONE, world.materials.rocks.granite);
       st.position.set(Math.cos(a) * 0.56, 0.14, Math.sin(a) * 0.56);
       group.add(st);
     }
 
     const data = {
-      id: `snest_${snakeNests.length}`,
+      id: `snest_${Date.now()}_${Math.floor(rng() * 10000)}`,
       kind: 'snake_nest',
       name: 'Змеиное гнездо',
       mesh: group,
@@ -224,21 +304,70 @@ export function createWildlifeSystem(ctx) {
     snakeNests.push(data);
 
     data.guardian = spawnSnake(x, z, data);
+    return data;
+  }
+
+  function despawnSnakeNest(nest) {
+    if (nest.guardian) {
+      const sIdx = snakes.indexOf(nest.guardian);
+      if (sIdx !== -1) snakes.splice(sIdx, 1);
+      world.removeInteractable(nest.guardian);
+      nest.guardian = null;
+    }
+    const nIdx = snakeNests.indexOf(nest);
+    if (nIdx !== -1) snakeNests.splice(nIdx, 1);
+    world.removeInteractable(nest);
+  }
+
+  function trySpawnSnakeNestAroundPlayer(minR = 26, maxR = 74) {
+    const limit = world.WORLD_SIZE / 2 - 16;
+    for (let tries = 0; tries < 28; tries++) {
+      const ang = rng() * Math.PI * 2;
+      const dist = minR + rng() * (maxR - minR);
+      const x = state.x + Math.cos(ang) * dist;
+      const z = state.z + Math.sin(ang) * dist;
+
+      if (Math.abs(x) > limit || Math.abs(z) > limit) continue;
+      if (Math.hypot(x, z) < 16) continue;
+      if (getPondFactor(x, z) < 10.4) continue;
+      if (getHeightAt(x, z) < WATER_LEVEL + 0.12) continue;
+      if (lootedNestCells.has(cellKey16(x, z))) continue;
+
+      const biome = getBiomeAt(x, z);
+      const accept = BIOME_SNAKE_ACCEPT[biome.id] ?? 0.65;
+      if (rng() > accept) continue;
+
+      if (world.campfires.some((f) => f.fuel > 0 && Math.hypot(f.x - x, f.z - z) < 10)) continue;
+      if (world.colliders.some((c) => Math.hypot(c.x - x, c.z - z) < 2.2)) continue;
+      if (snakeNests.some((n) => Math.hypot(n.x - x, n.z - z) < 22)) continue;
+
+      return createSnakeNest(x, z);
+    }
+    return null;
+  }
+
+  function updateSnakeEcology() {
+    // 1. Выгружаем гнёзда, оставшиеся далеко позади
+    for (let i = snakeNests.length - 1; i >= 0; i--) {
+      const n = snakeNests[i];
+      const distNest = Math.hypot(n.x - state.x, n.z - state.z);
+      const distGuard = n.guardian ? Math.hypot(n.guardian.x - state.x, n.guardian.z - state.z) : 999;
+      if (distNest > NEST_DESPAWN_DIST && distGuard > 55) {
+        despawnSnakeNest(n);
+      }
+    }
+
+    // 2. Доспавниваем гнёзда в радиусе вокруг игрока по текущему биому
+    const curBiome = getBiomeAt(state.x, state.z);
+    const target = BIOME_SNAKE_TARGET[curBiome.id] ?? 5;
+    if (snakeNests.length < target) {
+      trySpawnSnakeNestAroundPlayer(28, 76);
+    }
   }
 
   function populateSnakes() {
-    const half = world.WORLD_SIZE / 2 - 18;
-    let placed = 0;
-    for (let i = 0; i < 80 && placed < 14; i++) {
-      const x = (rng() - 0.5) * half * 2;
-      const z = (rng() - 0.5) * half * 2;
-      // Держим безопасную зону вокруг стартовой поляны
-      if (Math.hypot(x, z) < 15) continue;
-      if (getPondFactor(x, z) < 10.5) continue;
-      if (world.colliders.some((c) => Math.hypot(c.x - x, c.z - z) < 2.2)) continue;
-      if (snakeNests.some((n) => Math.hypot(n.x - x, n.z - z) < 22)) continue;
-      createSnakeNest(x, z);
-      placed++;
+    for (let i = 0; i < 4; i++) {
+      trySpawnSnakeNestAroundPlayer(20, 68);
     }
   }
 
@@ -379,6 +508,7 @@ export function createWildlifeSystem(ctx) {
               return;
             }
             nest.looted = true;
+            lootedNestCells.add(cellKey16(nest.x, nest.z));
             addItem('Змеиный яд', 1);
             if (Math.random() < 0.55) {
               addItem('Птичье яйцо', 1);
@@ -404,21 +534,37 @@ export function createWildlifeSystem(ctx) {
   }
 
   function update(dt, now) {
-    // 1. Медленное восстановление яиц в гнёздах
-    for (const nest of birdNests) {
-      if (nest.eggs === 0 && nest.respawnTimer > 0) {
-        nest.respawnTimer -= dt;
-        if (nest.respawnTimer <= 0) {
-          nest.eggs = nest.maxEggs;
-          for (const m of nest.eggMeshes) m.visible = true;
+    // 1. Синхронизация птичьих гнёзд с подгруженными чанками
+    nestScanTimer -= dt;
+    if (nestScanTimer <= 0) {
+      nestScanTimer = 0.45;
+      syncBirdNestsWithLoadedChunks();
+    }
+
+    // 2. Медленное восстановление яиц (идёт даже в выгруженных чанках)
+    for (const st of nestStateByTreeId.values()) {
+      if (st.eggs === 0 && st.respawnTimer > 0) {
+        st.respawnTimer -= dt;
+        if (st.respawnTimer <= 0) {
+          st.eggs = st.maxEggs;
+          if (st.activeNest) {
+            for (const m of st.activeNest.eggMeshes) m.visible = true;
+          }
         }
       }
+    }
+
+    // 3. Скользящий спавн/выгрузка змеиных гнёзд
+    snakeEcoTimer -= dt;
+    if (snakeEcoTimer <= 0) {
+      snakeEcoTimer = 1.6;
+      updateSnakeEcology();
     }
 
     const playerSafe = isClimbing() || isSleeping();
     const litTorch = getHandTorch ? getHandTorch(true) : null;
 
-    // 2. Поведение и анимация гадюк
+    // 4. Поведение и анимация гадюк
     for (const s of snakes) {
       if (s.biteCooldown > 0) s.biteCooldown -= dt;
 
@@ -426,14 +572,12 @@ export function createWildlifeSystem(ctx) {
       const dzP = state.z - s.z;
       const distP = Math.hypot(dxP, dzP);
 
-      // Не тратим CPU на далёких змей
-      if (distP > 36) continue;
+      if (distP > 38) continue;
 
       let speed = 0.75;
       let targetAngle = s.wanderAngle;
 
       if (!playerSafe && distP < 5.2 && litTorch) {
-        // Боится горящего факела — уползает прочь
         targetAngle = Math.atan2(-dxP, -dzP);
         speed = 2.6;
         if (!s.warned) {
@@ -441,7 +585,6 @@ export function createWildlifeSystem(ctx) {
           showToast('Гадюка испугалась огня факела и уползает!');
         }
       } else if (!playerSafe && distP < 4.6) {
-        // Агрессия: ползёт навстречу и кусает
         targetAngle = Math.atan2(dxP, dzP);
         speed = 2.35;
         if (!s.warned) {
@@ -469,7 +612,7 @@ export function createWildlifeSystem(ctx) {
 
       const nx = s.x + Math.sin(targetAngle) * speed * dt;
       const nz = s.z + Math.cos(targetAngle) * speed * dt;
-      if (getPondFactor(nx, nz) > 8.6) {
+      if (getPondFactor(nx, nz) > 8.6 && getHeightAt(nx, nz) > WATER_LEVEL + 0.04) {
         s.x = nx;
         s.z = nz;
       } else {
@@ -481,7 +624,6 @@ export function createWildlifeSystem(ctx) {
       s.mesh.position.set(s.x, y, s.z);
       s.mesh.rotation.y = s.rotY;
 
-      // Извивание сегментов тела
       s.phase += dt * (4.5 + speed * 3.5);
       const segs = s.mesh.userData.segs;
       for (let i = 0; i < segs.length; i++) {
@@ -490,7 +632,7 @@ export function createWildlifeSystem(ctx) {
     }
   }
 
-  populateBirdNests();
+  syncBirdNestsWithLoadedChunks();
   populateSnakes();
 
   return {

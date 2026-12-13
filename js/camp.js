@@ -1,0 +1,732 @@
+import * as THREE from 'three';
+import { WATER_LEVEL, getHeightAt, getPondFactor } from './world.js';
+
+// === ПОСТРОЙКИ ЛАГЕРЯ v1.5: НАВЕС, СУШИЛКА/КОПТИЛЬНЯ, ПОДЗЕМНЫЙ СХРОН, ЧАСТОКОЛ ===
+
+const MATS = {
+  pole: new THREE.MeshStandardMaterial({ color: 0x61442c, roughness: 0.92, flatShading: true }),
+  logDark: new THREE.MeshStandardMaterial({ color: 0x4b3523, roughness: 0.94, flatShading: true }),
+  roof: new THREE.MeshStandardMaterial({ color: 0x4d5e37, roughness: 0.92, flatShading: true }),
+  hideRoof: new THREE.MeshStandardMaterial({ color: 0x876242, roughness: 0.9, flatShading: true }),
+  rope: new THREE.MeshStandardMaterial({ color: 0xc2ab80, roughness: 0.85 }),
+  stone: new THREE.MeshStandardMaterial({ color: 0x6f736d, roughness: 0.92, flatShading: true }),
+  lid: new THREE.MeshStandardMaterial({ color: 0x6e4f33, roughness: 0.9, flatShading: true }),
+  moss: new THREE.MeshStandardMaterial({ color: 0x456333, roughness: 0.95, flatShading: true }),
+  meatRaw: new THREE.MeshStandardMaterial({ color: 0xb54444, roughness: 0.6 }),
+  meatDry: new THREE.MeshStandardMaterial({ color: 0x6b2f21, roughness: 0.85 }),
+  fishRaw: new THREE.MeshStandardMaterial({ color: 0x8ea3ad, roughness: 0.45 }),
+  fishDry: new THREE.MeshStandardMaterial({ color: 0xa6733c, roughness: 0.75 }),
+  hideRaw: new THREE.MeshStandardMaterial({ color: 0x99704c, roughness: 0.9 }),
+  hideDry: new THREE.MeshStandardMaterial({ color: 0xc29869, roughness: 0.82 }),
+  readyRing: new THREE.MeshBasicMaterial({ color: 0xebd79b, side: THREE.DoubleSide }),
+  hitbox: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+};
+
+const GEO = {
+  box: new THREE.BoxGeometry(1, 1, 1),
+  cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 7),
+  cone: new THREE.ConeGeometry(0.5, 1, 7),
+  rock: new THREE.DodecahedronGeometry(0.5, 0),
+  ring: new THREE.RingGeometry(0.52, 0.64, 16),
+  hitBig: new THREE.CylinderGeometry(1.15, 1.15, 1.6, 8),
+  hitMed: new THREE.CylinderGeometry(0.95, 0.95, 1.0, 8),
+};
+
+const SMOKER_RECIPES = {
+  'Сырое мясо': {
+    kind: 'meat',
+    dryOutput: 'Вяленое мясо',
+    smokeOutput: 'Копчёное мясо',
+    dryTime: 165,
+    smokeTime: 85,
+  },
+  'Змеиное мясо': {
+    kind: 'meat',
+    dryOutput: 'Вяленое мясо',
+    smokeOutput: 'Копчёное мясо',
+    dryTime: 150,
+    smokeTime: 80,
+  },
+  'Сырая рыба': {
+    kind: 'fish',
+    dryOutput: 'Вяленая рыба',
+    smokeOutput: 'Копчёная рыба',
+    dryTime: 150,
+    smokeTime: 80,
+  },
+  'Сырая шкура': {
+    kind: 'hide',
+    dryOutput: 'Выделанная шкура',
+    smokeOutput: 'Выделанная шкура',
+    dryTime: 190,
+    smokeTime: 105,
+  },
+};
+
+const STASH_MAX_ITEMS = 36;
+const STASH_MAX_TOOLS = 4;
+
+function addMesh(parent, geo, mat, pos, scale, rot = null, cast = true, receive = true) {
+  const m = new THREE.Mesh(geo, mat);
+  m.position.set(pos[0], pos[1], pos[2]);
+  m.scale.set(scale[0], scale[1], scale[2]);
+  if (rot) m.rotation.set(rot[0], rot[1], rot[2]);
+  m.castShadow = cast;
+  m.receiveShadow = receive;
+  parent.add(m);
+  return m;
+}
+
+export function createCampSystem(ctx) {
+  const {
+    scene,
+    world,
+    state,
+    showToast,
+    addItem,
+    consumeOldestRawFish,
+    placeToolIntoBestSlot,
+    getTotalResources,
+    getResourceCapacity,
+    updateInventoryBadge,
+    syncPlayerVisuals,
+    openActionMenu,
+    playerAnim,
+    gainSkill,
+    getRainIntensity,
+  } = ctx;
+
+  const structures = [];
+
+  function worldFromLocal(ox, oz, rotY, lx, lz) {
+    const c = Math.cos(rotY);
+    const s = Math.sin(rotY);
+    return {
+      x: ox + lx * c + lz * s,
+      z: oz - lx * s + lz * c,
+    };
+  }
+
+  function registerColliders(struct, localList) {
+    struct.colliders = [];
+    for (const [lx, lz, radius] of localList) {
+      const pt = worldFromLocal(struct.x, struct.z, struct.rotY, lx, lz);
+      const col = { x: pt.x, z: pt.z, radius, ref: struct };
+      world.colliders.push(col);
+      struct.colliders.push(col);
+    }
+  }
+
+  function removeStructure(struct, refundItems = null) {
+    const idx = structures.indexOf(struct);
+    if (idx !== -1) structures.splice(idx, 1);
+
+    if (struct.colliders) {
+      for (const col of struct.colliders) {
+        const cIdx = world.colliders.indexOf(col);
+        if (cIdx !== -1) world.colliders.splice(cIdx, 1);
+      }
+    }
+    world.removeInteractable(struct);
+
+    if (refundItems) {
+      for (const [name, qty] of refundItems) addItem(name, qty);
+    }
+    playerAnim.play('gather');
+    playerAnim.spawnBurst(struct.x, getHeightAt(struct.x, struct.z) + 0.5, struct.z, 'wood');
+  }
+
+  // === 1. НАВЕС ОТ ДОЖДЯ ===
+  function buildCanopyMesh() {
+    const g = new THREE.Group();
+    // 4 угловых столба (передние выше задних для ската крыши)
+    addMesh(g, GEO.cyl, MATS.pole, [-1.35, 1.15, 1.15], [0.14, 2.3, 0.14]);
+    addMesh(g, GEO.cyl, MATS.pole, [1.35, 1.15, 1.15], [0.14, 2.3, 0.14]);
+    addMesh(g, GEO.cyl, MATS.pole, [-1.35, 0.92, -1.15], [0.14, 1.85, 0.14]);
+    addMesh(g, GEO.cyl, MATS.pole, [1.35, 0.92, -1.15], [0.14, 1.85, 0.14]);
+
+    // Перекладины
+    addMesh(g, GEO.cyl, MATS.pole, [0, 2.22, 1.15], [0.11, 2.9, 0.11], [0, 0, Math.PI / 2]);
+    addMesh(g, GEO.cyl, MATS.pole, [0, 1.8, -1.15], [0.11, 2.9, 0.11], [0, 0, Math.PI / 2]);
+
+    // Покатая кровля из лапника и шкуры
+    addMesh(g, GEO.box, MATS.roof, [0, 2.06, 0], [3.15, 0.12, 2.75], [0.18, 0, 0]);
+    addMesh(g, GEO.box, MATS.hideRoof, [0, 2.13, -0.05], [2.45, 0.06, 2.05], [0.18, 0, 0], false, true);
+
+    const hit = new THREE.Mesh(GEO.hitBig, MATS.hitbox);
+    hit.position.y = 1.0;
+    g.add(hit);
+    return g;
+  }
+
+  // === 2. СУШИЛКА / КОПТИЛЬНЯ ===
+  function buildSmokerMesh() {
+    const g = new THREE.Group();
+    // А-образные стойки по бокам
+    for (const side of [-0.95, 0.95]) {
+      addMesh(g, GEO.cyl, MATS.pole, [side, 0.85, 0.32], [0.09, 1.85, 0.09], [0.22, 0, 0]);
+      addMesh(g, GEO.cyl, MATS.pole, [side, 0.85, -0.32], [0.09, 1.85, 0.09], [-0.22, 0, 0]);
+    }
+    // Верхняя и средняя перекладины
+    addMesh(g, GEO.cyl, MATS.pole, [0, 1.62, 0], [0.09, 2.25, 0.09], [0, 0, Math.PI / 2]);
+    addMesh(g, GEO.cyl, MATS.pole, [0, 1.15, 0], [0.07, 2.05, 0.07], [0, 0, Math.PI / 2]);
+
+    // 4 визуальных слота для вяления/копчения
+    const slotMeshes = [];
+    for (let i = 0; i < 4; i++) {
+      const sx = -0.66 + i * 0.44;
+      const hang = new THREE.Group();
+      hang.position.set(sx, 1.38, 0);
+      addMesh(hang, GEO.cyl, MATS.rope, [0, 0.14, 0], [0.025, 0.26, 0.025], null, false, false);
+      const itemMesh = addMesh(hang, GEO.box, MATS.meatRaw, [0, -0.1, 0], [0.22, 0.34, 0.09]);
+      hang.visible = false;
+      hang.userData.itemMesh = itemMesh;
+      g.add(hang);
+      slotMeshes.push(hang);
+    }
+
+    const readyRing = new THREE.Mesh(GEO.ring, MATS.readyRing);
+    readyRing.rotation.x = -Math.PI / 2;
+    readyRing.position.y = 0.05;
+    readyRing.visible = false;
+    g.add(readyRing);
+
+    const hit = new THREE.Mesh(GEO.hitBig, MATS.hitbox);
+    hit.position.y = 0.85;
+    g.add(hit);
+
+    g.userData.slotMeshes = slotMeshes;
+    g.userData.readyRing = readyRing;
+    return g;
+  }
+
+  function syncSmokerVisual(s) {
+    const { slotMeshes, readyRing } = s.mesh.userData;
+    let anyReady = false;
+    for (let i = 0; i < slotMeshes.length; i++) {
+      const hang = slotMeshes[i];
+      const slot = s.slots[i];
+      if (!slot) {
+        hang.visible = false;
+        continue;
+      }
+      hang.visible = true;
+      const itemMesh = hang.userData.itemMesh;
+      const done = slot.progress >= 1;
+      if (done) anyReady = true;
+
+      if (slot.kind === 'fish') {
+        itemMesh.scale.set(0.16, 0.36, 0.07);
+        itemMesh.material = done ? MATS.fishDry : MATS.fishRaw;
+      } else if (slot.kind === 'hide') {
+        itemMesh.scale.set(0.32, 0.42, 0.05);
+        itemMesh.material = done ? MATS.hideDry : MATS.hideRaw;
+      } else {
+        itemMesh.scale.set(0.22, 0.32, 0.1);
+        itemMesh.material = done ? MATS.meatDry : MATS.meatRaw;
+      }
+    }
+    readyRing.visible = anyReady;
+  }
+
+  // === 3. ПОДЗЕМНЫЙ СХРОН ===
+  function buildStashMesh() {
+    const g = new THREE.Group();
+    addMesh(g, GEO.cyl, MATS.logDark, [0, 0.08, 0], [1.28, 0.16, 1.28], null, false, true);
+    addMesh(g, GEO.box, MATS.lid, [0, 0.18, 0], [0.96, 0.09, 0.84]);
+    addMesh(g, GEO.box, MATS.pole, [0, 0.24, 0], [0.22, 0.06, 0.08]);
+
+    // Маскировочные камни и мох по краю
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + 0.3;
+      addMesh(
+        g,
+        GEO.rock,
+        i % 2 === 0 ? MATS.stone : MATS.moss,
+        [Math.cos(a) * 0.64, 0.14, Math.sin(a) * 0.64],
+        [0.34, 0.22, 0.32],
+        [0, a, 0],
+        true,
+        true
+      );
+    }
+
+    const hit = new THREE.Mesh(GEO.hitMed, MATS.hitbox);
+    hit.position.y = 0.35;
+    g.add(hit);
+    return g;
+  }
+
+  // === 4. СЕКЦИЯ ЧАСТОКОЛА ===
+  function buildPalisadeMesh() {
+    const g = new THREE.Group();
+    for (let i = -2; i <= 2; i++) {
+      const lx = i * 0.48;
+      const h = 2.05 + (Math.abs(i) % 2) * 0.16;
+      addMesh(g, GEO.cyl, MATS.logDark, [lx, h * 0.5 - 0.12, 0], [0.34, h, 0.34]);
+      addMesh(g, GEO.cone, MATS.pole, [lx, h + 0.06, 0], [0.34, 0.42, 0.34]);
+    }
+    // Поперечные перевязки
+    addMesh(g, GEO.box, MATS.pole, [0, 1.42, 0.16], [2.42, 0.14, 0.1]);
+    addMesh(g, GEO.box, MATS.pole, [0, 0.62, 0.16], [2.42, 0.14, 0.1]);
+
+    const hit = new THREE.Mesh(GEO.hitBig, MATS.hitbox);
+    hit.scale.set(1.25, 1.15, 0.55);
+    hit.position.y = 1.05;
+    g.add(hit);
+    return g;
+  }
+
+  // === СОЗДАНИЕ И РАЗМЕЩЕНИЕ ===
+  function getPlacementSpot(kind) {
+    const dist = kind === 'palisade' ? 2.4 : kind === 'canopy' ? 2.9 : 2.1;
+    const x = state.x + Math.sin(state.rotY) * dist;
+    const z = state.z + Math.cos(state.rotY) * dist;
+    const rotY = state.rotY;
+    return { x, z, rotY };
+  }
+
+  function validateSpot(kind, spot) {
+    if (getPondFactor(spot.x, spot.z) < 9.3 || getHeightAt(spot.x, spot.z) < WATER_LEVEL + 0.08) {
+      showToast('Слишком близко к воде — выбери сухое место');
+      return false;
+    }
+    const clearR = kind === 'canopy' ? 1.55 : kind === 'palisade' ? 1.05 : 0.9;
+    if (!world.isSpotClear(spot.x, spot.z, clearR)) {
+      showToast('Место занято — отойди от деревьев, камней или других построек');
+      return false;
+    }
+    return true;
+  }
+
+  function createStructure(kind, x, z, rotY = 0, extra = null) {
+    const y = getHeightAt(x, z);
+    let mesh;
+    let name;
+    let radius = 1.0;
+
+    if (kind === 'canopy') {
+      mesh = buildCanopyMesh();
+      name = 'Навес от дождя';
+      radius = 1.7;
+    } else if (kind === 'smoker') {
+      mesh = buildSmokerMesh();
+      name = 'Сушилка / коптильня';
+      radius = 1.1;
+    } else if (kind === 'stash') {
+      mesh = buildStashMesh();
+      name = 'Подземный схрон';
+      radius = 0.85;
+    } else {
+      mesh = buildPalisadeMesh();
+      name = 'Частокол';
+      radius = 1.25;
+    }
+
+    mesh.position.set(x, y, z);
+    mesh.rotation.y = rotY;
+
+    const data = {
+      id: `camp_${kind}_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
+      kind: 'camp_struct',
+      structType: kind,
+      name,
+      mesh,
+      x,
+      z,
+      rotY,
+      radius,
+      hp: extra?.hp ?? 100,
+      slots: kind === 'smoker' ? (Array.isArray(extra?.slots) ? extra.slots.map((s) => ({ ...s })) : []) : null,
+      stashItems: kind === 'stash' ? { ...(extra?.stashItems || {}) } : null,
+      stashTools: kind === 'stash' ? (Array.isArray(extra?.stashTools) ? extra.stashTools.map((t) => ({ ...t })) : []) : null,
+    };
+
+    mesh.userData.interactable = data;
+    scene.add(mesh);
+    world.interactables.push(data);
+    structures.push(data);
+
+    if (kind === 'canopy') {
+      // Коллайдеры только на 4 столбах — под сам навес можно свободно зайти!
+      registerColliders(data, [
+        [-1.35, 1.15, 0.22],
+        [1.35, 1.15, 0.22],
+        [-1.35, -1.15, 0.22],
+        [1.35, -1.15, 0.22],
+      ]);
+    } else if (kind === 'smoker') {
+      registerColliders(data, [
+        [-0.85, 0, 0.35],
+        [0.85, 0, 0.35],
+      ]);
+      syncSmokerVisual(data);
+    } else if (kind === 'palisade') {
+      // Плотная стена — непроходима для зверей
+      registerColliders(data, [
+        [-0.92, 0, 0.48],
+        [0, 0, 0.48],
+        [0.92, 0, 0.48],
+      ]);
+    }
+
+    return data;
+  }
+
+  // === ВЗАИМОДЕЙСТВИЕ С ПОСТРОЙКАМИ ===
+  function isFireNearSmoker(s) {
+    return world.campfires.some((f) => f.fuel > 0 && Math.hypot(f.x - s.x, f.z - s.z) <= 4.5);
+  }
+
+  function interactWithSmoker(s) {
+    const fireOn = isFireNearSmoker(s);
+    const rain = getRainIntensity ? getRainIntensity() : 0;
+    const sheltered = isUnderCanopy(s.x, s.z);
+    const actions = [];
+
+    // 1. Забрать готовое
+    const readyList = s.slots.filter((sl) => sl.progress >= 1);
+    if (readyList.length > 0) {
+      actions.push({
+        label: `Забрать готовое (${readyList.length})`,
+        hint: readyList.map((r) => r.outputItem).slice(0, 2).join(', '),
+        accent: true,
+        run: () => {
+          const takenNames = [];
+          s.slots = s.slots.filter((sl) => {
+            if (sl.progress >= 1) {
+              addItem(sl.outputItem, 1);
+              takenNames.push(sl.outputItem);
+              return false;
+            }
+            return true;
+          });
+          syncSmokerVisual(s);
+          playerAnim.play('gather');
+          gainSkill('crafting', 0.25);
+          showToast(`Забрано с сушилки: ${takenNames.join(', ')}`);
+        },
+      });
+    }
+
+    // 2. Повесить продукты или шкуру (до 4 слотов)
+    if (s.slots.length < 4) {
+      for (const [itemName, cfg] of Object.entries(SMOKER_RECIPES)) {
+        const cnt = itemName === 'Сырая рыба' ? state.rawFish.length : state.inventory[itemName] || 0;
+        if (cnt <= 0) continue;
+        const outName = fireOn ? cfg.smokeOutput : cfg.dryOutput;
+        actions.push({
+          label: `Повесить: ${itemName} (${cnt})`,
+          hint: fireOn ? `→ ${outName} (быстро от огня)` : `→ ${outName} (сушка)`,
+          accent: true,
+          run: () => {
+            if (itemName === 'Сырая рыба') {
+              consumeOldestRawFish();
+            } else {
+              state.inventory[itemName]--;
+            }
+            s.slots.push({
+              inputItem: itemName,
+              outputItem: outName,
+              kind: cfg.kind,
+              progress: 0,
+              smoked: fireOn,
+            });
+            syncSmokerVisual(s);
+            updateInventoryBadge();
+            syncPlayerVisuals();
+            playerAnim.play('gather');
+            showToast(`${itemName} повешено на сушилку (${s.slots.length}/4)`);
+          },
+        });
+      }
+    }
+
+    actions.push({
+      label: 'Разобрать сушилку',
+      hint: '+Ветка ×3',
+      staminaCost: 6,
+      run: () => {
+        for (const sl of s.slots) {
+          addItem(sl.progress >= 1 ? sl.outputItem : sl.inputItem, 1);
+        }
+        removeStructure(s, [['Ветка', 3]]);
+        showToast('Сушилка разобрана');
+      },
+    });
+
+    const pctInfo = s.slots.length
+      ? s.slots.map((sl) => `${sl.progress >= 1 ? 'готово' : `${Math.floor(sl.progress * 100)}%`}`).join(' · ')
+      : 'пусто (0/4)';
+    const modeTxt =
+      rain > 0.2 && !sheltered && !fireOn
+        ? 'Дождь мешает сушке — разожги костёр или поставь навес'
+        : fireOn
+          ? 'Копчение от костра (быстро)'
+          : 'Естественная сушка';
+
+    openActionMenu(s.name, `${modeTxt} · Слоты: ${pctInfo}`, actions);
+  }
+
+  function getStashItemCount(s) {
+    return Object.values(s.stashItems || {}).reduce((a, b) => a + Math.max(0, b), 0);
+  }
+
+  function openStashDepositMenu(s) {
+    const used = getStashItemCount(s);
+    const free = Math.max(0, STASH_MAX_ITEMS - used);
+    const actions = [];
+
+    const entries = Object.entries(state.inventory).filter(([, c]) => c > 0);
+    for (const [name, cnt] of entries) {
+      if (free <= 0) break;
+      actions.push({
+        label: `Положить: ${name} (у тебя ${cnt})`,
+        hint: cnt > 1 ? 'переложить 1 шт' : '1 шт',
+        run: () => {
+          if (name === 'Сырая рыба') consumeOldestRawFish();
+          else state.inventory[name]--;
+          s.stashItems[name] = (s.stashItems[name] || 0) + 1;
+          updateInventoryBadge();
+          syncPlayerVisuals();
+          openStashDepositMenu(s);
+        },
+      });
+    }
+
+    // Инструменты (не горящий факел)
+    if (s.stashTools.length < STASH_MAX_TOOLS) {
+      for (const tool of state.tools) {
+        if (tool.toolType === 'torch' && tool.lit) continue;
+        actions.push({
+          label: `Убрать инструмент: ${tool.name}`,
+          hint: `кач. ${tool.quality}%`,
+          run: () => {
+            state.tools = state.tools.filter((t) => t.uid !== tool.uid);
+            s.stashTools.push({ ...tool, slot: 'stash' });
+            updateInventoryBadge();
+            syncPlayerVisuals();
+            openStashDepositMenu(s);
+          },
+        });
+      }
+    }
+
+    actions.push({
+      label: '← Назад к схрону',
+      hint: `${used}/${STASH_MAX_ITEMS}`,
+      run: () => interactWithStash(s),
+    });
+
+    openActionMenu('Положить в схрон', `Занято: ${used}/${STASH_MAX_ITEMS} · Инструменты: ${s.stashTools.length}/${STASH_MAX_TOOLS}`, actions);
+  }
+
+  function openStashWithdrawMenu(s) {
+    const actions = [];
+
+    for (const [name, cnt] of Object.entries(s.stashItems || {})) {
+      if (cnt <= 0) continue;
+      actions.push({
+        label: `Забрать: ${name} ×${cnt}`,
+        hint: 'взять 1 шт',
+        accent: true,
+        run: () => {
+          if (getTotalResources() >= getResourceCapacity()) {
+            return showToast('В руках и рюкзаке нет места');
+          }
+          s.stashItems[name]--;
+          if (s.stashItems[name] <= 0) delete s.stashItems[name];
+          addItem(name, 1);
+          openStashWithdrawMenu(s);
+        },
+      });
+    }
+
+    for (let i = 0; i < s.stashTools.length; i++) {
+      const tool = s.stashTools[i];
+      actions.push({
+        label: `Забрать: ${tool.name}`,
+        hint: `кач. ${tool.quality}%`,
+        accent: true,
+        run: () => {
+          const ok = placeToolIntoBestSlot({ ...tool }, false);
+          if (ok) {
+            s.stashTools.splice(i, 1);
+            openStashWithdrawMenu(s);
+          }
+        },
+      });
+    }
+
+    actions.push({
+      label: '← Назад к схрону',
+      hint: 'закрыть список',
+      run: () => interactWithStash(s),
+    });
+
+    openActionMenu('Забрать из схрона', 'Прохладный тайник сохраняет припасы в безопасности', actions);
+  }
+
+  function interactWithStash(s) {
+    const used = getStashItemCount(s);
+    const tCount = s.stashTools.length;
+    const actions = [
+      {
+        label: 'Положить вещи в схрон',
+        hint: `мест: ${STASH_MAX_ITEMS - used}`,
+        accent: true,
+        run: () => openStashDepositMenu(s),
+      },
+    ];
+    if (used > 0 || tCount > 0) {
+      actions.push({
+        label: 'Забрать вещи из схрона',
+        hint: `вещей: ${used}, орудий: ${tCount}`,
+        accent: true,
+        run: () => openStashWithdrawMenu(s),
+      });
+    }
+    actions.push({
+      label: 'Разобрать и засыпать схрон',
+      hint: used + tCount > 0 ? 'сначала забери вещи' : '+Дрова ×1',
+      staminaCost: 6,
+      run: () => {
+        if (used > 0 || tCount > 0) return showToast('Сначала забери все вещи из схрона');
+        removeStructure(s, [['Дрова', 1]]);
+        showToast('Схрон разобран и засыпан');
+      },
+    });
+    openActionMenu(
+      s.name,
+      `Вместимость: ${used}/${STASH_MAX_ITEMS} · Инструменты: ${tCount}/${STASH_MAX_TOOLS}`,
+      actions
+    );
+  }
+
+  function interactWithStructure(s) {
+    if (s.structType === 'smoker') return interactWithSmoker(s);
+    if (s.structType === 'stash') return interactWithStash(s);
+
+    if (s.structType === 'canopy') {
+      openActionMenu(
+        s.name,
+        'Защищает тебя, костёр и сушилку от дождя, помогает согреться',
+        [
+          {
+            label: 'Переждать непогоду под навесом',
+            hint: '+30 мин · сухо и теплее',
+            run: () => {
+              state.timeMinutes += 30;
+              state.wetness = Math.max(0, state.wetness - 25);
+              showToast('Ты переждал непогоду под навесом (+30 мин)');
+            },
+          },
+          {
+            label: 'Разобрать навес',
+            hint: '+Дрова ×2, Ветка ×2',
+            staminaCost: 8,
+            run: () => {
+              removeStructure(s, [['Дрова', 2], ['Ветка', 2]]);
+              showToast('Навес разобран');
+            },
+          },
+        ]
+      );
+      return;
+    }
+
+    // Частокол
+    openActionMenu(
+      s.name,
+      `Прочность: ${Math.round(s.hp)}% · Преграда для волков и кабанов`,
+      [
+        {
+          label: 'Разобрать секцию частокола',
+          hint: '+Дрова ×2',
+          staminaCost: 8,
+          run: () => {
+            removeStructure(s, [['Дрова', 2]]);
+            showToast('Секция частокола разобрана (+Дрова ×2)');
+          },
+        },
+      ]
+    );
+  }
+
+  function isUnderCanopy(x, z) {
+    for (let i = 0; i < structures.length; i++) {
+      const s = structures[i];
+      if (s.structType === 'canopy' && Math.hypot(s.x - x, s.z - z) <= 2.45) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function update(dt) {
+    const rain = getRainIntensity ? getRainIntensity() : 0;
+
+    for (let i = 0; i < structures.length; i++) {
+      const s = structures[i];
+      if (s.structType !== 'smoker' || !s.slots || !s.slots.length) continue;
+
+      const fireOn = isFireNearSmoker(s);
+      const sheltered = isUnderCanopy(s.x, s.z);
+      if (rain > 0.25 && !sheltered && !fireOn) continue;
+
+      let dirty = false;
+      for (const sl of s.slots) {
+        if (sl.progress >= 1) continue;
+        const cfg = SMOKER_RECIPES[sl.inputItem];
+        if (!cfg) continue;
+
+        if (fireOn && !sl.smoked) {
+          sl.smoked = true;
+          sl.outputItem = cfg.smokeOutput;
+        }
+        const dur = fireOn ? cfg.smokeTime : cfg.dryTime;
+        sl.progress = Math.min(1, sl.progress + dt / dur);
+        if (sl.progress >= 1) {
+          dirty = true;
+          showToast(`На сушилке готово: ${sl.outputItem}!`);
+        }
+      }
+      if (dirty) syncSmokerVisual(s);
+    }
+  }
+
+  function serialize() {
+    return structures.map((s) => ({
+      structType: s.structType,
+      x: s.x,
+      z: s.z,
+      rotY: s.rotY,
+      hp: s.hp,
+      slots: s.slots ? s.slots.map((sl) => ({ ...sl })) : null,
+      stashItems: s.stashItems ? { ...s.stashItems } : null,
+      stashTools: s.stashTools ? s.stashTools.map((t) => ({ ...t })) : null,
+    }));
+  }
+
+  function restore(list) {
+    for (const s of [...structures]) {
+      removeStructure(s, null);
+    }
+    if (!Array.isArray(list)) return;
+    for (const item of list) {
+      createStructure(item.structType, item.x, item.z, item.rotY || 0, item);
+    }
+  }
+
+  return {
+    structures,
+    getPlacementSpot,
+    validateSpot,
+    createStructure,
+    interactWithStructure,
+    isUnderCanopy,
+    update,
+    serialize,
+    restore,
+  };
+}

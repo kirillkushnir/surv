@@ -19,6 +19,7 @@ const MATS = {
   leaf: new THREE.MeshStandardMaterial({ color: 0x52823c, map: PBR.foliage.map, roughness: 0.8 }),
   fishRaw: new THREE.MeshStandardMaterial({ color: 0x82a9bd, roughness: 0.32, metalness: 0.15 }),
   fishCooked: new THREE.MeshStandardMaterial({ color: 0xbd7a3d, roughness: 0.65 }),
+  fishDried: new THREE.MeshStandardMaterial({ color: 0xa6733c, roughness: 0.75 }),
   fishSpoiled: new THREE.MeshStandardMaterial({ color: 0x6d7d55, roughness: 0.72 }),
   worm: new THREE.MeshStandardMaterial({ color: 0xcf7e76, roughness: 0.45 }),
   grub: new THREE.MeshStandardMaterial({ color: 0xe3dcbe, roughness: 0.5 }),
@@ -36,12 +37,22 @@ const MATS = {
   egg: new THREE.MeshStandardMaterial({ color: 0xdce6d8, roughness: 0.4 }),
   eggCooked: new THREE.MeshStandardMaterial({ color: 0xf2b949, roughness: 0.55 }),
   meatRaw: new THREE.MeshStandardMaterial({ color: 0xb04848, roughness: 0.48 }),
+  meatDried: new THREE.MeshStandardMaterial({ color: 0x6b2f21, roughness: 0.82 }),
   venom: new THREE.MeshStandardMaterial({ color: 0x56a832, roughness: 0.22, metalness: 0.1 }),
+  // Новые материалы v1.5
+  bone: new THREE.MeshStandardMaterial({ color: 0xe6dfc8, roughness: 0.62 }),
+  hideRaw: new THREE.MeshStandardMaterial({ color: 0x8c6240, map: PBR.wood.map, roughness: 0.92 }),
+  hideTanned: new THREE.MeshStandardMaterial({ color: 0xc29563, map: PBR.wood.map, roughness: 0.82 }),
+  herbGreen: new THREE.MeshStandardMaterial({ color: 0x4b8a3b, roughness: 0.76 }),
+  yarrowBloom: new THREE.MeshStandardMaterial({ color: 0xf0eed8, roughness: 0.7 }),
+  bandage: new THREE.MeshStandardMaterial({ color: 0xdccfb4, roughness: 0.9 }),
+  poultice: new THREE.MeshStandardMaterial({ color: 0x5f8545, roughness: 0.85 }),
 };
 
 export function createToolMesh(toolOrType) {
   const tool = typeof toolOrType === 'string' ? { toolType: toolOrType } : toolOrType;
   const toolType = tool.toolType;
+  const isBone = tool.materialTag === 'bone' || (tool.name && tool.name.includes('Кост'));
   const g = new THREE.Group();
 
   if (toolType === 'axe') {
@@ -81,17 +92,20 @@ export function createToolMesh(toolOrType) {
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 1.5, 5), MATS.wood);
     shaft.position.y = 0.5;
     g.add(shaft);
-const tip = new THREE.Mesh(
-      new THREE.ConeGeometry(0.07, 0.28, 4),
-      (tool.poisonCharges || 0) > 0 ? MATS.venom : MATS.flint
-    );
-      tip.position.y = 1.33;
+    const tipMat = (tool.poisonCharges || 0) > 0 ? MATS.venom : isBone ? MATS.bone : MATS.flint;
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.3, 4), tipMat);
+    tip.position.y = 1.33;
     g.add(tip);
+    if (isBone) {
+      const tie = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.08, 6), MATS.rope);
+      tie.position.y = 1.18;
+      g.add(tie);
+    }
   } else if (toolType === 'knife') {
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.22, 5), MATS.wood);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.22, 5), isBone ? MATS.rope : MATS.wood);
     g.add(handle);
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.26, 4), MATS.flint);
-    blade.position.y = 0.22;
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.28, 4), isBone ? MATS.bone : MATS.flint);
+    blade.position.y = 0.23;
     g.add(blade);
   } else if (toolType === 'vessel') {
     const isBark = tool.name && tool.name.includes('Берест');
@@ -216,13 +230,21 @@ export function createResourceMesh(name) {
   } else if (name === 'Сосновая шишка') {
     const cone = new THREE.Mesh(new THREE.ConeGeometry(0.085, 0.2, 6), MATS.bark);
     g.add(cone);
-  } else if (name === 'Сырая рыба' || name === 'Жареная рыба' || name === 'Испорченная рыба') {
+  } else if (
+    name === 'Сырая рыба' ||
+    name === 'Жареная рыба' ||
+    name === 'Испорченная рыба' ||
+    name === 'Вяленая рыба' ||
+    name === 'Копчёная рыба'
+  ) {
     const mat =
       name === 'Жареная рыба'
         ? MATS.fishCooked
         : name === 'Испорченная рыба'
           ? MATS.fishSpoiled
-          : MATS.fishRaw;
+          : name === 'Вяленая рыба' || name === 'Копчёная рыба'
+            ? MATS.fishDried
+            : MATS.fishRaw;
     const body = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), mat);
     body.scale.set(0.55, 1.7, 0.75);
     g.add(body);
@@ -240,7 +262,7 @@ export function createResourceMesh(name) {
     const r = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.26, 5), mat);
     r.rotation.x = Math.PI;
     g.add(r);
- } else if (name === 'Стрела' || name === 'Отравленная стрела') {
+  } else if (name === 'Стрела' || name === 'Отравленная стрела') {
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.62, 4), MATS.wood);
     g.add(shaft);
     const tip = new THREE.Mesh(
@@ -252,7 +274,7 @@ export function createResourceMesh(name) {
     const fletch = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.015), MATS.birch);
     fletch.position.y = -0.25;
     g.add(fletch);
-    } else if (name === 'Земляника' || name === 'Волчья ягода') {
+  } else if (name === 'Земляника' || name === 'Волчья ягода') {
     const mat = name === 'Земляника' ? MATS.berryRed : MATS.berryDark;
     for (let i = 0; i < 3; i++) {
       const b = new THREE.Mesh(new THREE.DodecahedronGeometry(0.055, 0), mat);
@@ -277,15 +299,26 @@ export function createResourceMesh(name) {
     const cap = new THREE.Mesh(new THREE.ConeGeometry(0.1, 0.09, 6), capMat);
     cap.position.y = 0.06;
     g.add(cap);
-    } else if (name === 'Птичье яйцо' || name === 'Жареное яйцо') {
+  } else if (name === 'Птичье яйцо' || name === 'Жареное яйцо') {
     const egg = new THREE.Mesh(
       new THREE.SphereGeometry(0.085, 7, 6),
       name === 'Жареное яйцо' ? MATS.eggCooked : MATS.egg
     );
     egg.scale.set(0.85, 1.2, 0.85);
     g.add(egg);
-} else if (name === 'Змеиное мясо' || name === 'Сырое мясо' || name === 'Жареное мясо') {
-    const mat = name === 'Жареное мясо' ? MATS.fishCooked : MATS.meatRaw;
+  } else if (
+    name === 'Змеиное мясо' ||
+    name === 'Сырое мясо' ||
+    name === 'Жареное мясо' ||
+    name === 'Вяленое мясо' ||
+    name === 'Копчёное мясо'
+  ) {
+    const mat =
+      name === 'Жареное мясо'
+        ? MATS.fishCooked
+        : name === 'Вяленое мясо' || name === 'Копчёное мясо'
+          ? MATS.meatDried
+          : MATS.meatRaw;
     const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(0.11, 0), mat);
     chunk.scale.set(1.25, 0.72, 0.85);
     g.add(chunk);
@@ -293,6 +326,53 @@ export function createResourceMesh(name) {
     const sac = new THREE.Mesh(new THREE.SphereGeometry(0.085, 7, 6), MATS.venom);
     sac.scale.set(0.85, 1.15, 0.85);
     g.add(sac);
+  } else if (name === 'Сырая шкура' || name === 'Выделанная шкура') {
+    const mat = name === 'Выделанная шкура' ? MATS.hideTanned : MATS.hideRaw;
+    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.34, 7), mat);
+    g.add(roll);
+    const tie = new THREE.Mesh(new THREE.CylinderGeometry(0.102, 0.102, 0.045, 7), MATS.rope);
+    g.add(tie);
+  } else if (name === 'Кость') {
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.36, 5), MATS.bone);
+    g.add(shaft);
+    for (const sy of [-0.18, 0.18]) {
+      for (const sx of [-0.028, 0.028]) {
+        const knob = new THREE.Mesh(new THREE.SphereGeometry(0.04, 5, 4), MATS.bone);
+        knob.position.set(sx, sy, 0);
+        g.add(knob);
+      }
+    }
+  } else if (name === 'Подорожник') {
+    for (let i = 0; i < 3; i++) {
+      const lf = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.018, 0.19), MATS.herbGreen);
+      const a = (i / 3) * Math.PI * 2;
+      lf.position.set(Math.cos(a) * 0.05, 0.02, Math.sin(a) * 0.05);
+      lf.rotation.set(0.28, a, 0.12);
+      g.add(lf);
+    }
+  } else if (name === 'Тысячелистник') {
+    const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.016, 0.28, 4), MATS.herbGreen);
+    g.add(stem);
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2;
+      const fl = new THREE.Mesh(new THREE.SphereGeometry(0.036, 5, 4), MATS.yarrowBloom);
+      fl.position.set(Math.cos(a) * 0.04, 0.14 + (i % 2) * 0.02, Math.sin(a) * 0.04);
+      g.add(fl);
+    }
+  } else if (name === 'Бинт из коры') {
+    const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.14, 8), MATS.bandage);
+    g.add(roll);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.12, 0.018), MATS.bandage);
+    tail.position.set(0.08, 0, 0.04);
+    tail.rotation.y = 0.5;
+    g.add(tail);
+  } else if (name === 'Травяная припарка') {
+    const pad = new THREE.Mesh(new THREE.DodecahedronGeometry(0.11, 0), MATS.poultice);
+    pad.scale.set(1.2, 0.6, 1.0);
+    g.add(pad);
+    const wrap = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.018, 5, 8), MATS.bandage);
+    wrap.rotation.x = Math.PI / 2;
+    g.add(wrap);
   } else if (name === 'Листья') {
     for (let i = 0; i < 4; i++) {
       const lf = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.02, 0.09), MATS.leaf);
@@ -300,7 +380,7 @@ export function createResourceMesh(name) {
       lf.position.set(Math.cos(a) * 0.05, i * 0.015, Math.sin(a) * 0.05);
       lf.rotation.set(0.15, a, 0.1);
       g.add(lf);
-    }  
+    }
   } else if (name === 'Сложенный шалаш') {
     const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.11, 0.62, 7), MATS.leaf);
     g.add(roll);
@@ -323,7 +403,21 @@ export function createResourceMesh(name) {
 }
 
 const LAY_FLAT_TOOLS = new Set(['axe', 'rod', 'bow', 'spear', 'knife', 'torch']);
-const LAY_FLAT_RESOURCES = new Set(['Ветка', 'Дрова', 'Береста', 'Стрела', 'Отравленная стрела', 'Сырая рыба', 'Жареная рыба', 'Испорченная рыба', 'Съедобный корень', 'Жареный корень']);
+const LAY_FLAT_RESOURCES = new Set([
+  'Ветка',
+  'Дрова',
+  'Береста',
+  'Кость',
+  'Стрела',
+  'Отравленная стрела',
+  'Сырая рыба',
+  'Жареная рыба',
+  'Вяленая рыба',
+  'Копчёная рыба',
+  'Испорченная рыба',
+  'Съедобный корень',
+  'Жареный корень',
+]);
 
 export function createPickupVisual(payload) {
   let mesh;

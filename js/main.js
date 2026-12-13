@@ -36,6 +36,8 @@ import { createCraftMinigame } from './craftMinigame.js';
 import { createAudioSystem } from './audio.js';
 import { createMenuSystem } from './menus.js';
 import { createSaveSystem } from './save.js';
+import { createSurvivalSystem, HEAL_ITEMS } from './survival.js';
+import { createCampSystem } from './camp.js';
 
 // === 1. СЦЕНА, РЕНДЕР И КАМЕРА ===
 const canvas = document.getElementById('game-canvas');
@@ -262,6 +264,19 @@ function createPlayerMesh() {
   legR.castShadow = true;
   group.add(legR);
 
+const matFurCloak = new THREE.MeshStandardMaterial({ color: 0x6b4c34, roughness: 0.94, flatShading: true });
+  const furCloak = new THREE.Group();
+  const cloakShoulders = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.24, 0.44), matFurCloak);
+  cloakShoulders.position.set(0, 1.36, -0.02);
+  cloakShoulders.castShadow = true;
+  furCloak.add(cloakShoulders);
+  const cloakCape = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.68, 0.12), matFurCloak);
+  cloakCape.position.set(0, 0.96, -0.2);
+  cloakCape.castShadow = true;
+  furCloak.add(cloakCape);
+  furCloak.visible = false;
+  group.add(furCloak);
+
   group.userData = {
     beltMesh,
     beltSlotL,
@@ -284,6 +299,7 @@ function createPlayerMesh() {
     frontPack, 
     bigPack,
     shelterRoll,
+    furCloak
   };
   return group;
 }
@@ -576,6 +592,10 @@ const EDIBLE_ITEMS = {
     toxicPower: 1.45,
     msg: 'Сильное отравление мухомором! Диарея, но выработалась часть иммунитета',
   },
+  'Вяленое мясо': { hunger: 32, thirst: -4, health: 6, msg: 'Сытное вяленое мясо (++голод)' },
+  'Копчёное мясо': { hunger: 42, thirst: -2, health: 12, msg: 'Копчёное мясо (+++голод, +здоровье)' },
+  'Вяленая рыба': { hunger: 28, thirst: -5, health: 4, msg: 'Вяленая рыба (++голод)' },
+  'Копчёная рыба': { hunger: 38, thirst: -2, health: 10, msg: 'Копчёная рыба (+++голод, +здоровье)' },
 };
 
 function clamp(v, min = 0, max = 100) {
@@ -642,7 +662,10 @@ function syncPlayerVisuals() {
     }
   }
 
+
+
   const ud = playerMesh.userData;
+  if (ud.furCloak) ud.furCloak.visible = !!state.hasFurCloak;
   ud.beltMesh.visible = state.hasBelt;
 ud.pack.visible = state.hasBackpack && !state.hasBigBackpack;
   ud.bigPack.visible = state.hasBigBackpack;
@@ -1229,6 +1252,161 @@ function coatSpearWithPoison(spear, poisonItem) {
   showToast(`Копьё смазано ${cfg.name} (ядовитых ударов: ${spear.poisonCharges})`);
 }
 
+function getSharpenInfo(tool) {
+  if (!tool || !['knife', 'axe', 'spear'].includes(tool.toolType)) {
+    return { supported: false };
+  }
+  const needed = tool.durability < tool.maxDurability || (tool.sharpenCount || 0) < 2;
+  const recipe = {
+    ingredients: [{ items: ['Острый скол камня', 'Кремень', 'Гранит'], label: 'Камень', qty: 1 }],
+  };
+  const nearby = getNearbyPickups(3.2);
+  const hasMats = canCraft(recipe, state.inventory, state.skills, nearby);
+  const hint = tool.durability < tool.maxDurability ? 'ремонт +кач.' : '+острота · камень';
+  return { supported: true, needed, hasMats, recipe, hint };
+}
+
+function getUpgradeInfo(tool) {
+  if (!tool || !['knife', 'axe', 'spear', 'bow'].includes(tool.toolType)) return null;
+  const lvl = tool.upgradeLvl || 0;
+  if (lvl >= 3) return { maxed: true, lvl };
+
+  const nextLvl = lvl + 1;
+  const isBow = tool.toolType === 'bow';
+  const tiers = isBow
+    ? [
+        { hint: 'Кость ×1, Верёвка ×2', ingredients: [{ items: ['Кость'], qty: 1 }, { items: ['Верёвка'], qty: 2 }] },
+        { hint: 'Выд.шкура ×1, Верёвка ×2', ingredients: [{ items: ['Выделанная шкура'], qty: 1 }, { items: ['Верёвка'], qty: 2 }] },
+        { hint: 'Выд.шкура ×1, Кость ×2, Верёвка ×2', ingredients: [{ items: ['Выделанная шкура'], qty: 1 }, { items: ['Кость'], qty: 2 }, { items: ['Верёвка'], qty: 2 }] },
+      ]
+    : [
+        { hint: 'Кость ×1, Верёвка ×1', ingredients: [{ items: ['Кость'], qty: 1 }, { items: ['Верёвка'], qty: 1 }] },
+        { hint: 'Выд.шкура ×1, Кость ×1, Верёвка ×1', ingredients: [{ items: ['Выделанная шкура'], qty: 1 }, { items: ['Кость'], qty: 1 }, { items: ['Верёвка'], qty: 1 }] },
+        { hint: 'Выд.шкура ×1, Кость ×2, Кремень ×1', ingredients: [{ items: ['Выделанная шкура'], qty: 1 }, { items: ['Кость'], qty: 2 }, { items: ['Кремень', 'Острый скол камня'], qty: 1 }] },
+      ];
+  const cfg = tiers[lvl];
+  const recipe = { ingredients: cfg.ingredients };
+  const hasMats = canCraft(recipe, state.inventory, state.skills, getNearbyPickups(3.2));
+  return { maxed: false, lvl, nextLvl, hasMats, recipe, hint: cfg.hint };
+}
+
+function sharpenTool(tool) {
+  const info = getSharpenInfo(tool);
+  if (!info.supported) return false;
+  if (!info.needed) {
+    showToast(`${tool.name} уже идеально наточен`);
+    return false;
+  }
+  if (!info.hasMats) {
+    showToast('Для заточки нужен Кремень, Гранит или Острый скол камня');
+    return false;
+  }
+  const cost = effectiveStaminaCost(6);
+  if (state.stats.stamina < cost) {
+    showToast('Слишком устал — передохни перед заточкой');
+    return false;
+  }
+
+  closeAllPanels();
+  craftMinigame.start(
+    {
+      id: 'sharpen',
+      mode: 'sharpen',
+      isUpgrade: false,
+      name: `Заточка: ${tool.name}`,
+      toolType: tool.toolType,
+      materialTag: tool.materialTag,
+    },
+    {
+      onSuccess: (score) => {
+        const nearby = getNearbyPickups(3.2);
+        if (!canCraft(info.recipe, state.inventory, state.skills, nearby)) {
+          return showToast('Не хватает камня для заточки');
+        }
+        state.stats.stamina = clamp(state.stats.stamina - cost);
+        consumeIngredients(info.recipe, state.inventory, state.skills, nearby, (p) => world.removePickup(p));
+
+        const canBoostQ = (tool.sharpenCount || 0) < 2;
+        const qAdd = canBoostQ ? Math.round(6 + score * 6) : 0;
+        if (canBoostQ) tool.sharpenCount = (tool.sharpenCount || 0) + 1;
+        tool.quality = Math.min(260, tool.quality + qAdd);
+        tool.durability = tool.maxDurability;
+
+        playerAnim.play('build');
+        audio.playSfx('craft');
+        gainSkill('crafting', 0.35);
+        updateInventoryBadge();
+        syncPlayerVisuals();
+        showToast(
+          qAdd > 0
+            ? `${tool.name} заточен! Прочность 100%, качество +${qAdd}% (${tool.quality}%)`
+            : `${tool.name} отремонтирован до полной прочности!`
+        );
+      },
+      onCancel: () => showToast('Заточка отменена'),
+    }
+  );
+  return true;
+}
+
+function upgradeTool(tool) {
+  const info = getUpgradeInfo(tool);
+  if (!info || info.maxed) {
+    showToast(`${tool.name} уже улучшен до максимума (+3)`);
+    return false;
+  }
+  if (!info.hasMats) {
+    showToast(`Для апгрейда +${info.nextLvl} нужно: ${info.hint}`);
+    return false;
+  }
+  const cost = effectiveStaminaCost(10);
+  if (state.stats.stamina < cost) {
+    showToast('Слишком устал — передохни перед улучшением');
+    return false;
+  }
+
+  closeAllPanels();
+  craftMinigame.start(
+    {
+      id: 'upgrade',
+      mode: 'sharpen',
+      isUpgrade: true,
+      name: `Апгрейд +${info.nextLvl}: ${tool.name}`,
+      toolType: tool.toolType,
+      materialTag: tool.materialTag,
+    },
+    {
+      onSuccess: (score) => {
+        const nearby = getNearbyPickups(3.2);
+        if (!canCraft(info.recipe, state.inventory, state.skills, nearby)) {
+          return showToast(`Не хватает материалов: ${info.hint}`);
+        }
+        state.stats.stamina = clamp(state.stats.stamina - cost);
+        consumeIngredients(info.recipe, state.inventory, state.skills, nearby, (p) => world.removePickup(p));
+
+        const baseName = tool.baseName || tool.name.replace(/\s\+\d+$/, '');
+        tool.baseName = baseName;
+        tool.upgradeLvl = info.nextLvl;
+        tool.name = `${baseName} +${info.nextLvl}`;
+
+        const qAdd = Math.round(18 + score * 12);
+        tool.quality = Math.min(300, tool.quality + qAdd);
+        tool.maxDurability += 5;
+        tool.durability = tool.maxDurability;
+
+        playerAnim.play('build');
+        audio.playSfx('craft');
+        gainSkill('crafting', 0.65);
+        updateInventoryBadge();
+        syncPlayerVisuals();
+        showToast(`Улучшено: ${tool.name} (кач. ${tool.quality}%, прочн. ${tool.maxDurability})!`);
+      },
+      onCancel: () => showToast('Улучшение отменено'),
+    }
+  );
+  return true;
+}
+
 function isDewTime() {
   const hour = (state.timeMinutes / 60) % 24;
   return hour >= 5 && hour < 9;
@@ -1297,6 +1475,12 @@ function openHand(side) {
     BELT_TOOLS,
     PACK_TOOLS,
     EDIBLE_ITEMS,
+    HEAL_ITEMS,
+    applyTreatment: (name) => survival.applyTreatment(name),
+    getSharpenInfo,
+    getUpgradeInfo,
+    sharpenTool,
+    upgradeTool,
     getTotalResources,
     getToolsInSlot,
     openActionMenu,
@@ -1372,7 +1556,9 @@ function showToast(text) {
 }
 const damageFlash = document.getElementById('damage-flash');
 
-function damagePlayer(amount, reason = '', venomSec = 0) {
+function damagePlayer(amount, reason = '', venomSec = 0, trauma = null) {
+  if (!Number.isFinite(amount)) return;
+if (!Number.isFinite(state.stats.health)) state.stats.health = 100;
   const immLvl = getSkillLevel(state.skills.immunity);
   const dmg = venomSec > 0 ? Math.max(4, Math.round(amount * Math.max(0.45, 1 - (immLvl - 1) * 0.12))) : amount;
   state.stats.health = clamp(state.stats.health - dmg);
@@ -1387,6 +1573,7 @@ function damagePlayer(amount, reason = '', venomSec = 0) {
     state.venomTimer = Math.max(state.venomTimer, dur);
     gainSkill('immunity', 0.55);
   }
+  if (trauma && typeof survival !== 'undefined') survival.applyTrauma(trauma);
   if (reason) showToast(reason);
 
   if (state.stats.health <= 0) {
@@ -1400,6 +1587,9 @@ function damagePlayer(amount, reason = '', venomSec = 0) {
     state.stats.hunger = Math.max(25, state.stats.hunger);
     state.stats.thirst = Math.max(25, state.stats.thirst);
     state.timeMinutes += 120;
+    state.bleeding = 0;
+    state.injury = 0;
+    state.bodyTemp = 36.4;
     showToast('Ты потерял сознание и с трудом очнулся на стартовой поляне (+2 ч)');
   }
 }
@@ -1433,6 +1623,12 @@ const radialInv = createRadialInventoryUI({
   BELT_TOOLS,
   PACK_TOOLS,
   EDIBLE_ITEMS,
+  HEAL_ITEMS,
+  applyTreatment: (name) => survival.applyTreatment(name),
+  getSharpenInfo,
+  getUpgradeInfo,
+  sharpenTool,
+  upgradeTool,
   getTotalResources,
   getResourceCapacity,
   getToolsInSlot,
@@ -1580,6 +1776,40 @@ const packStash = createPackStashSystem({
   playerAnim,
 });
 
+const camp = createCampSystem({
+  scene,
+  world,
+  state,
+  showToast,
+  addItem,
+  consumeOldestRawFish,
+  placeToolIntoBestSlot,
+  getTotalResources,
+  getResourceCapacity,
+  updateInventoryBadge,
+  syncPlayerVisuals,
+  openActionMenu,
+  playerAnim,
+  gainSkill,
+  getRainIntensity: () => weather.getRainIntensity(),
+});
+
+const survival = createSurvivalSystem({
+  state,
+  world,
+  clamp,
+  showToast,
+  openActionMenu,
+  updateInventoryBadge,
+  syncPlayerVisuals,
+  playerAnim,
+  getRainIntensity: () => weather.getRainIntensity(),
+  getHandTorch,
+  isUnderCanopy: (x, z) => camp.isUnderCanopy(x, z),
+  isSleeping: () => sleepSys.isSleeping(),
+  damagePlayer,
+});
+
 if (btnDropPack) {
   btnDropPack.onclick = () => {
     if (climbing.isClimbing() || sleepSys.isSleeping()) return;
@@ -1612,7 +1842,21 @@ if (btnPickup) {
         bestPack = dp;
       }
     }
-    if (bestPack) packStash.interactWithDroppedPack(bestPack);
+    if (bestPack) {
+      packStash.interactWithDroppedPack(bestPack);
+      return;
+    }
+    let bestPoi = null;
+    let bestPoiD = 3.0;
+    for (const it of world.interactables) {
+      if (it.kind !== 'poi_loot') continue;
+      const d = Math.hypot(it.x - state.x, it.z - state.z);
+      if (d < bestPoiD) {
+        bestPoiD = d;
+        bestPoi = it;
+      }
+    }
+    if (bestPoi) interactWithPoiLoot(bestPoi);
   };
 }
 
@@ -1635,6 +1879,8 @@ const saveSys = createSaveSystem({
   updateInventoryBadge,
   updateDayNight,
   updateBars,
+  survival, 
+  camp,
 });
 
 const menus = createMenuSystem({
@@ -1721,6 +1967,17 @@ function finishCraft(recipe, score = 1, spot = null) {
     return;
   }
 
+  if (recipe.category === 'place_camp') {
+  const sp = spot || camp.getPlacementSpot(recipe.structType);
+  camp.createStructure(recipe.structType, sp.x, sp.z, sp.rotY);
+  gainSkill('crafting', 0.9 * xpMult);
+  gainSkill('fitness', 0.25);
+  updateInventoryBadge();
+  syncPlayerVisuals();
+  showToast(`Построено: ${recipe.name}!`);
+  return;
+}
+
   if (recipe.category === 'wearable') {
     state[recipe.wearableKey] = true;
     if (
@@ -1733,7 +1990,9 @@ function finishCraft(recipe, score = 1, spot = null) {
     }
     gainSkill('crafting', 0.65 * xpMult);
     syncPlayerVisuals();
-    if (recipe.wearableKey === 'hasBigBackpack') {
+    if (recipe.wearableKey === 'hasFurCloak') {
+      showToast('Сделана меховая накидка! Теперь холод и дождь переносятся намного легче');
+    } else if (recipe.wearableKey === 'hasBigBackpack') {
       showToast('Сделан большой походный рюкзак! (44 места + крепление шалаша)');
     } else if (recipe.wearableKey === 'hasFrontPack') {
       showToast('Сделан нагрудный рюкзак! (+16 мест спереди)');
@@ -1808,6 +2067,12 @@ function executeCraft(recipe) {
     spot = { x: sx, z: sz };
   }
 
+    else if (recipe.category === 'place_camp') {
+    const sp = camp.getPlacementSpot(recipe.structType);
+    if (!camp.validateSpot(recipe.structType, sp)) return;
+    spot = sp;
+  }
+
   craftPanel.classList.add('hidden');
   craftMinigame.start(recipe, {
     hasLitTorch: !!getHandTorch(true),
@@ -1838,10 +2103,17 @@ document.getElementById('btn-ground').onclick = () => {
 };
 
 document.getElementById('btn-rest').onclick = () => {
+  
   if (climbing.isClimbing()) return showToast('Сначала слезь с дерева');
   if (sleepSys.isSleeping()) return;
   if (state.fishing) cancelFishing();
   openActionMenu('Отдых и сон', 'Выбери, как восстановить силы', [
+    {
+  label: 'Осмотреть раны и температуру',
+  hint: `${state.bodyTemp.toFixed(1)}°C`,
+  accent: state.bleeding > 0 || state.injury > 0 || state.bodyTemp < 35.6,
+  run: () => survival.openStatusMenu(),
+},
     {
       label: 'Перевести дух сидя',
       hint: '+силы · 15 мин',
@@ -2151,6 +2423,45 @@ function interactWithMushroom(mush) {
         addItem(mush.itemName);
         world.removeInteractable(mush);
         showToast(`Собран гриб: ${mush.itemName}`);
+      },
+    },
+  ]);
+}
+
+function interactWithHerb(herb) {
+  openActionMenu(herb.name, herb.desc, [
+    {
+      label: `Сорвать: ${herb.itemName}`,
+      hint: 'лечебная трава',
+      accent: true,
+      staminaCost: 2,
+      run: () => {
+        playerAnim.play('gather');
+        addItem(herb.itemName, 1);
+        world.removeInteractable(herb);
+        showToast(`Собрано: ${herb.itemName} (примени через панель температуры сверху)`);
+      },
+    },
+  ]);
+}
+
+function interactWithPoiLoot(poi) {
+  const listText = (poi.loot || []).map((l) => `${l.item} ×${l.qty}`).join(', ');
+  openActionMenu(poi.name, poi.desc || 'Старые припасы', [
+    {
+      label: 'Обыскать и забрать',
+      hint: listText || 'припасы',
+      accent: true,
+      staminaCost: 4,
+      run: () => {
+        playerAnim.play('gather');
+        playerAnim.spawnBurst(poi.x, world.getHeightAt(poi.x, poi.z) + 0.4, poi.z, 'wood');
+        for (const entry of poi.loot || []) {
+          addItem(entry.item, entry.qty);
+        }
+        world.removeInteractable(poi);
+        gainSkill('crafting', 0.25);
+        showToast(`Найдено: ${listText}`);
       },
     },
   ]);
@@ -2639,7 +2950,7 @@ function handleNearbyObjectTap(clientX, clientY) {
       }
     }
     if (climbing.isPerched()) {
-      const groundHits = raycaster.intersectObject(world.groundMesh, false);
+      const groundHits = raycaster.intersectObject(world.groundMesh, true);
       if (groundHits.length > 0) {
         const pt = groundHits[0].point;
         launchArrow(handBow, 'auto', { x: pt.x, y: pt.y + 0.15, z: pt.z });
@@ -2681,7 +2992,7 @@ function handleNearbyObjectTap(clientX, clientY) {
 
   // Если тап попал в землю совсем рядом с лежащим предметом (до 1.35 м) — подбираем его
   if (!chosen) {
-    const gHits = raycaster.intersectObject(world.groundMesh, false);
+    const gHits = raycaster.intersectObject(world.groundMesh, true);
     if (gHits.length > 0) {
       const gp = gHits[0].point;
       let bestP = null;
@@ -2706,11 +3017,14 @@ function handleNearbyObjectTap(clientX, clientY) {
     else if (chosen.kind === 'dropped_pack') packStash.interactWithDroppedPack(chosen);
     else if (chosen.kind === 'bush') interactWithBush(chosen);
     else if (chosen.kind === 'mushroom') interactWithMushroom(chosen);
+    else if (chosen.kind === 'herb') interactWithHerb(chosen);
+    else if (chosen.kind === 'camp_struct') camp.interactWithStructure(chosen);
     else if (chosen.kind === 'shelter') interactWithShelter(chosen);
     else if (chosen.kind === 'snake') wildlife.interactWithSnake(chosen);
     else if (chosen.kind === 'snake_nest') wildlife.interactWithSnakeNest(chosen);
     else if (chosen.kind === 'animal') fauna.interactWithAnimal(chosen);
     else if (chosen.kind === 'trap') traps.interactWithTrap(chosen);
+    else if (chosen.kind === 'poi_loot') interactWithPoiLoot(chosen);
     return;
   }
 
@@ -2721,7 +3035,10 @@ function handleNearbyObjectTap(clientX, clientY) {
 
   const waterHits = raycaster.intersectObject(world.waterMesh, true);
   if (waterHits.length > 0) {
-    const p = waterHits[0].point;
+    // Берём только реальную воду (где дно ниже уровня воды -0.32), отсекая подземные участки плоскости
+    const realHit = waterHits.find((h) => world.getHeightAt(h.point.x, h.point.z) < -0.33);
+    if (!realHit) return;
+    const p = realHit.point;
     const dist = Math.hypot(p.x - state.x, p.z - state.z);
     if (dist > 5.0 && getPondFactor(state.x, state.z) > 10.5) {
       showToast('Подойди ближе к берегу водоёма');
@@ -2840,6 +3157,7 @@ function resolveMove(nx, nz) {
 let stepAudioTimer = 0;
 let cullTimer = 0;
 let needWarnCd = 0;
+let lastBiomeId = null;
 
 function animate(now) {
   requestAnimationFrame(animate);
@@ -2887,6 +3205,8 @@ if (sleepSys.isSleeping()) {
     wildlife.update(dt, now);
     fauna.update(dt, now);
     traps.update(dt, now);
+    camp.update(dt * 8);
+    survival.update(dt);
     saveSys.update(dt);
 
     const pyS = world.getHeightAt(state.x, state.z);
@@ -2969,10 +3289,12 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
         stepAudioTimer = sprinting ? 0.27 : 0.42;
         audio.playSfx('step', { soil: world.getSoilAt(state.x, state.z).id, sprint: sprinting });
       }
-      const tiredFactor = state.stats.stamina < 15 ? 0.55 : 1;
-    const packWeakMult = hungryPackBlocked ? 0.30 : 1;
-    const sprintMult = sprinting ? 1.55 : 1;
-    const step = state.speed * tiredFactor * packWeakMult * sprintMult * dt;
+    const tiredFactor = state.stats.stamina < 15 ? 0.55 : 1;
+      const packWeakMult = hungryPackBlocked ? 0.30 : 1;
+      const sprintMult = sprinting ? 1.55 : 1;
+      const curSoil = world.getSoilAt(state.x, state.z);
+      const terrainMult = curSoil.subId === 'ford' ? 0.76 : curSoil.subId === 'bog' ? 0.72 : 1;
+      const step = state.speed * tiredFactor * packWeakMult * sprintMult * terrainMult * dt * survival.getMoveSpeedMult();
     if (hungryPackBlocked && needWarnCd <= 0) {
       needWarnCd = 9;
       showToast('Нет сил тащить рюкзак из-за голода — поешь или сними рюкзак');
@@ -2983,7 +3305,7 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
       const fitBonus = Math.max(0.55, 1 - (getSkillLevel(state.skills.fitness) - 1) * 0.05);
       const coldMult = state.wetness > 50 ? 1.35 : 1;
       const sprintDrain = sprinting ? 2.6 : 1;
-      state.stats.stamina = clamp(state.stats.stamina - dt * 1.4 * fitBonus * coldMult * sprintDrain);
+      state.stats.stamina = clamp(state.stats.stamina - dt * 1.4 * fitBonus * coldMult * sprintDrain * survival.getStaminaDrainMult());
       state.skills.fitness += dt * (sprinting ? 0.055 : 0.025);
     } else {
       const recRate = state.wetness > 55 ? 2.1 : 3.5;
@@ -3030,6 +3352,8 @@ if (cullTimer <= 0) {
   wildlife.update(dt, now);
   fauna.update(dt, now);
   traps.update(dt, now);
+  camp.update(dt);
+  survival.update(dt);
   navigation.update(dt);
   saveSys.update(dt);
 
@@ -3052,7 +3376,7 @@ if (cullTimer <= 0) {
     state.day++;
   }
   // Голод ~7 игровых дней (100 / 10080с ≈ 0.01), жажда ~3 игровых дня (100 / 4320с ≈ 0.023)
-  state.stats.hunger = clamp(state.stats.hunger - dt * 0.01);
+  state.stats.hunger = clamp(state.stats.hunger - dt * 0.01 * survival.getHungerDrainMult());
   state.stats.thirst = clamp(state.stats.thirst - dt * 0.023);
   state.stats.sleep = clamp(state.stats.sleep - dt * 0.075);
   state.stats.toilet = clamp(state.stats.toilet - dt * 0.09);
@@ -3085,11 +3409,23 @@ if (cullTimer <= 0) {
           }
         }
       }
+      if (!nearest) {
+        for (const it of world.interactables) {
+          if (it.kind !== 'poi_loot') continue;
+          const d = Math.hypot(it.x - state.x, it.z - state.z);
+          if (d < bestD) {
+            bestD = d;
+            nearest = it;
+          }
+        }
+      }
       if (nearest) {
         const q = nearest.qty > 1 ? ` ×${nearest.qty}` : '';
-          btnPickup.textContent =
-            nearest.kind === 'dropped_pack'
-              ? `Открыть: ${nearest.name}`
+        btnPickup.textContent =
+          nearest.kind === 'dropped_pack'
+            ? `Открыть: ${nearest.name}`
+            : nearest.kind === 'poi_loot'
+              ? `Обыскать: ${nearest.name}`
               : `Подобрать: ${nearest.name}${q}`;
         btnPickup.classList.remove('hidden');
       } else {
@@ -3098,8 +3434,13 @@ if (cullTimer <= 0) {
     }
   }
 
+  const biome = world.getBiomeAt(state.x, state.z);
   const soil = world.getSoilAt(state.x, state.z);
-soilPill.textContent = soil.name;
+  soilPill.textContent = `${biome.shortName} · ${soil.name}`;
+  if (lastBiomeId && lastBiomeId !== biome.id) {
+    showToast(`Локация: ${biome.name}`);
+  }
+  lastBiomeId = biome.id;
   updateDayNight();
   updateBars();
 const curHour = (state.timeMinutes / 60) % 24;

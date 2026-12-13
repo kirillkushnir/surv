@@ -2,6 +2,36 @@ import * as THREE from 'three';
 import { mergeGeometries } from './utils/BufferGeometryUtils.js';
 import { createPickupVisual } from './models.js';
 import { createWorldMaterials } from './textures.js';
+import {
+  WORLD_SIZE,
+  WATER_LEVEL,
+  PONDS,
+  BIG_LAKE,
+  FORDS,
+  POIS,
+  getHeightAt,
+  getSoilAt,
+  getBiomeAt,
+  getPondFactor,
+  getNearestPondCenter,
+  isFordAt,
+} from './biomes.js';
+import { createChunkManager } from './chunks.js';
+
+export {
+  WORLD_SIZE,
+  WATER_LEVEL,
+  PONDS,
+  BIG_LAKE,
+  FORDS,
+  POIS,
+  getHeightAt,
+  getSoilAt,
+  getBiomeAt,
+  getPondFactor,
+  getNearestPondCenter,
+  isFordAt,
+};
 
 function mergeParts(rawGeos) {
   const prepared = rawGeos.map((g) => {
@@ -94,7 +124,6 @@ function buildSharedTemplates() {
     })
   );
 
-  // Куст: 2 сферы -> 1 меш, 6 ягод -> 1 меш
   const bushLeaves = mergeParts([
     (() => {
       const b = new THREE.IcosahedronGeometry(0.55, 1);
@@ -118,7 +147,6 @@ function buildSharedTemplates() {
     })
   );
 
-  // Грибная полянка: 3 ножки -> 1 меш, 3 шляпки -> 1 меш
   const mushStems = mergeParts(
     [0, 1, 2].map((i) => {
       const sc = 0.75 + i * 0.22;
@@ -152,74 +180,11 @@ function buildSharedTemplates() {
   };
 }
 
-function createRng(seed) {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6D2B79F5) | 0;
-    let t = Math.imul(s ^ (s >>> 15), 1 | s);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-export const PONDS = [
-  { x: 14, z: 10, scale: 1.0 },
-  { x: -52, z: -40, scale: 1.25 },
-];
-
-function pondDistFor(x, z, pond) {
-  const dx = (x - pond.x) / pond.scale;
-  const dz = (z - pond.z) / pond.scale;
-  const angle = Math.atan2(dz, dx);
-  const wobble = Math.sin(angle * 3) * 1.4 + Math.cos(angle * 2) * 1.1;
-  return Math.hypot(dx, dz) + wobble;
-}
-
-export function getPondFactor(x, z) {
-  return Math.min(pondDistFor(x, z, PONDS[0]), pondDistFor(x, z, PONDS[1]));
-}
-
-export function getNearestPondCenter(x, z) {
-  const d0 = pondDistFor(x, z, PONDS[0]);
-  const d1 = pondDistFor(x, z, PONDS[1]);
-  return d0 <= d1 ? PONDS[0] : PONDS[1];
-}
-
-export function getHeightAt(x, z) {
-  const pondDist = getPondFactor(x, z);
-  const hills =
-    Math.sin(x * 0.045) * Math.cos(z * 0.045) * 1.15 +
-    Math.sin(x * 0.12 + z * 0.09) * 0.3;
-
-  if (pondDist < 9.5) {
-    const depth = (1 - pondDist / 9.5) * 1.65;
-    return hills * 0.2 - depth;
-  }
-  return hills;
-}
-
-export function getSoilAt(x, z) {
-  const pondDist = getPondFactor(x, z);
-  if (pondDist < 7.2) return { id: 'water', name: 'Вода' };
-  if (pondDist < 11.2) return { id: 'sand', name: 'Песчаный берег' };
-
-  const clayNoise = Math.sin(x * 0.065 + 1.5) * Math.sin(z * 0.065 - 0.8);
-  if (clayNoise > 0.42) return { id: 'clay', name: 'Глинистая почва' };
-
-  const rockNoise = Math.cos(x * 0.058 - 2.1) * Math.cos(z * 0.055 + 1.4);
-  if (rockNoise > 0.46) return { id: 'rocky', name: 'Каменистый грунт' };
-
-  return { id: 'loam', name: 'Чернозём' };
-}
-
 export function createWorld(scene) {
-  const rng = createRng(202609);
-  const WORLD_SIZE = 240;
-  const SEGMENTS = 128;
   const mats = createWorldMaterials();
   const tpl = buildSharedTemplates();
 
-const pickupRingMat = new THREE.MeshBasicMaterial({
+  const pickupRingMat = new THREE.MeshBasicMaterial({
     color: 0xebd79b,
     side: THREE.DoubleSide,
   });
@@ -229,132 +194,55 @@ const pickupRingMat = new THREE.MeshBasicMaterial({
     opacity: 0,
     depthWrite: false,
   });
-
-  // 1. Большой бесшовный рельеф с PBR-фактурой
-  const groundGeo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, SEGMENTS, SEGMENTS);
-  groundGeo.rotateX(-Math.PI / 2);
-
-  const pos = groundGeo.attributes.position;
-  const colors = [];
-  const cLoam = new THREE.Color(0x556b42);
-  const cClay = new THREE.Color(0x8a6445);
-  const cSand = new THREE.Color(0xb8a374);
-  const cRocky = new THREE.Color(0x6c7066);
-  const cBed = new THREE.Color(0x47594e);
-
-  for (let i = 0; i < pos.count; i++) {
-    const x = pos.getX(i);
-    const z = pos.getZ(i);
-    const y = getHeightAt(x, z);
-    pos.setY(i, y);
-
-    const soil = getSoilAt(x, z);
-    let col = cLoam;
-    if (soil.id === 'water') col = cBed;
-    else if (soil.id === 'sand') col = cSand;
-    else if (soil.id === 'clay') col = cClay;
-    else if (soil.id === 'rocky') col = cRocky;
-
-    const shade = 0.94 + Math.sin(x * 0.8 + z * 0.65) * 0.06;
-    colors.push(col.r * shade, col.g * shade, col.b * shade);
-  }
-
-  groundGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  groundGeo.computeVertexNormals();
-
-  const groundMesh = new THREE.Mesh(groundGeo, mats.ground);
-  groundMesh.receiveShadow = true;
-  groundMesh.userData.isGround = true;
-  scene.add(groundMesh);
-
-  // 2. Два лесных водоёма с PBR-рябью и тенями
-  const waterMesh = new THREE.Group();
-  for (const pond of PONDS) {
-    const geo = new THREE.CircleGeometry(12.6 * pond.scale, 44);
-    geo.rotateX(-Math.PI / 2);
-    const mesh = new THREE.Mesh(geo, mats.water);
-    mesh.position.set(pond.x, -0.32, pond.z);
-    mesh.receiveShadow = true;
-    mesh.userData.isWater = true;
-    waterMesh.add(mesh);
-  }
-  scene.add(waterMesh);
+  const digGeo = new THREE.CylinderGeometry(0.45, 0.65, 0.16, 8);
+  const notchGeo = new THREE.CylinderGeometry(0.31, 0.33, 0.22, 8);
+  const bareBarkGeo = new THREE.CylinderGeometry(0.29, 0.31, 0.45, 8);
+  const stumpBodyGeo = new THREE.CylinderGeometry(0.28, 0.36, 0.42, 8);
+  const stumpCapGeo = new THREE.CylinderGeometry(0.26, 0.26, 0.04, 8);
 
   const interactables = [];
   const colliders = [];
   const campfires = [];
   const pickups = [];
   const fallingTrees = [];
+  const digSpots = [];
 
-  function createTree(type, x, z) {
-    const y = getHeightAt(x, z);
-    const group = new THREE.Group();
-    group.position.set(x, y, z);
+  // Чанковый менеджер (640×640, чанки 40×40)
+  const chunks = createChunkManager({
+    scene,
+    materials: mats,
+    templates: tpl,
+    interactables,
+    colliders,
+  });
 
-    const scale = 0.85 + rng() * 0.45;
-    group.scale.setScalar(scale);
-    group.rotation.y = rng() * Math.PI * 2;
+  // Сразу прогружаем стартовую область 5×5 чанков (200×200 м вокруг старта)
+  chunks.preloadAround(0, 0, 2);
 
-    const isBirch = type === 'birch';
-    const isApple = type === 'apple';
-    const trunkColor = isBirch ? 0xd9d6cc : isApple ? 0x5c4332 : 0x543c2c;
+  const groundMesh = chunks.terrainGroup;
+  const waterMesh = chunks.waterGroup;
 
-    const trunk = new THREE.Mesh(tpl.trunks[type], mats.bark[type]);
-    trunk.castShadow = true;
-    trunk.receiveShadow = true;
-    group.add(trunk);
-
-    const crown = new THREE.Mesh(tpl.crowns[type], mats.foliage[type]);
-    crown.castShadow = true;
-    crown.receiveShadow = true;
-    group.add(crown);
-
-    if (isApple) {
-      const fruits = new THREE.Mesh(tpl.appleFruits, mats.appleFruit);
-      group.add(fruits);
-    }
-
-    const names = { pine: 'Сосна', birch: 'Берёза', apple: 'Дикая яблоня' };
-    const data = {
-      id: `tree_${interactables.length}`,
-      kind: 'tree',
-      treeType: type,
-      trunkColor,
-      scale,
-      name: names[type],
-      mesh: group,
-      trunkMesh: trunk,
-      x,
-      z,
-      radius: 0.45 * scale,
-      branchesLeft: 3,
-      woodLeft: 3,
-      barkLeft: 2,
-      fruitsLeft: isApple ? 3 : type === 'pine' ? 2 : 0,
-      hasNotch: false,
-      checkedUnderBark: false,
-    };
-
-    group.userData.interactable = data;
-    scene.add(group);
-    interactables.push(data);
-    colliders.push({ x, z, radius: data.radius, ref: data });
-  }
-
-function fellTree(tree, instant = false) {
+  function fellTree(tree, instant = false) {
     const idx = interactables.indexOf(tree);
     if (idx !== -1) interactables.splice(idx, 1);
     const cIdx = colliders.findIndex((c) => c.ref === tree);
     if (cIdx !== -1) colliders.splice(cIdx, 1);
 
+    const chunk = tree.chunkKey ? chunks.loadedChunks.get(tree.chunkKey) : null;
+    if (chunk) {
+      const ccIdx = chunk.colliders.findIndex((c) => c.ref === tree);
+      if (ccIdx !== -1) chunk.colliders.splice(ccIdx, 1);
+    }
+
+    chunks.recordTreeFelled(tree);
+
     const y = getHeightAt(tree.x, tree.z);
     const stumpGroup = new THREE.Group();
     stumpGroup.position.set(tree.x, y, tree.z);
+    stumpGroup.scale.setScalar(tree.scale || 1);
 
-    const rTop = 0.28 * tree.scale;
-    const rBot = 0.36 * tree.scale;
     const stumpBody = new THREE.Mesh(
-      new THREE.CylinderGeometry(rTop, rBot, 0.42, 8),
+      stumpBodyGeo,
       mats.bark[tree.treeType] || mats.bark.pine
     );
     stumpBody.position.y = 0.21;
@@ -362,19 +250,28 @@ function fellTree(tree, instant = false) {
     stumpBody.receiveShadow = true;
     stumpGroup.add(stumpBody);
 
-    const cutCap = new THREE.Mesh(
-      new THREE.CylinderGeometry(rTop * 0.92, rTop * 0.92, 0.04, 8),
-      mats.woodCut
-    );
+    const cutCap = new THREE.Mesh(stumpCapGeo, mats.woodCut);
     cutCap.position.y = 0.42;
     stumpGroup.add(cutCap);
-    scene.add(stumpGroup);
 
-    colliders.push({ x: tree.x, z: tree.z, radius: rBot * 0.9, ref: stumpGroup });
+    const stumpCol = { x: tree.x, z: tree.z, radius: 0.34 * (tree.scale || 1), ref: stumpGroup };
+    colliders.push(stumpCol);
+
+    if (chunk) {
+      chunk.group.add(stumpGroup);
+      chunk.colliders.push(stumpCol);
+    } else {
+      scene.add(stumpGroup);
+    }
 
     if (instant) {
-      scene.remove(tree.mesh);
-    } else {
+      if (tree.mesh && tree.mesh.parent) tree.mesh.parent.remove(tree.mesh);
+    } else if (tree.mesh) {
+      // Переносим падающее дерево в корень сцены, чтобы анимация не оборвалась при выгрузке чанка
+      if (tree.mesh.parent && tree.mesh.parent !== scene) {
+        tree.mesh.parent.remove(tree.mesh);
+        scene.add(tree.mesh);
+      }
       fallingTrees.push({
         mesh: tree.mesh,
         baseY: y,
@@ -382,105 +279,6 @@ function fellTree(tree, instant = false) {
         fallDir: Math.random() < 0.5 ? 1 : -1,
       });
     }
-  }
-
-  function createRock(rockType, x, z) {
-    const y = getHeightAt(x, z);
-    const palette = {
-      flint: { name: 'Кремень', desc: 'Острые сколы. Идеален для ножа, копья и стрел.' },
-      granite: { name: 'Гранит', desc: 'Тяжёлый и прочный. Подойдёт для топора.' },
-      limestone: { name: 'Известняк', desc: 'Мягкая порода, легко крошится.' },
-    };
-    const info = palette[rockType];
-    const size = 0.36 + rng() * 0.28;
-    const mesh = new THREE.Mesh(tpl.rockGeo, mats.rocks[rockType]);
-    mesh.position.set(x, y + size * 0.45, z);
-    mesh.scale.set(size * 1.2, size * 0.72, size);
-    mesh.rotation.set(rng(), rng() * 3, rng());
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-
-    const data = {
-      id: `rock_${interactables.length}`,
-      kind: 'rock',
-      rockType,
-      name: info.name,
-      desc: info.desc,
-      mesh,
-      x,
-      z,
-      radius: size * 0.9,
-      inspected: false,
-    };
-    mesh.userData.interactable = data;
-    scene.add(mesh);
-    interactables.push(data);
-    colliders.push({ x, z, radius: data.radius * 0.7, ref: data });
-  }
-
-  function createBerryBush(bushType, x, z) {
-    const y = getHeightAt(x, z);
-    const group = new THREE.Group();
-    group.position.set(x, y, z);
-
-    const leaves = new THREE.Mesh(tpl.bushLeaves, mats.bush[bushType]);
-    leaves.castShadow = true;
-    leaves.receiveShadow = true;
-    group.add(leaves);
-
-    const berries = new THREE.Mesh(tpl.bushBerries, mats.berry[bushType]);
-    group.add(berries);
-
-    const isSafe = bushType === 'strawberry';
-    const data = {
-      id: `bush_${interactables.length}`,
-      kind: 'bush',
-      bushType,
-      name: isSafe ? 'Куст земляники' : 'Куст тёмных ягод',
-      itemName: isSafe ? 'Земляника' : 'Волчья ягода',
-      desc: isSafe ? 'Сладкие красные ягоды' : 'Терпкие фиолетовые ягоды — осторожнее',
-      mesh: group,
-      berryMeshes: [berries],
-      berriesLeft: 3,
-      x,
-      z,
-      radius: 0.5,
-    };
-
-    group.userData.interactable = data;
-    scene.add(group);
-    interactables.push(data);
-  }
-
-  function createMushroomPatch(mushType, x, z) {
-    const y = getHeightAt(x, z);
-    const group = new THREE.Group();
-    group.position.set(x, y, z);
-
-    const meta = {
-      porcini: { name: 'Белые грибы', item: 'Белый гриб', desc: 'Крепкий съедобный гриб (вкуснее на костре)' },
-      russula: { name: 'Сыроежки', item: 'Сыроежка', desc: 'Сырыми могут скрутить живот — лучше пожарить' },
-      amanita: { name: 'Мухоморы', item: 'Мухомор', desc: 'Ядовитый гриб с красной шляпкой' },
-    }[mushType];
-
-    group.add(new THREE.Mesh(tpl.mushStems, mats.mushStem));
-    group.add(new THREE.Mesh(tpl.mushCaps, mats.mushCap[mushType]));
-
-    const data = {
-      id: `mush_${interactables.length}`,
-      kind: 'mushroom',
-      mushType,
-      name: meta.name,
-      itemName: meta.item,
-      desc: meta.desc,
-      mesh: group,
-      x,
-      z,
-      radius: 0.35,
-    };
-    group.userData.interactable = data;
-    scene.add(group);
-    interactables.push(data);
   }
 
   // 3D-шалаш из веток и коры
@@ -531,7 +329,7 @@ function fellTree(tree, instant = false) {
     group.add(bedding);
 
     const data = {
-      id: `shelter_${interactables.length}`,
+      id: `shelter_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
       kind: 'shelter',
       name: 'Шалаш из веток',
       rotY,
@@ -548,49 +346,6 @@ function fellTree(tree, instant = false) {
     return data;
   }
 
-  // Генерация большого леса
-  const treeTypes = ['pine', 'pine', 'birch', 'birch', 'apple'];
-  for (let i = 0; i < 250; i++) {
-    const x = (rng() - 0.5) * (WORLD_SIZE - 20);
-    const z = (rng() - 0.5) * (WORLD_SIZE - 20);
-    if (Math.hypot(x, z) < 5.5) continue;
-    if (getPondFactor(x, z) < 11.4) continue;
-    if (colliders.some((c) => Math.hypot(c.x - x, c.z - z) < 3.8)) continue;
-    createTree(treeTypes[Math.floor(rng() * treeTypes.length)], x, z);
-  }
-
-  // Генерация камней
-  const rockTypes = ['flint', 'granite', 'limestone'];
-  for (let i = 0; i < 115; i++) {
-    const x = (rng() - 0.5) * (WORLD_SIZE - 22);
-    const z = (rng() - 0.5) * (WORLD_SIZE - 22);
-    if (Math.hypot(x, z) < 3.5) continue;
-    if (getPondFactor(x, z) < 8.4) continue;
-    if (colliders.some((c) => Math.hypot(c.x - x, c.z - z) < 2.2)) continue;
-    createRock(rockTypes[Math.floor(rng() * rockTypes.length)], x, z);
-  }
-
-  // Генерация ягодных кустов
-  for (let i = 0; i < 55; i++) {
-    const x = (rng() - 0.5) * (WORLD_SIZE - 24);
-    const z = (rng() - 0.5) * (WORLD_SIZE - 24);
-    if (Math.hypot(x, z) < 4.5) continue;
-    if (getPondFactor(x, z) < 10.2) continue;
-    if (colliders.some((c) => Math.hypot(c.x - x, c.z - z) < 2.0)) continue;
-    createBerryBush(rng() < 0.6 ? 'strawberry' : 'wolfberry', x, z);
-  }
-
-  // Генерация грибов
-  const mushTypes = ['porcini', 'russula', 'russula', 'amanita'];
-  for (let i = 0; i < 65; i++) {
-    const x = (rng() - 0.5) * (WORLD_SIZE - 24);
-    const z = (rng() - 0.5) * (WORLD_SIZE - 24);
-    if (Math.hypot(x, z) < 4.0) continue;
-    if (getPondFactor(x, z) < 10.8) continue;
-    if (colliders.some((c) => Math.hypot(c.x - x, c.z - z) < 1.5)) continue;
-    createMushroomPatch(mushTypes[Math.floor(rng() * mushTypes.length)], x, z);
-  }
-
   // Предмет, выложенный на землю
   function createPickup(x, z, payload) {
     const y = getHeightAt(x, z);
@@ -604,7 +359,6 @@ function fellTree(tree, instant = false) {
     ring.position.y = -0.08;
     group.add(ring);
 
-    // Невидимая сфера для уверенного тапа пальцем на любом телефоне
     const hit = new THREE.Mesh(pickupHitGeo, pickupHitMat);
     hit.position.y = 0.22;
     group.add(hit);
@@ -631,7 +385,7 @@ function fellTree(tree, instant = false) {
   }
 
   function removePickup(p) {
-    scene.remove(p.mesh);
+    if (p.mesh && p.mesh.parent) p.mesh.parent.remove(p.mesh);
     const i1 = interactables.indexOf(p);
     if (i1 !== -1) interactables.splice(i1, 1);
     const i2 = pickups.indexOf(p);
@@ -682,7 +436,7 @@ function fellTree(tree, instant = false) {
     group.add(light);
 
     const data = {
-      id: `campfire_${campfires.length}`,
+      id: `campfire_${Date.now()}_${campfires.length}`,
       kind: 'campfire',
       name: 'Костёр',
       mesh: group,
@@ -750,41 +504,63 @@ function fellTree(tree, instant = false) {
   }
 
   function updateWater(dt) {
-    mats.waterNormal.offset.x = (mats.waterNormal.offset.x + dt * 0.032) % 1;
-    mats.waterNormal.offset.y = (mats.waterNormal.offset.y + dt * 0.021) % 1;
+    if (mats.waterNormal) {
+      mats.waterNormal.offset.x = (mats.waterNormal.offset.x + dt * 0.032) % 1;
+      mats.waterNormal.offset.y = (mats.waterNormal.offset.y + dt * 0.021) % 1;
+    }
   }
 
   function addNotchToTree(tree) {
     if (tree.hasNotch) return;
     tree.hasNotch = true;
-    const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.33, 0.22, 8), mats.woodNotch);
+    const ring = new THREE.Mesh(notchGeo, mats.woodNotch);
     ring.position.y = 1.25;
     tree.mesh.add(ring);
+    chunks.recordTreeMod(tree);
   }
 
   function stripTreeBark(tree) {
-    const patch = new THREE.Mesh(new THREE.CylinderGeometry(0.29, 0.31, 0.45, 8), mats.woodBare);
+    const patch = new THREE.Mesh(bareBarkGeo, mats.woodBare);
     patch.position.y = 0.85;
     tree.mesh.add(patch);
+    chunks.recordTreeMod(tree);
   }
 
   function addDigSpot(x, z, soilId) {
     const y = getHeightAt(x, z);
     const mat = mats.dig[soilId] || mats.dig.loam;
-    const mound = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 0.16, 8), mat);
+    const mound = new THREE.Mesh(digGeo, mat);
     mound.position.set(x, y + 0.04, z);
     mound.receiveShadow = true;
     scene.add(mound);
+    digSpots.push(mound);
+    if (digSpots.length > 60) {
+      const old = digSpots.shift();
+      scene.remove(old);
+    }
   }
 
-function removeInteractable(item) {
-    scene.remove(item.mesh);
+  function removeInteractable(item) {
+    if (item.mesh && item.mesh.parent) item.mesh.parent.remove(item.mesh);
+
     const idx = interactables.indexOf(item);
     if (idx !== -1) interactables.splice(idx, 1);
+
     const cIdx = colliders.findIndex((c) => c.ref === item);
     if (cIdx !== -1) colliders.splice(cIdx, 1);
+
+    if (item.chunkKey) {
+      const ch = chunks.loadedChunks.get(item.chunkKey);
+      if (ch) {
+        const ccIdx = ch.colliders.findIndex((c) => c.ref === item);
+        if (ccIdx !== -1) ch.colliders.splice(ccIdx, 1);
+      }
+    }
+
     const fIdx = campfires.indexOf(item);
     if (fIdx !== -1) campfires.splice(fIdx, 1);
+
+    chunks.recordRemoved(item);
   }
 
   function isSpotClear(x, z, radius, fireSafetyMargin = 0) {
@@ -799,67 +575,32 @@ function removeInteractable(item) {
     return true;
   }
 
-function applyGlbModels(assets) {
+  function applyGlbModels(assets) {
     if (!assets) return;
+    chunks.setAssets(assets);
+  }
 
-    for (const item of interactables) {
-      // Деревья (pine / birch / apple)
-      if (item.kind === 'tree' && assets.has(item.treeType)) {
-        const keepNest = item.birdNest ? item.birdNest.mesh : null;
-        for (let i = item.mesh.children.length - 1; i >= 0; i--) {
-          const ch = item.mesh.children[i];
-          if (keepNest && ch === keepNest) continue;
-          item.mesh.remove(ch);
-        }
-        const inst = assets.instantiate(item.treeType);
-        if (inst) {
-          item.mesh.add(inst.scene);
-          item.hasGlbModel = true;
-        }
-      }
-
-      // Камни (rock_flint / rock_granite / rock_limestone или общий rock.glb с оттенком породы)
-      if (item.kind === 'rock') {
-        const hasSpecific = assets.has(`rock_${item.rockType}`);
-        const key = hasSpecific ? `rock_${item.rockType}` : assets.has('rock') ? 'rock' : null;
-        if (key) {
-          const rockTints = { flint: 0x565c66, granite: 0xffffff, limestone: 0xebe2cb };
-          const inst = assets.instantiate(key, {
-            tintHex: hasSpecific ? null : rockTints[item.rockType] || null,
-          });
-          if (inst) {
-            const old = item.mesh;
-            const y = getHeightAt(item.x, item.z);
-            const g = new THREE.Group();
-            g.position.set(item.x, y, item.z);
-            g.rotation.y = old.rotation.y;
-            const sc = Math.max(0.65, item.radius * 1.9);
-            g.scale.setScalar(sc);
-            g.add(inst.scene);
-            g.userData.interactable = item;
-            scene.remove(old);
-            scene.add(g);
-            item.mesh = g;
-            item.hasGlbModel = true;
-          }
-        }
-      }
-    }
+  function setWaterMaterial(mat) {
+    chunks.setWaterMaterial(mat);
   }
 
   function updateVisibility(px, pz, viewDist = 80, detailDist = 45) {
+    // 1. Стриминг и отсечение чанковых объектов
+    chunks.update(px, pz, viewDist, detailDist);
+
+    // 2. Отсечение динамических нечанковых объектов (костры, шалаши, лут, фауна, ловушки)
     const vSq = viewDist * viewDist;
     const dSq = detailDist * detailDist;
     for (let i = 0; i < interactables.length; i++) {
       const it = interactables[i];
-      if (!it.mesh) continue;
+      if (!it.mesh || it.chunkKey) continue;
       const dx = it.x - px;
       const dz = it.z - pz;
       const distSq = dx * dx + dz * dz;
       const isLarge =
-        it.kind === 'tree' ||
         it.kind === 'shelter' ||
         it.kind === 'campfire' ||
+        it.kind === 'camp_struct' ||
         it.kind === 'animal';
       it.mesh.visible = distSq <= (isLarge ? vSq : dSq);
     }
@@ -869,6 +610,7 @@ function applyGlbModels(assets) {
     WORLD_SIZE,
     groundMesh,
     waterMesh,
+    chunks,
     materials: mats,
     interactables,
     colliders,
@@ -876,7 +618,10 @@ function applyGlbModels(assets) {
     pickups,
     getHeightAt,
     getSoilAt,
+    getBiomeAt,
+    getPondFactor,
     getNearestPondCenter,
+    isFordAt,
     createCampfire,
     createShelter,
     createPickup,
@@ -886,10 +631,15 @@ function applyGlbModels(assets) {
     updateWater,
     addNotchToTree,
     stripTreeBark,
+    recordTreeMod: (t) => chunks.recordTreeMod(t),
+    recordBushMod: (b) => chunks.recordBushMod(b),
+    serializeChunkMods: () => chunks.serializeMods(),
+    restoreChunkMods: (data, px = 0, pz = 0) => chunks.restoreMods(data, px, pz),
     addDigSpot,
     removeInteractable,
     isSpotClear,
     applyGlbModels,
+    setWaterMaterial,
     updateVisibility,
   };
 }

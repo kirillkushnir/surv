@@ -13,17 +13,9 @@ export function createSaveSystem(ctx) {
     updateInventoryBadge,
     updateDayNight,
     updateBars,
+    survival = null,
+    camp = null,
   } = ctx;
-
-  // Запоминаем исходные статичные объекты сразу после генерации мира
-  const initialTreeIds = new Set(
-    world.interactables.filter((o) => o.kind === 'tree').map((o) => o.id)
-  );
-  const initialStaticIds = new Set(
-    world.interactables
-      .filter((o) => o.kind === 'rock' || o.kind === 'mushroom')
-      .map((o) => o.id)
-  );
 
   let autoTimer = 25;
 
@@ -32,7 +24,7 @@ export function createSaveSystem(ctx) {
       const raw = localStorage.getItem(SAVE_KEY);
       if (!raw) return null;
       const data = JSON.parse(raw);
-      return data && data.v === 1 ? data : null;
+      return data && (data.v === 1 || data.v === 2) ? data : null;
     } catch {
       return null;
     }
@@ -63,45 +55,9 @@ export function createSaveSystem(ctx) {
   }
 
   function save(silent = true) {
-    const existingIds = new Set(world.interactables.map((o) => o.id));
-
-    const felledTrees = [...initialTreeIds].filter((id) => !existingIds.has(id));
-    const removedStatics = [...initialStaticIds].filter((id) => !existingIds.has(id));
-
-    const treeMods = [];
-    const bushMods = [];
     const shelters = [];
-
     for (const obj of world.interactables) {
-      if (obj.kind === 'tree') {
-        const defaultFruits = obj.treeType === 'apple' ? 3 : obj.treeType === 'pine' ? 2 : 0;
-        const leavesLeft = obj.leavesLeft === undefined ? 3 : obj.leavesLeft;
-        const modified =
-          obj.hasNotch ||
-          obj.checkedUnderBark ||
-          obj.branchesLeft !== 3 ||
-          obj.woodLeft !== 3 ||
-          obj.barkLeft !== 2 ||
-          leavesLeft !== 3 ||
-          obj.fruitsLeft !== defaultFruits;
-        if (modified) {
-          treeMods.push({
-            id: obj.id,
-            hasNotch: !!obj.hasNotch,
-            checkedUnderBark: !!obj.checkedUnderBark,
-            branchesLeft: obj.branchesLeft,
-            woodLeft: obj.woodLeft,
-            barkLeft: obj.barkLeft,
-            fruitsLeft: obj.fruitsLeft,
-            leavesLeft,
-          });
-        }
-      } else if (obj.kind === 'bush') {
-        const leavesLeft = obj.leavesLeft === undefined ? 2 : obj.leavesLeft;
-        if (obj.berriesLeft !== 3 || leavesLeft !== 2) {
-          bushMods.push({ id: obj.id, berriesLeft: obj.berriesLeft, leavesLeft });
-        }
-      } else if (obj.kind === 'shelter') {
+      if (obj.kind === 'shelter') {
         shelters.push({ x: obj.x, z: obj.z, rotY: obj.rotY || 0 });
       }
     }
@@ -133,7 +89,7 @@ export function createSaveSystem(ctx) {
     }));
 
     const payload = {
-      v: 1,
+      v: 2,
       savedAt: Date.now(),
       state: {
         x: state.x,
@@ -157,19 +113,19 @@ export function createSaveSystem(ctx) {
         rawFish: [...state.rawFish],
         tools: state.tools.map((t) => ({ ...t })),
         fishRecords: state.fishRecords ? { ...state.fishRecords } : null,
+        survival: survival ? survival.serialize() : null,
       },
       world: {
-        felledTrees,
-        removedStatics,
-        treeMods,
-        bushMods,
+        chunkMods: world.serializeChunkMods ? world.serializeChunkMods() : null,
         campfires,
         shelters,
         pickups,
         traps: savedTraps,
         droppedPacks: packStash ? packStash.serialize() : [],
         navMap: navigation ? navigation.serialize() : null,
+        campStructs: camp ? camp.serialize() : [],
       },
+      
     };
 
     try {
@@ -182,13 +138,22 @@ export function createSaveSystem(ctx) {
     }
   }
 
+  function clearDynamicWorldObjects() {
+    for (const f of [...world.campfires]) world.removeInteractable(f);
+    for (const sh of world.interactables.filter((o) => o.kind === 'shelter')) {
+      world.removeInteractable(sh);
+    }
+    for (const p of [...world.pickups]) world.removePickup(p);
+  }
+
   function load() {
     const data = readRaw();
     if (!data) return false;
 
     const s = data.state;
-    state.x = s.x ?? 0;
-    state.z = s.z ?? 0;
+    const limit = world.WORLD_SIZE / 2 - 4;
+    state.x = Math.max(-limit, Math.min(limit, s.x ?? 0));
+    state.z = Math.max(-limit, Math.min(limit, s.z ?? 0));
     state.rotY = s.rotY ?? 0;
     state.day = s.day ?? 1;
     state.timeMinutes = s.timeMinutes ?? 8 * 60;
@@ -214,39 +179,13 @@ export function createSaveSystem(ctx) {
     if (s.fishRecords) state.fishRecords = { ...s.fishRecords };
 
     const w = data.world || {};
-    const byId = new Map(world.interactables.map((o) => [o.id, o]));
 
-    for (const id of w.felledTrees || []) {
-      const tree = byId.get(id);
-      if (tree) world.fellTree(tree, true);
-    }
+    clearDynamicWorldObjects();
 
-    for (const id of w.removedStatics || []) {
-      const obj = byId.get(id);
-      if (obj) world.removeInteractable(obj);
-    }
-
-    for (const mod of w.treeMods || []) {
-      const tree = byId.get(mod.id);
-      if (!tree) continue;
-      tree.branchesLeft = mod.branchesLeft;
-      tree.woodLeft = mod.woodLeft;
-      tree.barkLeft = mod.barkLeft;
-      tree.fruitsLeft = mod.fruitsLeft;
-      tree.leavesLeft = mod.leavesLeft;
-      tree.checkedUnderBark = mod.checkedUnderBark;
-      if (mod.hasNotch && !tree.hasNotch) world.addNotchToTree(tree);
-      if (mod.barkLeft < 2) world.stripTreeBark(tree);
-    }
-
-    for (const mod of w.bushMods || []) {
-      const bush = byId.get(mod.id);
-      if (!bush) continue;
-      bush.berriesLeft = mod.berriesLeft;
-      bush.leavesLeft = mod.leavesLeft;
-      if (bush.berriesLeft <= 0 && bush.berryMeshes) {
-        for (const b of bush.berryMeshes) b.visible = false;
-      }
+    // Восстанавливаем чанковые модификации и подгружаем чанки вокруг позиции игрока
+    if (world.restoreChunkMods) {
+      const modPayload = w.chunkMods || (data.v === 2 ? w : null);
+      world.restoreChunkMods(modPayload, state.x, state.z);
     }
 
     for (const cf of w.campfires || []) {
@@ -275,8 +214,10 @@ export function createSaveSystem(ctx) {
     if (packStash && Array.isArray(w.droppedPacks)) {
       packStash.restore(w.droppedPacks);
     }
-    if (navigation && w.navMap) {
-      navigation.restore(w.navMap);
+    if (navigation) {
+      navigation.restore(w.navMap || null);
+      if (survival) survival.restore(s.survival || null);
+    if (camp) camp.restore(w.campStructs || []);
     }
 
     const py = world.getHeightAt(state.x, state.z);
@@ -314,7 +255,7 @@ export function createSaveSystem(ctx) {
       const clean = String(code || '').trim();
       const json = decodeURIComponent(escape(atob(clean)));
       const parsed = JSON.parse(json);
-      if (!parsed || parsed.v !== 1 || !parsed.state) {
+      if (!parsed || (parsed.v !== 1 && parsed.v !== 2) || !parsed.state) {
         showToast('Неверный код сохранения');
         return false;
       }

@@ -1,8 +1,8 @@
 export const CRAFT_CATEGORIES = [
-  { id: 'tools', name: 'Орудия', subtitle: 'Инструменты и оружие (топор и нож также для боя)' },
-  { id: 'gear', name: 'Снаряжение', subtitle: 'Верёвки, пояс, лямки и рюкзак' },
-  { id: 'water', name: 'Вода и быт', subtitle: 'Сосуды, котелок и фильтр для воды' },
-  { id: 'fire', name: 'Лагерь', subtitle: 'Костёр, факел и шалаш для сна' },
+  { id: 'tools', name: 'Орудия', subtitle: 'Каменные и костяные инструменты и оружие' },
+  { id: 'gear', name: 'Снаряжение', subtitle: 'Верёвки, пояс, рюкзаки и тёплая одежда' },
+  { id: 'water', name: 'Быт и мед.', subtitle: 'Сосуды, фильтр для воды, бинты и припарки' },
+  { id: 'fire', name: 'Лагерь', subtitle: 'Костёр, факел, шалаш и постройки лагеря' },
 ];
 
 export const RECIPES = [
@@ -66,7 +66,6 @@ export const RECIPES = [
       { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
     ],
   },
-
   {
     id: 'front_pack',
     group: 'gear',
@@ -98,6 +97,22 @@ export const RECIPES = [
       { items: ['Верёвка'], label: 'Верёвка', qty: 4 },
     ],
   },
+  {
+    id: 'fur_cloak',
+    group: 'gear',
+    short: 'Накидка',
+    name: 'Меховая накидка',
+    category: 'wearable',
+    wearableKey: 'hasFurCloak',
+    skill: 'crafting',
+    staminaCost: 16,
+    desc: 'Тёплая шкура на плечи: защищает от ночного холода тайги и вдвое замедляет промокание.',
+    ingredients: [
+      { items: ['Выделанная шкура'], label: 'Выделанная шкура', qty: 2 },
+      { items: ['Кость'], label: 'Кость (застёжка)', qty: 1 },
+      { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
+    ],
+  },
 
   // === ОРУДИЯ И ОРУЖИЕ ===
   {
@@ -114,6 +129,24 @@ export const RECIPES = [
     ingredients: [
       { items: ['Кремень', 'Острый скол камня'], label: 'Кремень или Скол', qty: 1 },
       { items: ['Ветка'], label: 'Ветка', qty: 1 },
+      { items: ['Верёвка'], label: 'Верёвка', qty: 1 },
+    ],
+  },
+  {
+    id: 'bone_knife',
+    group: 'tools',
+    short: 'Кост. нож',
+    name: 'Костяной нож',
+    category: 'tool',
+    toolType: 'knife',
+    materialTag: 'bone',
+    baseDurability: 20,
+    qualityBonus: 22,
+    skill: 'crafting',
+    staminaCost: 11,
+    desc: 'Прочнее и острее каменного ножа — вырезан из крупной кости зверя.',
+    ingredients: [
+      { items: ['Кость'], label: 'Кость', qty: 2 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 1 },
     ],
   },
@@ -176,10 +209,10 @@ export const RECIPES = [
     outputQty: 3,
     skill: 'crafting',
     staminaCost: 9,
-    desc: 'Боеприпасы для охотничьего лука.',
+    desc: 'Боеприпасы для охотничьего лука (наконечник из кремня, скола или кости).',
     ingredients: [
       { items: ['Ветка'], label: 'Ветка', qty: 1 },
-      { items: ['Кремень', 'Острый скол камня'], label: 'Кремень или Скол', qty: 1 },
+      { items: ['Кремень', 'Острый скол камня', 'Кость'], label: 'Кремень / Скол / Кость', qty: 1 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 1 },
     ],
   },
@@ -216,8 +249,27 @@ export const RECIPES = [
       { items: ['Верёвка'], label: 'Верёвка', qty: 1 },
     ],
   },
+  {
+    id: 'bone_spear',
+    group: 'tools',
+    short: 'Кост. копьё',
+    name: 'Костяное копьё',
+    category: 'tool',
+    toolType: 'spear',
+    materialTag: 'bone',
+    baseDurability: 20,
+    qualityBonus: 24,
+    skill: 'crafting',
+    staminaCost: 13,
+    desc: 'Лёгкое и долговечное охотничье копьё с острым костяным наконечником.',
+    ingredients: [
+      { items: ['Ветка'], label: 'Ветка', qty: 2 },
+      { items: ['Кость'], label: 'Кость', qty: 2 },
+      { items: ['Верёвка'], label: 'Верёвка', qty: 1 },
+    ],
+  },
 
-  // === ВОДА И БЫТ ===
+  // === БЫТ, ВОДА И МЕДИЦИНА ===
   {
     id: 'bark_vessel',
     group: 'water',
@@ -268,8 +320,41 @@ export const RECIPES = [
       { items: ['Древесный уголь'], label: 'Древесный уголь', qty: 1 },
     ],
   },
+  {
+    id: 'bark_bandage',
+    group: 'water',
+    short: 'Бинт ×2',
+    name: 'Бинт из коры ×2',
+    category: 'item',
+    outputItem: 'Бинт из коры',
+    outputQty: 2,
+    skill: 'crafting',
+    staminaCost: 5,
+    desc: 'Мягкая перевязка из внутреннего лыка — быстро останавливает кровотечение.',
+    ingredients: [
+      { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 1 },
+      { items: ['Верёвка'], label: 'Верёвка', qty: 1 },
+    ],
+  },
+  {
+    id: 'herbal_poultice',
+    group: 'water',
+    short: 'Припарка',
+    name: 'Травяная припарка',
+    category: 'item',
+    outputItem: 'Травяная припарка',
+    outputQty: 1,
+    skill: 'crafting',
+    staminaCost: 7,
+    desc: 'Лечит кровотечение и ушибы, восстанавливает здоровье и слегка согревает.',
+    ingredients: [
+      { items: ['Подорожник'], label: 'Подорожник', qty: 1 },
+      { items: ['Тысячелистник'], label: 'Тысячелистник', qty: 1 },
+      { items: ['Бинт из коры', 'Береста'], label: 'Бинт или Береста', qty: 1 },
+    ],
+  },
 
-  // === ЛАГЕРЬ (ОГОНЬ И УКРЫТИЕ) ===
+  // === ЛАГЕРЬ (ОГОНЬ, УКРЫТИЕ И ПОСТРОЙКИ) ===
   {
     id: 'campfire',
     group: 'fire',
@@ -294,7 +379,7 @@ export const RECIPES = [
     baseDurability: 100,
     skill: 'firemaking',
     staminaCost: 6,
-    desc: 'Освещает лес ночью и гарантированно разжигает костёр. Зажигается от костра или кремнем с трутом.',
+    desc: 'Освещает лес ночью, согревает руки и отпугивает хищников.',
     ingredients: [
       { items: ['Ветка'], label: 'Ветка', qty: 1 },
       { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 1 },
@@ -309,10 +394,74 @@ export const RECIPES = [
     category: 'place_shelter',
     skill: 'crafting',
     staminaCost: 16,
-    desc: 'Укрытие для полноценного сна: бодрость растёт почти вдвое быстрее, голод и жажда тратятся меньше.',
+    desc: 'Укрытие для полноценного сна: бодрость растёт почти вдвое быстрее, согревает и залечивает ушибы.',
     ingredients: [
       { items: ['Ветка'], label: 'Ветка', qty: 5 },
       { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 2 },
+      { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
+    ],
+  },
+  {
+    id: 'canopy',
+    group: 'fire',
+    short: 'Навес',
+    name: 'Навес от дождя',
+    category: 'place_camp',
+    structType: 'canopy',
+    skill: 'crafting',
+    staminaCost: 16,
+    desc: 'Крыша на столбах: укрывает игрока, костёр и сушилку от ливня.',
+    ingredients: [
+      { items: ['Дрова'], label: 'Дрова', qty: 3 },
+      { items: ['Ветка'], label: 'Ветка', qty: 4 },
+      { items: ['Береста', 'Кора', 'Сырая шкура', 'Выделанная шкура'], label: 'Кора или Шкура', qty: 2 },
+      { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
+    ],
+  },
+  {
+    id: 'smoker',
+    group: 'fire',
+    short: 'Сушилка',
+    name: 'Сушилка / коптильня',
+    category: 'place_camp',
+    structType: 'smoker',
+    skill: 'crafting',
+    staminaCost: 14,
+    desc: 'Вялит и коптит мясо/рыбу (не портятся!) и выделывает сырые шкуры. Рядом с костром работает вдвое быстрее.',
+    ingredients: [
+      { items: ['Ветка'], label: 'Ветка', qty: 4 },
+      { items: ['Дрова'], label: 'Дрова', qty: 2 },
+      { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
+    ],
+  },
+  {
+    id: 'stash',
+    group: 'fire',
+    short: 'Схрон',
+    name: 'Подземный схрон',
+    category: 'place_camp',
+    structType: 'stash',
+    skill: 'crafting',
+    staminaCost: 14,
+    desc: 'Замаскированный тайник в земле: хранит до 36 ресурсов и 4 инструментов.',
+    ingredients: [
+      { items: ['Дрова'], label: 'Дрова', qty: 2 },
+      { items: ['Гранит', 'Известняк', 'Кремень'], label: 'Камень', qty: 2 },
+      { items: ['Листья'], label: 'Листья', qty: 2 },
+    ],
+  },
+  {
+    id: 'palisade',
+    group: 'fire',
+    short: 'Частокол',
+    name: 'Секция частокола',
+    category: 'place_camp',
+    structType: 'palisade',
+    skill: 'crafting',
+    staminaCost: 16,
+    desc: 'Высокая стена из заострённых брёвен для ограждения лагеря от волков и кабанов.',
+    ingredients: [
+      { items: ['Дрова'], label: 'Дрова', qty: 4 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
     ],
   },
@@ -378,13 +527,16 @@ export function consumeIngredients(recipe, inventory, skills, nearbyPickups = []
 
 export function buildTool(recipe, craftingXp, bonusQuality = 0) {
   const lvl = getSkillLevel(craftingXp);
-  const quality = Math.min(220, 95 + lvl * 8 + Math.floor(Math.random() * 6) + bonusQuality);  const maxDurability = Math.max(
+  const matBonus = recipe.qualityBonus || 0;
+  const quality = Math.min(240, 95 + lvl * 8 + Math.floor(Math.random() * 6) + bonusQuality + matBonus);
+  const maxDurability = Math.max(
     recipe.baseDurability,
     Math.round(recipe.baseDurability * (quality / 100))
   );
   const tool = {
     uid: `tool_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
     toolType: recipe.toolType,
+    materialTag: recipe.materialTag || null,
     name: recipe.name,
     quality,
     durability: maxDurability,

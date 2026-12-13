@@ -5,9 +5,11 @@ const FIST_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const SHORT_NAMES = {
   'Каменный топор': 'Топор',
   'Каменный нож': 'Нож',
+  'Костяной нож': 'Кост.нож',
   'Охотничий лук': 'Лук',
   'Самодельная удочка': 'Удочка',
   'Каменное копьё': 'Копьё',
+  'Костяное копьё': 'Кост.копьё',
   'Фильтр для воды': 'Фильтр',
   'Берестяной сосуд': 'Сосуд',
   'Глиняный котелок': 'Котелок',
@@ -18,6 +20,8 @@ const SHORT_NAMES = {
   'Жареный корень': 'Печ.корень',
   'Сырая рыба': 'Сыр.рыба',
   'Жареная рыба': 'Жар.рыба',
+  'Вяленая рыба': 'Вял.рыба',
+  'Копчёная рыба': 'Копч.рыба',
   'Испорченная рыба': 'Тух.рыба',
   'Древесный уголь': 'Уголь',
   'Сосновая шишка': 'Шишка',
@@ -28,15 +32,28 @@ const SHORT_NAMES = {
   'Жареное яйцо': 'Жар.яйцо',
   'Змеиное мясо': 'Сыр.мясо',
   'Жареное мясо': 'Жар.мясо',
+  'Вяленое мясо': 'Вял.мясо',
+  'Копчёное мясо': 'Копч.мясо',
   'Змеиный яд': 'Яд змеи',
   'Отравленная стрела': 'Яд.стрела',
   'Сырое мясо': 'Сыр.мясо',
+  'Сырая шкура': 'Шкура',
+  'Выделанная шкура': 'Выд.шкура',
+  'Кость': 'Кость',
+  'Подорожник': 'Подорожн.',
+  'Тысячелистник': 'Тысячел.',
+  'Бинт из коры': 'Бинт',
+  'Травяная припарка': 'Припарка',
   'Листья': 'Листья',
 };
 
 function shortLabel(name) {
   if (!name) return 'Пусто';
-  return SHORT_NAMES[name] || (name.length > 9 ? name.slice(0, 8) + '…' : name);
+  const m = name.match(/(\s\+\d+)$/);
+  const suffix = m ? m[1] : '';
+  const base = suffix ? name.slice(0, -suffix.length) : name;
+  const short = SHORT_NAMES[base] || (base.length > 9 ? base.slice(0, 8) + '…' : base);
+  return `${short}${suffix}`;
 }
 
 function hasAnyPack(state) {
@@ -52,7 +69,7 @@ export function getHandVisualState(side, state, getTotalResources) {
     else if (tool.toolType === 'vessel' && (tool.waterAmount || 0) > 0) {
       lbl = `${lbl} 💧${tool.waterAmount}`;
     } else if (tool.toolType === 'spear' && (tool.poisonCharges || 0) > 0) {
-      lbl = `Копьё ☠${tool.poisonCharges}`;
+      lbl = `${lbl} ☠${tool.poisonCharges}`;
     }
     return { occupied: true, kind: 'tool', tool, label: lbl };
   }
@@ -62,7 +79,6 @@ export function getHandVisualState(side, state, getTotalResources) {
     return { occupied: true, kind: 'item', itemName: pinned, label: shortLabel(pinned) };
   }
 
-  // Только если вообще нет ни одного рюкзака — показываем переносимые ресурсы в руках
   if (!hasAnyPack(state)) {
     const resCount = getTotalResources();
     const otherSide = side === 'L' ? 'R' : 'L';
@@ -159,11 +175,13 @@ export function openHandPicker(side, ctx) {
     BELT_TOOLS,
     PACK_TOOLS,
     EDIBLE_ITEMS,
+    HEAL_ITEMS = {},
     getTotalResources,
     getToolsInSlot,
     openActionMenu,
     equipToolToHand,
     eatItem,
+    applyTreatment = null,
     drinkFromVessel,
     launchArrow,
     toggleTorch,
@@ -174,6 +192,10 @@ export function openHandPicker(side, ctx) {
     showToast,
     deployPackedShelter,
     coatSpearWithPoison,
+    getSharpenInfo = null,
+    getUpgradeInfo = null,
+    sharpenTool = null,
+    upgradeTool = null,
     openInventory,
   } = ctx;
 
@@ -183,7 +205,6 @@ export function openHandPicker(side, ctx) {
   const current = getHandVisualState(side, state, getTotalResources);
   const actions = [];
 
-  // 1. Действия с текущим предметом в руке
   if (current.kind === 'tool') {
     const t = current.tool;
 
@@ -238,6 +259,30 @@ export function openHandPicker(side, ctx) {
           hint: bestPoison[2],
           accent: true,
           run: () => coatSpearWithPoison(t, bestPoison[0]),
+        });
+      }
+    }
+
+    // Быстрая заточка и апгрейд прямо из руки
+    if (getSharpenInfo && sharpenTool) {
+      const sh = getSharpenInfo(t);
+      if (sh && sh.supported && sh.needed) {
+        actions.push({
+          label: 'Заточить кромку',
+          hint: sh.hasMats ? sh.hint : 'нужен камень',
+          accent: sh.hasMats && t.durability <= Math.ceil(t.maxDurability * 0.45),
+          run: () => sharpenTool(t),
+        });
+      }
+    }
+    if (getUpgradeInfo && upgradeTool) {
+      const up = getUpgradeInfo(t);
+      if (up && !up.maxed && up.hasMats) {
+        actions.push({
+          label: `Улучшить до +${up.nextLvl}`,
+          hint: up.hint,
+          accent: true,
+          run: () => upgradeTool(t),
         });
       }
     }
@@ -311,6 +356,14 @@ export function openHandPicker(side, ctx) {
     });
   } else if (current.kind === 'item' || current.kind === 'carry') {
     const name = current.itemName;
+    if (HEAL_ITEMS[name] && applyTreatment) {
+      actions.push({
+        label: `Применить: ${shortLabel(name)}`,
+        hint: 'лечение',
+        accent: true,
+        run: () => applyTreatment(name),
+      });
+    }
     if (EDIBLE_ITEMS[name]) {
       actions.push({
         label: `Съесть: ${shortLabel(name)}`,
@@ -340,13 +393,12 @@ export function openHandPicker(side, ctx) {
       });
     }
     actions.push({
-      label: `На землю`,
+      label: 'На землю',
       hint: `${shortLabel(name)} −1`,
       run: () => dropResource(name),
     });
   }
 
-  // 2. Быстро взять в руку инструмент / оружие (без спама сырьём!)
   const otherTools = state.tools.filter((t) => t.slot !== slot);
   for (const t of otherTools) {
     let extra = `кач. ${t.quality}%`;
@@ -367,7 +419,6 @@ export function openHandPicker(side, ctx) {
     });
   }
 
-  // 3. Одна кнопка для открытия полного рюкзака и еды
   if (openInventory) {
     actions.push({
       label: 'Рюкзак и еда',

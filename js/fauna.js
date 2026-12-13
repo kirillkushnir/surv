@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { getHeightAt, getPondFactor } from './world.js';
+import {
+  WATER_LEVEL,
+  getHeightAt,
+  getPondFactor,
+  getBiomeAt,
+} from './world.js';
 import { pickAnimationClip } from './assetLoader.js';
 
 function createRng(seed) {
@@ -31,6 +36,10 @@ const MATS = {
   poisonDrop: new THREE.MeshBasicMaterial({ color: 0x62d945 }),
 };
 
+const GEO_POISON_DROP = new THREE.SphereGeometry(0.055, 5, 4);
+const GEO_HP_BG = new THREE.PlaneGeometry(0.92, 0.12);
+const GEO_HP_FILL = new THREE.PlaneGeometry(0.86, 0.08);
+
 const ANIMAL_SPECS = {
   hare: {
     name: 'Лесной заяц',
@@ -40,6 +49,8 @@ const ANIMAL_SPECS = {
     runSpeed: 5.8,
     detectDist: 8.5,
     meat: 1,
+    hide: 1,
+    bones: 1,
     hitRadius: 0.55,
     hitHeight: 0.45,
     barY: 0.85,
@@ -52,6 +63,8 @@ const ANIMAL_SPECS = {
     runSpeed: 5.5,
     detectDist: 11.5,
     meat: 3,
+    hide: 2,
+    bones: 2,
     hitRadius: 0.9,
     hitHeight: 1.15,
     barY: 1.85,
@@ -66,6 +79,8 @@ const ANIMAL_SPECS = {
     attackDist: 1.55,
     damage: 16,
     meat: 3,
+    hide: 2,
+    bones: 2,
     hitRadius: 0.85,
     hitHeight: 0.85,
     barY: 1.35,
@@ -80,18 +95,57 @@ const ANIMAL_SPECS = {
     attackDist: 1.5,
     damage: 18,
     meat: 2,
+    hide: 2,
+    bones: 2,
     hitRadius: 0.8,
     hitHeight: 0.9,
     barY: 1.45,
   },
 };
 
+const BIOME_FAUNA_WEIGHTS = {
+  birch_grove: [
+    ['hare', 0.42],
+    ['deer', 0.38],
+    ['boar', 0.14],
+    ['wolf', 0.06],
+  ],
+  taiga: [
+    ['wolf', 0.34],
+    ['boar', 0.28],
+    ['deer', 0.24],
+    ['hare', 0.14],
+  ],
+  rocky_hills: [
+    ['wolf', 0.36],
+    ['hare', 0.28],
+    ['deer', 0.20],
+    ['boar', 0.16],
+  ],
+  swamp: [
+    ['boar', 0.44],
+    ['hare', 0.24],
+    ['wolf', 0.18],
+    ['deer', 0.14],
+  ],
+  river_lake: [
+    ['deer', 0.42],
+    ['hare', 0.32],
+    ['boar', 0.16],
+    ['wolf', 0.10],
+  ],
+};
+
+const SPECIES_CAP = { hare: 5, deer: 5, boar: 4, wolf: 4 };
+const TARGET_ACTIVE_ANIMALS = 14;
+const DESPAWN_DIST = 96;
+
 function makeHpBar(y) {
   const g = new THREE.Group();
   g.position.y = y;
-  const bg = new THREE.Mesh(new THREE.PlaneGeometry(0.92, 0.12), MATS.hpBg);
+  const bg = new THREE.Mesh(GEO_HP_BG, MATS.hpBg);
   g.add(bg);
-  const fill = new THREE.Mesh(new THREE.PlaneGeometry(0.86, 0.08), MATS.hpFill);
+  const fill = new THREE.Mesh(GEO_HP_FILL, MATS.hpFill);
   fill.position.z = 0.005;
   g.add(fill);
   g.visible = false;
@@ -285,19 +339,21 @@ export function createFaunaSystem(ctx) {
     isClimbing,
     isSleeping,
     btnAttack,
-    getSnakes, 
+    getSnakes,
     onHitSnake,
   } = ctx;
 
   const rng = createRng(202690);
   const animals = [];
+  const meshPool = { hare: [], deer: [], boar: [], wolf: [] };
   const respawnQueue = [];
   const poisonPuffs = [];
   let meleeCooldown = 0;
+  let ecologyTimer = 1.0;
   let assetLoader = null;
 
   function swapAnimalToGlb(a) {
-    if (!assetLoader || !assetLoader.has(a.animalType)) return;
+    if (!assetLoader || !assetLoader.has(a.animalType) || a.hasGlbModel) return;
     const inst = assetLoader.instantiate(a.animalType);
     if (!inst) return;
 
@@ -310,6 +366,7 @@ export function createFaunaSystem(ctx) {
 
     a.mesh.add(inst.scene);
     a.mesh.userData.legs = [];
+    a.hasGlbModel = true;
 
     const clips = inst.animations || [];
     if (clips.length > 0) {
@@ -333,11 +390,14 @@ export function createFaunaSystem(ctx) {
   function applyGlbModels(assets) {
     assetLoader = assets;
     for (const a of animals) swapAnimalToGlb(a);
+    for (const list of Object.values(meshPool)) {
+      for (const a of list) swapAnimalToGlb(a);
+    }
   }
 
   function spawnPoisonPuff(x, y, z) {
     for (let i = 0; i < 4; i++) {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(0.055, 5, 4), MATS.poisonDrop);
+      const m = new THREE.Mesh(GEO_POISON_DROP, MATS.poisonDrop);
       m.position.set(
         x + (Math.random() - 0.5) * 0.45,
         y + 0.35 + Math.random() * 0.35,
@@ -362,107 +422,211 @@ export function createFaunaSystem(ctx) {
     }
   }
 
-  function findSpawnPoint(minFromPlayer = 18) {
-    const half = world.WORLD_SIZE / 2 - 16;
-    for (let tries = 0; tries < 40; tries++) {
-      const x = (rng() - 0.5) * half * 2;
-      const z = (rng() - 0.5) * half * 2;
-      if (Math.hypot(x - state.x, z - state.z) < minFromPlayer) continue;
-      if (Math.hypot(x, z) < 14) continue;
-      if (getPondFactor(x, z) < 10.5) continue;
-      if (world.colliders.some((c) => Math.hypot(c.x - x, c.z - z) < 2.2)) continue;
-      return { x, z };
+  function countSpecies(type) {
+    let n = 0;
+    for (let i = 0; i < animals.length; i++) {
+      if (animals[i].animalType === type) n++;
     }
-    return { x: 26, z: -26 };
+    return n;
   }
 
-  function spawnAnimal(type, minFromPlayer = 18) {
-    const pt = findSpawnPoint(minFromPlayer);
+  function pickSpeciesForPoint(x, z, forcedType = null) {
+    if (forcedType && countSpecies(forcedType) < SPECIES_CAP[forcedType]) {
+      return forcedType;
+    }
+    const biome = getBiomeAt(x, z);
+    const weights = BIOME_FAUNA_WEIGHTS[biome.id] || BIOME_FAUNA_WEIGHTS.birch_grove;
+    const nearStart = Math.hypot(x, z) < 26;
+
+    const candidates = [];
+    let totalW = 0;
+    for (const [type, w] of weights) {
+      if (countSpecies(type) >= SPECIES_CAP[type]) continue;
+      if (nearStart && ANIMAL_SPECS[type].hostile) continue;
+      candidates.push([type, w]);
+      totalW += w;
+    }
+
+    if (!candidates.length) return null;
+    let r = rng() * totalW;
+    for (const [type, w] of candidates) {
+      r -= w;
+      if (r <= 0) return type;
+    }
+    return candidates[candidates.length - 1][0];
+  }
+
+  function findSpawnPointAroundPlayer(minR = 26, maxR = 72, avoidFire = false) {
+    const limit = world.WORLD_SIZE / 2 - 14;
+    for (let tries = 0; tries < 36; tries++) {
+      const ang = rng() * Math.PI * 2;
+      const dist = minR + rng() * (maxR - minR);
+      const x = state.x + Math.cos(ang) * dist;
+      const z = state.z + Math.sin(ang) * dist;
+
+      if (Math.abs(x) > limit || Math.abs(z) > limit) continue;
+      if (Math.hypot(x, z) < 14) continue;
+      if (getPondFactor(x, z) < 10.4) continue;
+      if (getHeightAt(x, z) < WATER_LEVEL + 0.1) continue;
+      if (avoidFire && world.campfires.some((f) => f.fuel > 0 && Math.hypot(f.x - x, f.z - z) < 11)) {
+        continue;
+      }
+      if (world.colliders.some((c) => Math.hypot(c.x - x, c.z - z) < 2.2)) continue;
+      if (animals.some((a) => Math.hypot(a.x - x, a.z - z) < 8)) continue;
+      return { x, z };
+    }
+    return null;
+  }
+
+  function recycleAnimal(a) {
+    const idx = animals.indexOf(a);
+    if (idx !== -1) animals.splice(idx, 1);
+    world.removeInteractable(a);
+    if (a.mesh.userData.hpBar) a.mesh.userData.hpBar.group.visible = false;
+    const pool = meshPool[a.animalType];
+    if (pool && pool.length < 6) pool.push(a);
+  }
+
+  function spawnAnimal(forcedType = null, minR = 26, maxR = 72) {
+    const pt = findSpawnPointAroundPlayer(
+      minR,
+      maxR,
+      forcedType ? ANIMAL_SPECS[forcedType].hostile : false
+    );
+    if (!pt) return null;
+
+    const type = pickSpeciesForPoint(pt.x, pt.z, forcedType);
+    if (!type) return null;
+
     const spec = ANIMAL_SPECS[type];
-    const mesh = createAnimalMesh(type);
     const y = getHeightAt(pt.x, pt.z);
-    mesh.position.set(pt.x, y, pt.z);
-
     const angle = rng() * Math.PI * 2;
-    mesh.rotation.y = angle;
 
-    const data = {
-      id: `animal_${type}_${Date.now()}_${Math.floor(rng() * 10000)}`,
-      kind: 'animal',
-      animalType: type,
-      name: spec.name,
-      hostile: spec.hostile,
-      mesh,
-      x: pt.x,
-      z: pt.z,
-      homeX: pt.x,
-      homeZ: pt.z,
-      rotY: angle,
-      hp: spec.hp,
-      maxHp: spec.hp,
-      radius: spec.hitRadius,
-      phase: rng() * Math.PI * 2,
-      wanderAngle: angle,
-      wanderTimer: 2 + rng() * 4,
-      attackCooldown: 0,
-      fleeTimer: 0,
-      aggroTimer: 0,
-      warned: false,
-      poisonTimer: 0,
-      poisonDps: 0,
-      poisonPuffCd: 0,
-    };
+    let data = meshPool[type].pop();
+    if (data) {
+      data.x = pt.x;
+      data.z = pt.z;
+      data.homeX = pt.x;
+      data.homeZ = pt.z;
+      data.rotY = angle;
+      data.hp = spec.hp;
+      data.maxHp = spec.hp;
+      data.phase = rng() * Math.PI * 2;
+      data.wanderAngle = angle;
+      data.wanderTimer = 2 + rng() * 4;
+      data.attackCooldown = 0;
+      data.fleeTimer = 0;
+      data.aggroTimer = 0;
+      data.warned = false;
+      data.poisonTimer = 0;
+      data.poisonDps = 0;
+      data.poisonPuffCd = 0;
+      data.mesh.position.set(pt.x, y, pt.z);
+      data.mesh.rotation.y = angle;
+      data.mesh.visible = true;
+    } else {
+      const mesh = createAnimalMesh(type);
+      mesh.position.set(pt.x, y, pt.z);
+      mesh.rotation.y = angle;
 
-    mesh.userData.interactable = data;
-    scene.add(mesh);
+      data = {
+        id: `animal_${type}_${Date.now()}_${Math.floor(rng() * 10000)}`,
+        kind: 'animal',
+        animalType: type,
+        name: spec.name,
+        hostile: spec.hostile,
+        mesh,
+        x: pt.x,
+        z: pt.z,
+        homeX: pt.x,
+        homeZ: pt.z,
+        rotY: angle,
+        hp: spec.hp,
+        maxHp: spec.hp,
+        radius: spec.hitRadius,
+        phase: rng() * Math.PI * 2,
+        wanderAngle: angle,
+        wanderTimer: 2 + rng() * 4,
+        attackCooldown: 0,
+        fleeTimer: 0,
+        aggroTimer: 0,
+        warned: false,
+        poisonTimer: 0,
+        poisonDps: 0,
+        poisonPuffCd: 0,
+      };
+      mesh.userData.interactable = data;
+      if (assetLoader) swapAnimalToGlb(data);
+    }
+
+    scene.add(data.mesh);
     world.interactables.push(data);
     animals.push(data);
-    if (assetLoader) swapAnimalToGlb(data);
     return data;
   }
 
   function populate() {
-    const counts = { hare: 6, deer: 5, boar: 4, wolf: 4 };
-    for (const [type, count] of Object.entries(counts)) {
-      for (let i = 0; i < count; i++) {
-        spawnAnimal(type, type === 'hare' ? 14 : 22);
+    for (let i = 0; i < TARGET_ACTIVE_ANIMALS; i++) {
+      spawnAnimal(null, 18, 68);
+    }
+  }
+
+  function updateEcology() {
+    for (let i = animals.length - 1; i >= 0; i--) {
+      const a = animals[i];
+      if (a.poisonTimer > 0 || a.aggroTimer > 0) continue;
+      const dist = Math.hypot(a.x - state.x, a.z - state.z);
+      if (dist > DESPAWN_DIST) {
+        recycleAnimal(a);
       }
+    }
+
+    const missing = TARGET_ACTIVE_ANIMALS - (animals.length + respawnQueue.length);
+    const toSpawn = Math.min(2, missing);
+    for (let i = 0; i < toSpawn; i++) {
+      spawnAnimal(null, 32, 76);
     }
   }
 
   function killAnimal(a, dropOnGround = false) {
-    const idx = animals.indexOf(a);
-    if (idx === -1) return;
-    animals.splice(idx, 1);
+    if (!animals.includes(a)) return;
 
     const spec = ANIMAL_SPECS[a.animalType];
     const ax = a.x;
     const az = a.z;
     const ay = getHeightAt(ax, az);
 
-    world.removeInteractable(a);
+    recycleAnimal(a);
     playerAnim.spawnBurst(ax, ay + 0.45, az, 'dirt');
 
     if (dropOnGround) {
       world.createPickup(ax, az, { itemType: 'resource', itemName: 'Сырое мясо', qty: spec.meat });
-      showToast(`Добыча: ${spec.name} повержен! Подбери Сырое мясо × ${spec.meat}`);
+      world.createPickup(ax + 0.45, az + 0.15, { itemType: 'resource', itemName: 'Сырая шкура', qty: spec.hide });
+      world.createPickup(ax - 0.35, az + 0.35, { itemType: 'resource', itemName: 'Кость', qty: spec.bones });
+      showToast(`${spec.name} повержен! Подбери мясо ×${spec.meat}, шкуру ×${spec.hide} и кость ×${spec.bones}`);
     } else {
       addItem('Сырое мясо', spec.meat);
-      showToast(`${spec.name} повержен! Получено: Сырое мясо × ${spec.meat}`);
+      addItem('Сырая шкура', spec.hide);
+      addItem('Кость', spec.bones);
+      showToast(`${spec.name} повержен! Мясо ×${spec.meat}, Шкура ×${spec.hide}, Кость ×${spec.bones}`);
     }
 
     gainSkill('fitness', 0.55);
-    respawnQueue.push({ type: a.animalType, timer: 160 + rng() * 100 });
+    respawnQueue.push({ timer: 120 + rng() * 90 });
   }
 
-function captureAnimal(a) {
-    const idx = animals.indexOf(a);
-    if (idx === -1) return null;
-    animals.splice(idx, 1);
+  function captureAnimal(a) {
+    if (!animals.includes(a)) return null;
     const spec = ANIMAL_SPECS[a.animalType];
-    world.removeInteractable(a);
-    respawnQueue.push({ type: a.animalType, timer: 160 + rng() * 100 });
-    return { name: spec.name, meat: spec.meat, animalType: a.animalType };
+    recycleAnimal(a);
+    respawnQueue.push({ timer: 120 + rng() * 90 });
+    return {
+      name: spec.name,
+      meat: spec.meat,
+      hide: spec.hide,
+      bones: spec.bones,
+      animalType: a.animalType,
+    };
   }
 
   function damageAnimal(a, dmg, { poisoned = false, poisonDps = 6.5, poisonSec = 8, fromRanged = false } = {}) {
@@ -690,7 +854,7 @@ function captureAnimal(a) {
     const limit = world.WORLD_SIZE / 2 - 8;
     const nx = THREE.MathUtils.clamp(a.x + Math.sin(angle) * speed * dt, -limit, limit);
     const nz = THREE.MathUtils.clamp(a.z + Math.cos(angle) * speed * dt, -limit, limit);
-    if (getPondFactor(nx, nz) > 8.6) {
+    if (getPondFactor(nx, nz) > 8.6 && getHeightAt(nx, nz) > WATER_LEVEL + 0.05) {
       a.x = nx;
       a.z = nz;
       return true;
@@ -702,14 +866,18 @@ function captureAnimal(a) {
     if (meleeCooldown > 0) meleeCooldown = Math.max(0, meleeCooldown - dt);
     updatePoisonPuffs(dt);
 
-    // Респаун добычи вдали от игрока
     for (let i = respawnQueue.length - 1; i >= 0; i--) {
       respawnQueue[i].timer -= dt;
       if (respawnQueue[i].timer <= 0) {
-        const type = respawnQueue[i].type;
         respawnQueue.splice(i, 1);
-        spawnAnimal(type, 34);
+        spawnAnimal(null, 36, 76);
       }
+    }
+
+    ecologyTimer -= dt;
+    if (ecologyTimer <= 0) {
+      ecologyTimer = 1.4;
+      updateEcology();
     }
 
     const playerSafe = isClimbing() || isSleeping();
@@ -721,7 +889,6 @@ function captureAnimal(a) {
       const a = animals[i];
       const spec = ANIMAL_SPECS[a.animalType];
 
-      // 1. Периодический урон от яда
       if (a.poisonTimer > 0) {
         a.poisonTimer = Math.max(0, a.poisonTimer - dt);
         a.hp -= a.poisonDps * dt;
@@ -744,13 +911,11 @@ function captureAnimal(a) {
       const dzP = state.z - a.z;
       const distP = Math.hypot(dxP, dzP);
 
-      // Пропускаем далёких животных ради 60 FPS
-      if (distP > 48 && a.poisonTimer <= 0) continue;
+      if (distP > 54 && a.poisonTimer <= 0) continue;
 
       let speed = spec.walkSpeed;
       let targetAngle = a.wanderAngle;
 
-      // Проверка ближайшего горящего костра (хищники его избегают)
       const nearFire = a.hostile
         ? world.campfires.find((f) => f.fuel > 0 && Math.hypot(f.x - a.x, f.z - a.z) < 6.0)
         : null;
@@ -761,7 +926,6 @@ function captureAnimal(a) {
       } else if (a.hostile) {
         const detect = a.animalType === 'wolf' && isNight ? spec.detectDist * 1.35 : spec.detectDist;
         if (!playerSafe && litTorch && distP < 7.5) {
-          // Боится горящего факела
           targetAngle = Math.atan2(-dxP, -dzP);
           speed = spec.runSpeed * 0.9;
           if (!a.warned) {
@@ -781,10 +945,13 @@ function captureAnimal(a) {
           }
           if (distP <= spec.attackDist && a.attackCooldown <= 0) {
             a.attackCooldown = 1.65;
-            damagePlayer(spec.damage, `${a.name} атаковал тебя! (−${spec.damage} здоровья)`);
+            const trauma =
+              a.animalType === 'wolf'
+                ? { bleed: 32, injury: 12, reason: 'Волк разорвал кожу — началось кровотечение!' }
+                : { bleed: 18, injury: 28, reason: 'Удар кабана оставил ушиб и рваную рану!' };
+            damagePlayer(spec.damage, `${a.name} атаковал тебя! (−${spec.damage} здоровья)`, 0, trauma);
           }
         } else if (isClimbing() && distP < 8) {
-          // Игрок на дереве — зверь кружит вокруг, не доставая
           targetAngle = Math.atan2(dxP, dzP) + Math.PI / 2;
           speed = spec.walkSpeed * 1.1;
         } else {
@@ -794,12 +961,11 @@ function captureAnimal(a) {
             a.wanderTimer = 2.5 + rng() * 3.5;
             const distHome = Math.hypot(a.x - a.homeX, a.z - a.homeZ);
             a.wanderAngle =
-              distHome > 14 ? Math.atan2(a.homeX - a.x, a.homeZ - a.z) : rng() * Math.PI * 2;
+              distHome > 16 ? Math.atan2(a.homeX - a.x, a.homeZ - a.z) : rng() * Math.PI * 2;
           }
           targetAngle = a.wanderAngle;
         }
       } else {
-        // Мирная добыча (заяц / олень)
         const spookDist = state.sprinting ? spec.detectDist * 1.25 : spec.detectDist;
         if ((!playerSafe && distP < spookDist) || a.fleeTimer > 0) {
           targetAngle = Math.atan2(-dxP, -dzP);
@@ -810,7 +976,7 @@ function captureAnimal(a) {
             a.wanderTimer = 2.0 + rng() * 4.0;
             const distHome = Math.hypot(a.x - a.homeX, a.z - a.homeZ);
             a.wanderAngle =
-              distHome > 16 ? Math.atan2(a.homeX - a.x, a.homeZ - a.z) : rng() * Math.PI * 2;
+              distHome > 18 ? Math.atan2(a.homeX - a.x, a.homeZ - a.z) : rng() * Math.PI * 2;
           }
           targetAngle = a.wanderAngle;
         }
@@ -824,7 +990,6 @@ function captureAnimal(a) {
       a.mesh.position.set(a.x, y, a.z);
       a.mesh.rotation.y = a.rotY;
 
-      // Анимация бега/шага (скелетная для .glb или процедурная для фоллбэка)
       if (a.glbMixer) {
         const isFast = speed > spec.walkSpeed + 0.9;
         const target = isFast ? a.glbActions.run : a.glbActions.walk;
@@ -846,7 +1011,6 @@ function captureAnimal(a) {
         }
       }
 
-      // Полоска HP над раненым/отравленным зверем
       const hpBar = a.mesh.userData.hpBar;
       if (hpBar) {
         const showBar = a.hp < a.maxHp || a.poisonTimer > 0;
@@ -861,7 +1025,6 @@ function captureAnimal(a) {
       }
     }
 
-    // Контекстная кнопка ближнего боя «Удар»
     if (btnAttack) {
       if (playerSafe) {
         btnAttack.classList.add('hidden');
