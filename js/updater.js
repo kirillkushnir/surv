@@ -1,0 +1,125 @@
+// === OTA-ОБНОВЛЕНИЯ ВНУТРИ ПРИЛОЖЕНИЯ (Capacitor 6 + GitHub Releases) ===
+
+const REPO = 'kirillkushnir/surv';
+const RELEASE_API = `https://api.github.com/repos/${REPO}/releases/latest`;
+
+function getNativeUpdater() {
+  return window.Capacitor?.Plugins?.CapacitorUpdater || null;
+}
+
+export function isOtaSupported() {
+  return Boolean(getNativeUpdater());
+}
+
+function normalizeVer(v) {
+  return String(v || '0.0.0').trim().replace(/^v/i, '');
+}
+
+export function isNewerVersion(remote, current) {
+  const r = normalizeVer(remote).split('.').map((n) => parseInt(n, 10) || 0);
+  const c = normalizeVer(current).split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(r.length, c.length);
+  for (let i = 0; i < len; i++) {
+    const a = r[i] || 0;
+    const b = c[i] || 0;
+    if (a > b) return true;
+    if (a < b) return false;
+  }
+  return false;
+}
+
+/**
+ * Обязательно вызывается при старте игры: подтверждает, что текущий бандл
+ * загрузился без ошибок (иначе плагин откатит игру на прошлую рабочую версию).
+ */
+export async function confirmAppReady() {
+  const updater = getNativeUpdater();
+  if (!updater) return;
+  try {
+    await updater.notifyAppReady();
+  } catch (err) {
+    console.warn('[WILD OTA] notifyAppReady warning:', err);
+  }
+}
+
+/**
+ * Проверяет последний релиз на GitHub и находит ссылки на OTA-бандл (.zip) и APK.
+ */
+export async function checkForUpdate(currentVersion) {
+  const res = await fetch(RELEASE_API, {
+    cache: 'no-store',
+    headers: { Accept: 'application/vnd.github+json' },
+  });
+  if (!res.ok) {
+    throw new Error(`GitHub API ${res.status}`);
+  }
+  const rel = await res.json();
+  const latestTag = rel.tag_name || '';
+  const latestVersion = normalizeVer(latestTag);
+  const assets = Array.isArray(rel.assets) ? rel.assets : [];
+
+  const zipAsset = assets.find((a) => /\.zip$/i.test(a.name));
+  const apkAsset = assets.find((a) => /\.apk$/i.test(a.name));
+
+  return {
+    hasUpdate: isNewerVersion(latestVersion, currentVersion),
+    latestTag: latestTag || `v${latestVersion}`,
+    latestVersion,
+    bundleUrl: zipAsset ? zipAsset.browser_download_url : null,
+    bundleSizeMb: zipAsset ? (zipAsset.size / (1024 * 1024)).toFixed(1) : null,
+    apkUrl: apkAsset ? apkAsset.browser_download_url : rel.html_url || null,
+    releaseUrl: rel.html_url || `https://github.com/${REPO}/releases/latest`,
+  };
+}
+
+/**
+ * Скачивает ZIP-бандл с прогрессом 0..100%, применяет его и перезапускает игру
+ * уже в новой версии.
+ */
+export async function installOtaUpdate({ url, version, onProgress, onStatus }) {
+  const updater = getNativeUpdater();
+  if (!updater) {
+    throw new Error('OTA-плагин недоступен в этой сборке');
+  }
+  if (!url) {
+    throw new Error('В релизе нет ZIP-архива обновления');
+  }
+
+  let progressHandle = null;
+  const cleanVer = normalizeVer(version);
+
+  try {
+    if (onStatus) onStatus('Подключение к серверу…');
+    if (onProgress) onProgress(0);
+
+    if (typeof updater.addListener === 'function') {
+      progressHandle = await updater.addListener('download', (info) => {
+        const pct = Math.max(0, Math.min(100, Math.round(info?.percent ?? 0)));
+        if (onProgress) onProgress(pct);
+        if (onStatus) {
+          onStatus(pct < 100 ? `Загрузка файлов: ${pct}%` : 'Распаковка обновления…');
+        }
+      });
+    }
+
+    const bundle = await updater.download({
+      url,
+      version: cleanVer,
+    });
+
+    if (onProgress) onProgress(100);
+    if (onStatus) onStatus('Установка и перезапуск…');
+
+    // Заменяет текущую папку www на скачанную и перезагружает WebView в новую версию
+    await updater.set({ id: bundle.id });
+    return true;
+  } finally {
+    if (progressHandle && typeof progressHandle.remove === 'function') {
+      try {
+        await progressHandle.remove();
+      } catch {
+        // Игнорируем ошибку отписки
+      }
+    }
+  }
+}

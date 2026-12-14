@@ -1,15 +1,14 @@
-name: Build Android APK
+name: Build Android APK & OTA Bundle
 
 on:
   push:
-    branches: [ main, master ]
     tags: [ 'v*' ]
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Версия приложения (например, 1.3.2)'
+        description: 'Версия приложения (например, 1.5.1)'
         required: false
-        default: '1.3.2'
+        default: '1.5.1'
 
 permissions:
   contents: write
@@ -33,17 +32,25 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Собрать веб-папку www
+      - name: Собрать веб-папку www и OTA-архив
+        env:
+          VER_NAME: ${{ github.event.inputs.version_name || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '1.5.1' }}
         run: |
+          CLEAN_VER="${VER_NAME#v}"
+          echo "APK_VER=$CLEAN_VER" >> $GITHUB_ENV
+
           mkdir -p www
           cp index.html style.css www/
           cp -r js www/
           if [ -d assets ]; then cp -r assets www/; fi
 
-      - name: Инициализировать Capacitor 6 для Android
+          # Упаковываем содержимое www/ в ZIP (index.html строго в корне архива)
+          (cd www && zip -r -q ../WILD-bundle-v${CLEAN_VER}.zip .)
+
+      - name: Инициализировать Capacitor 6 и OTA-плагин для Android
         run: |
           npm init -y
-          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capgo/capacitor-updater@lts-v6
           cat << 'EOF' > capacitor.config.json
           {
             "appId": "com.wild.survival",
@@ -51,6 +58,14 @@ jobs:
             "webDir": "www",
             "android": {
               "backgroundColor": "#18201b"
+            },
+            "plugins": {
+              "CapacitorUpdater": {
+                "autoUpdate": false,
+                "appReadyTimeout": 15000,
+                "autoDeletePrevious": true,
+                "autoDeleteFailed": true
+              }
             }
           }
           EOF
@@ -59,19 +74,16 @@ jobs:
 
       - name: Включить альбомный режим и прописать версию APK
         env:
-          VER_NAME: ${{ github.event.inputs.version_name || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '1.3.2' }}
           VER_CODE: ${{ github.run_number }}
         run: |
-          CLEAN_VER="${VER_NAME#v}"
           FINAL_CODE=$((VER_CODE + 10))
-          echo "APK_VER=$CLEAN_VER" >> $GITHUB_ENV
 
           # Фиксируем горизонтальную ориентацию (sensorLandscape)
           sed -i 's/android:name=".MainActivity"/android:name=".MainActivity"\n            android:screenOrientation="sensorLandscape"/' android/app/src/main/AndroidManifest.xml
 
-          # Поднимаем versionCode и versionName, чтобы Android разрешал обновление поверх старого APK
+          # Поднимаем versionCode и versionName
           sed -i "s/versionCode [0-9]*/versionCode $FINAL_CODE/" android/app/build.gradle
-          sed -i "s/versionName \".*\"/versionName \"$CLEAN_VER\"/" android/app/build.gradle
+          sed -i "s/versionName \".*\"/versionName \"${APK_VER}\"/" android/app/build.gradle
 
       - name: Собрать подписанный Release APK (или Debug, если ключ ещё не задан)
         env:
@@ -111,14 +123,18 @@ jobs:
             cp app/build/outputs/apk/debug/app-debug.apk ../WILD-v${APK_VER}.apk
           fi
 
-      - name: Выгрузить готовый APK в артефакты
+      - name: Выгрузить готовые файлы в артефакты
         uses: actions/upload-artifact@v4
         with:
-          name: WILD-v${{ env.APK_VER }}-android-apk
-          path: WILD-v${{ env.APK_VER }}.apk
+          name: WILD-v${{ env.APK_VER }}-android
+          path: |
+            WILD-v${{ env.APK_VER }}.apk
+            WILD-bundle-v${{ env.APK_VER }}.zip
 
       - name: Опубликовать GitHub Release (при пуше тега v*)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: WILD-v${{ env.APK_VER }}.apk
+          files: |
+            WILD-v${{ env.APK_VER }}.apk
+            WILD-bundle-v${{ env.APK_VER }}.zip
