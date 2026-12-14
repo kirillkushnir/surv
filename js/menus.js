@@ -5,7 +5,7 @@ import {
   installOtaUpdate,
 } from './updater.js';
 
-const APP_VERSION = '1.5.1';
+const APP_VERSION = '1.6.0';
 
 function injectUpdaterStyles() {
   if (document.getElementById('wild-ota-styles')) return;
