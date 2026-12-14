@@ -36,7 +36,6 @@ const MATS = {
   hitbox: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
 };
 
-// Общие геометрии — ноль утечек GPU при динамическом спавне/выгрузке на карте 640×640
 const GEO_SEG = new THREE.SphereGeometry(0.08, 6, 5);
 const GEO_EGG = new THREE.SphereGeometry(0.075, 7, 6);
 const GEO_NEST_BOWL = new THREE.CylinderGeometry(0.28, 0.18, 0.14, 8);
@@ -46,7 +45,6 @@ const GEO_MOUND = new THREE.CylinderGeometry(0.55, 0.85, 0.26, 8);
 const GEO_HOLE = new THREE.CircleGeometry(0.32, 8);
 const GEO_NEST_STONE = new THREE.DodecahedronGeometry(0.16, 0);
 
-// Сколько змеиных гнёзд держать вокруг игрока в зависимости от биома
 const BIOME_SNAKE_TARGET = {
   swamp: 7,
   rocky_hills: 7,
@@ -55,7 +53,6 @@ const BIOME_SNAKE_TARGET = {
   birch_grove: 4,
 };
 
-// Вероятность принять точку спавна гнезда в конкретном биоме
 const BIOME_SNAKE_ACCEPT = {
   swamp: 1.0,
   rocky_hills: 0.95,
@@ -86,7 +83,7 @@ export function createWildlifeSystem(ctx) {
 
   const rng = createRng(202685);
   const birdNests = [];
-  const nestStateByTreeId = new Map(); // treeId -> { eggs, maxEggs, respawnTimer, activeNest }
+  const nestStateByTreeId = new Map();
 
   const snakes = [];
   const snakeNests = [];
@@ -99,7 +96,7 @@ export function createWildlifeSystem(ctx) {
     return `${Math.floor(x / 16)},${Math.floor(z / 16)}`;
   }
 
-  // === 1. ПТИЧЬИ ГНЁЗДА НА ДЕРЕВЬЯХ (ДЕТЕРМИНИРОВАННО ДЛЯ ВСЕХ ЧАНКОВ) ===
+  // === 1. ПТИЧЬИ ГНЁЗДА НА ДЕРЕВЬЯХ ===
   function attachNestToTree(tree) {
     tree._nestChecked = true;
     const h = hashString01(tree.id || `${Math.round(tree.x)}_${Math.round(tree.z)}`);
@@ -155,7 +152,6 @@ export function createWildlifeSystem(ctx) {
   }
 
   function syncBirdNestsWithLoadedChunks() {
-    // Очищаем ссылки на деревья из выгруженных чанков
     for (let i = birdNests.length - 1; i >= 0; i--) {
       const n = birdNests[i];
       if (!n.tree.mesh || !n.tree.mesh.parent) {
@@ -164,7 +160,6 @@ export function createWildlifeSystem(ctx) {
       }
     }
 
-    // Вешаем гнёзда на вновь подгруженные деревья
     for (let i = 0; i < world.interactables.length; i++) {
       const obj = world.interactables[i];
       if (obj.kind === 'tree' && !obj._nestChecked) {
@@ -181,7 +176,7 @@ export function createWildlifeSystem(ctx) {
     }
     const taken = nest.eggs;
     nest.eggs = 0;
-    nest.stateRef.respawnTimer = 1800; // ~30 реальных минут (или 1-2 игровых дня)
+    nest.stateRef.respawnTimer = 1800;
     for (const m of nest.eggMeshes) m.visible = false;
 
     playerAnim.play('gather');
@@ -190,7 +185,7 @@ export function createWildlifeSystem(ctx) {
     showToast(`Из гнезда собрано: Птичье яйцо × ${taken} (можно выпить сырым или пожарить на костре)`);
   }
 
-  // === 2. ЗМЕИ И ЗМЕИНЫЕ ГНЁЗДА (СКОЛЬЗЯЩИЙ РАДИУС + БИОМЫ) ===
+  // === 2. ЗМЕИ И ЗМЕИНЫЕ ГНЁЗДА (РЕАЛИСТИЧНАЯ ЗАЩИТА БЕЗ СЛУЧАЙНОЙ АГРЕССИИ) ===
   function createSnakeMesh() {
     const group = new THREE.Group();
     const segs = [];
@@ -248,7 +243,10 @@ export function createWildlifeSystem(ctx) {
       hp: 30,
       maxHp: 30,
       biteCooldown: 0,
+      provokedTimer: 0,
+      fleeTimer: 0,
       warned: false,
+      nestWarned: false,
       phase: rng() * Math.PI * 2,
       wanderAngle: angle,
       wanderTimer: 2 + rng() * 3,
@@ -319,7 +317,7 @@ export function createWildlifeSystem(ctx) {
     world.removeInteractable(nest);
   }
 
-  function trySpawnSnakeNestAroundPlayer(minR = 26, maxR = 74) {
+  function trySpawnSnakeNestAroundPlayer(minR = 28, maxR = 76) {
     const limit = world.WORLD_SIZE / 2 - 16;
     for (let tries = 0; tries < 28; tries++) {
       const ang = rng() * Math.PI * 2;
@@ -328,7 +326,8 @@ export function createWildlifeSystem(ctx) {
       const z = state.z + Math.sin(ang) * dist;
 
       if (Math.abs(x) > limit || Math.abs(z) > limit) continue;
-      if (Math.hypot(x, z) < 16) continue;
+      // Держим стартовую поляну чистой от змеиных гнёзд
+      if (Math.hypot(x, z) < 28) continue;
       if (getPondFactor(x, z) < 10.4) continue;
       if (getHeightAt(x, z) < WATER_LEVEL + 0.12) continue;
       if (lootedNestCells.has(cellKey16(x, z))) continue;
@@ -347,7 +346,6 @@ export function createWildlifeSystem(ctx) {
   }
 
   function updateSnakeEcology() {
-    // 1. Выгружаем гнёзда, оставшиеся далеко позади
     for (let i = snakeNests.length - 1; i >= 0; i--) {
       const n = snakeNests[i];
       const distNest = Math.hypot(n.x - state.x, n.z - state.z);
@@ -357,7 +355,6 @@ export function createWildlifeSystem(ctx) {
       }
     }
 
-    // 2. Доспавниваем гнёзда в радиусе вокруг игрока по текущему биому
     const curBiome = getBiomeAt(state.x, state.z);
     const target = BIOME_SNAKE_TARGET[curBiome.id] ?? 5;
     if (snakeNests.length < target) {
@@ -367,7 +364,7 @@ export function createWildlifeSystem(ctx) {
 
   function populateSnakes() {
     for (let i = 0; i < 4; i++) {
-      trySpawnSnakeNestAroundPlayer(20, 68);
+      trySpawnSnakeNestAroundPlayer(30, 72);
     }
   }
 
@@ -402,7 +399,9 @@ export function createWildlifeSystem(ctx) {
     if (snake.hp <= 0) {
       killSnake(snake, false);
     } else {
-      showToast(`Гадюка ранена (${Math.ceil(snake.hp)} HP) — добей её!`);
+      snake.provokedTimer = 12;
+      snake.fleeTimer = 0;
+      showToast(`Гадюка ранена (${Math.ceil(snake.hp)} HP) — она защищается!`);
     }
   }
 
@@ -424,6 +423,7 @@ export function createWildlifeSystem(ctx) {
           damageTool(spear, 1);
           snake.hp -= 35;
           if (snake.hp <= 0) killSnake(snake, false);
+          else snake.provokedTimer = 12;
         },
       });
     }
@@ -439,6 +439,7 @@ export function createWildlifeSystem(ctx) {
           damageTool(axe, 1);
           snake.hp -= 30;
           if (snake.hp <= 0) killSnake(snake, false);
+          else snake.provokedTimer = 12;
         },
       });
     }
@@ -456,6 +457,7 @@ export function createWildlifeSystem(ctx) {
           if (snake.hp <= 0) {
             killSnake(snake, false);
           } else {
+            snake.provokedTimer = 12;
             showToast('Гадюка ранена — добей её!');
             if (Math.random() < 0.35) {
               damagePlayer(10, 'Гадюка успела ужалить в ответ!', 10);
@@ -472,6 +474,7 @@ export function createWildlifeSystem(ctx) {
       run: () => {
         playerAnim.play('chop');
         if (Math.random() < 0.6) {
+          snake.provokedTimer = 10;
           damagePlayer(16, 'Гадюка ужалила тебя в ногу! Нужен нож, топор, копьё или лук', 14);
         } else {
           killSnake(snake, false);
@@ -481,7 +484,7 @@ export function createWildlifeSystem(ctx) {
 
     openActionMenu(
       snake.name,
-      'Ядовитая змея — держи дистанцию или отпугни горящим факелом',
+      'Не нападает первой, если не наступать на неё и не трогать её гнездо',
       actions
     );
   }
@@ -491,7 +494,7 @@ export function createWildlifeSystem(ctx) {
     openActionMenu(
       nest.name,
       guardianAlive
-        ? 'Осторожно: рядом кружит хозяйка гнезда!'
+        ? 'Осторожно: хозяйка гнезда защищает кладку!'
         : nest.looted
           ? 'Гнездо пустое'
           : 'Внутри могут быть ядовитые железы или украденные яйца',
@@ -503,9 +506,13 @@ export function createWildlifeSystem(ctx) {
           run: () => {
             if (nest.looted) return showToast('В этом гнезде больше ничего нет');
             playerAnim.play('gather');
-            if (guardianAlive && Math.random() < 0.72) {
-              damagePlayer(18, 'Из гнезда выскочила гадюка и ужалила тебя!', 15);
-              return;
+            if (guardianAlive) {
+              nest.guardian.provokedTimer = 16;
+              nest.guardian.fleeTimer = 0;
+              if (Math.random() < 0.72) {
+                damagePlayer(18, 'Гадюка бросилась защищать своё гнездо и ужалила тебя!', 15);
+                return;
+              }
             }
             nest.looted = true;
             lootedNestCells.add(cellKey16(nest.x, nest.z));
@@ -534,14 +541,12 @@ export function createWildlifeSystem(ctx) {
   }
 
   function update(dt, now) {
-    // 1. Синхронизация птичьих гнёзд с подгруженными чанками
     nestScanTimer -= dt;
     if (nestScanTimer <= 0) {
       nestScanTimer = 0.45;
       syncBirdNestsWithLoadedChunks();
     }
 
-    // 2. Медленное восстановление яиц (идёт даже в выгруженных чанках)
     for (const st of nestStateByTreeId.values()) {
       if (st.eggs === 0 && st.respawnTimer > 0) {
         st.respawnTimer -= dt;
@@ -554,7 +559,6 @@ export function createWildlifeSystem(ctx) {
       }
     }
 
-    // 3. Скользящий спавн/выгрузка змеиных гнёзд
     snakeEcoTimer -= dt;
     if (snakeEcoTimer <= 0) {
       snakeEcoTimer = 1.6;
@@ -564,9 +568,10 @@ export function createWildlifeSystem(ctx) {
     const playerSafe = isClimbing() || isSleeping();
     const litTorch = getHandTorch ? getHandTorch(true) : null;
 
-    // 4. Поведение и анимация гадюк
     for (const s of snakes) {
       if (s.biteCooldown > 0) s.biteCooldown -= dt;
+      if (s.provokedTimer > 0) s.provokedTimer -= dt;
+      if (s.fleeTimer > 0) s.fleeTimer -= dt;
 
       const dxP = state.x - s.x;
       const dzP = state.z - s.z;
@@ -574,8 +579,15 @@ export function createWildlifeSystem(ctx) {
 
       if (distP > 38) continue;
 
-      let speed = 0.75;
+      let speed = 0.7;
       let targetAngle = s.wanderAngle;
+
+      const nestThreat =
+        !playerSafe &&
+        s.nestRef &&
+        !s.nestRef.looted &&
+        Math.hypot(state.x - s.nestRef.x, state.z - s.nestRef.z) < 2.2 &&
+        Math.hypot(s.x - s.nestRef.x, s.z - s.nestRef.z) < 9;
 
       if (!playerSafe && distP < 5.2 && litTorch) {
         targetAngle = Math.atan2(-dxP, -dzP);
@@ -584,19 +596,39 @@ export function createWildlifeSystem(ctx) {
           s.warned = true;
           showToast('Гадюка испугалась огня факела и уползает!');
         }
-      } else if (!playerSafe && distP < 4.6) {
+      } else if (s.fleeTimer > 0) {
+        targetAngle = Math.atan2(-dxP, -dzP);
+        speed = 1.9;
+      } else if (!playerSafe && distP < 1.25) {
+        // Игрок случайно задел / наступил на змею — мгновенный защитный укус и отскок
         targetAngle = Math.atan2(dxP, dzP);
-        speed = 2.35;
+        speed = 0.6;
+        if (s.biteCooldown <= 0) {
+          s.biteCooldown = 3.5;
+          damagePlayer(14, 'Ты задел лесную гадюку — она ужалила, защищаясь!', 12);
+          if (s.provokedTimer <= 0) s.fleeTimer = 4.5;
+        }
+      } else if (!playerSafe && (s.provokedTimer > 0 || nestThreat) && distP < 9.5) {
+        // Змея ранена или защищает своё гнездо
+        targetAngle = Math.atan2(dxP, dzP);
+        speed = 2.25;
+        if (nestThreat && !s.nestWarned) {
+          s.nestWarned = true;
+          showToast('Гадюка шипит и защищает своё гнездо — отойди!');
+        }
+      } else if (!playerSafe && distP < 4.4) {
+        // Обычная встреча: змея предупреждает шипением и уползает прочь, а не атакует
+        targetAngle = Math.atan2(-dxP, -dzP);
+        speed = 1.3;
         if (!s.warned) {
           s.warned = true;
-          showToast('Слышно шипение — рядом лесная гадюка!');
-        }
-        if (distP < 1.25 && s.biteCooldown <= 0) {
-          s.biteCooldown = 3.2;
-          damagePlayer(15, 'Укус гадюки! Ты отравлен ядом', 14);
+          showToast('Слышно шипение — рядом гадюка. Обойди её, чтобы не задеть');
         }
       } else {
-        if (distP > 7.5) s.warned = false;
+        if (distP > 7.5) {
+          s.warned = false;
+          s.nestWarned = false;
+        }
         s.wanderTimer -= dt;
         if (s.wanderTimer <= 0) {
           s.wanderTimer = 2.2 + rng() * 3.0;

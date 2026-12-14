@@ -3,6 +3,7 @@ import {
   WATER_LEVEL,
   getHeightAt,
   getPondFactor,
+  getNearestPondCenter,
   getBiomeAt,
 } from './world.js';
 import { pickAnimationClip } from './assetLoader.js';
@@ -27,8 +28,11 @@ const MATS = {
   tusk: new THREE.MeshStandardMaterial({ color: 0xe6dec8, roughness: 0.65 }),
   wolfFur: new THREE.MeshStandardMaterial({ color: 0x606569, roughness: 0.9 }),
   wolfLight: new THREE.MeshStandardMaterial({ color: 0x9ea3a6, roughness: 0.92 }),
+  alphaFur: new THREE.MeshStandardMaterial({ color: 0x2c3035, roughness: 0.88 }),
+  alphaMane: new THREE.MeshStandardMaterial({ color: 0x8c9299, roughness: 0.92 }),
   eyeDark: new THREE.MeshBasicMaterial({ color: 0x161717 }),
   eyePred: new THREE.MeshBasicMaterial({ color: 0xf2b538 }),
+  eyeAlpha: new THREE.MeshBasicMaterial({ color: 0xff5a36 }),
   hitbox: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
   hpBg: new THREE.MeshBasicMaterial({ color: 0x171a18, side: THREE.DoubleSide }),
   hpFill: new THREE.MeshBasicMaterial({ color: 0xd95248, side: THREE.DoubleSide }),
@@ -46,7 +50,7 @@ const ANIMAL_SPECS = {
     hostile: false,
     hp: 25,
     walkSpeed: 1.4,
-    runSpeed: 5.8,
+    runSpeed: 5.5,
     detectDist: 8.5,
     meat: 1,
     hide: 1,
@@ -60,7 +64,7 @@ const ANIMAL_SPECS = {
     hostile: false,
     hp: 65,
     walkSpeed: 1.6,
-    runSpeed: 5.5,
+    runSpeed: 5.3,
     detectDist: 11.5,
     meat: 3,
     hide: 2,
@@ -91,7 +95,7 @@ const ANIMAL_SPECS = {
     hp: 75,
     walkSpeed: 1.9,
     runSpeed: 5.1,
-    detectDist: 10.5,
+    detectDist: 10.2,
     attackDist: 1.5,
     damage: 18,
     meat: 2,
@@ -103,12 +107,24 @@ const ANIMAL_SPECS = {
   },
 };
 
+const ALPHA_OVERRIDES = {
+  name: 'Альфа-волк (вожак)',
+  hp: 115,
+  damage: 23,
+  runSpeed: 5.35,
+  detectDist: 12.0,
+  meat: 3,
+  hide: 3,
+  bones: 3,
+  barY: 1.72,
+};
+
 const BIOME_FAUNA_WEIGHTS = {
   birch_grove: [
-    ['hare', 0.42],
+    ['hare', 0.44],
     ['deer', 0.38],
-    ['boar', 0.14],
-    ['wolf', 0.06],
+    ['boar', 0.13],
+    ['wolf', 0.05],
   ],
   taiga: [
     ['wolf', 0.34],
@@ -136,9 +152,9 @@ const BIOME_FAUNA_WEIGHTS = {
   ],
 };
 
-const SPECIES_CAP = { hare: 5, deer: 5, boar: 4, wolf: 4 };
-const TARGET_ACTIVE_ANIMALS = 14;
-const DESPAWN_DIST = 96;
+const SPECIES_CAP = { hare: 5, deer: 5, boar: 4, wolf: 6 };
+const TARGET_ACTIVE_ANIMALS = 15;
+const DESPAWN_DIST = 98;
 
 function makeHpBar(y) {
   const g = new THREE.Group();
@@ -152,9 +168,10 @@ function makeHpBar(y) {
   return { group: g, fill };
 }
 
-function createAnimalMesh(type) {
+function createAnimalMesh(type, isAlpha = false) {
   const g = new THREE.Group();
   const legs = [];
+  let headPivot = null;
 
   if (type === 'hare') {
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.44), MATS.hareFur);
@@ -190,29 +207,33 @@ function createAnimalMesh(type) {
     body.castShadow = true;
     g.add(body);
 
+    headPivot = new THREE.Group();
+    headPivot.position.set(0, 1.08, 0.44);
+
     const neck = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.52, 0.28), MATS.deerFur);
-    neck.position.set(0, 1.24, 0.5);
+    neck.position.set(0, 0.16, 0.06);
     neck.rotation.x = 0.35;
     neck.castShadow = true;
-    g.add(neck);
+    headPivot.add(neck);
 
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.42), MATS.deerFur);
-    head.position.set(0, 1.48, 0.68);
+    head.position.set(0, 0.4, 0.24);
     head.castShadow = true;
-    g.add(head);
+    headPivot.add(head);
 
     for (const s of [-1, 1]) {
       const ant = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.03, 0.46, 5), MATS.antler);
-      ant.position.set(s * 0.14, 1.72, 0.56);
+      ant.position.set(s * 0.14, 0.64, 0.12);
       ant.rotation.z = -s * 0.45;
       ant.rotation.x = -0.2;
-      g.add(ant);
+      headPivot.add(ant);
 
       const branch = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.02, 0.24, 4), MATS.antler);
-      branch.position.set(s * 0.22, 1.82, 0.64);
+      branch.position.set(s * 0.22, 0.74, 0.2);
       branch.rotation.x = 0.65;
-      g.add(branch);
+      headPivot.add(branch);
     }
+    g.add(headPivot);
 
     const tail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.14), MATS.deerBelly);
     tail.position.set(0, 1.0, -0.62);
@@ -231,26 +252,30 @@ function createAnimalMesh(type) {
     body.castShadow = true;
     g.add(body);
 
+    headPivot = new THREE.Group();
+    headPivot.position.set(0, 0.56, 0.5);
+
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.38, 0.44), MATS.boarFur);
-    head.position.set(0, 0.56, 0.64);
+    head.position.set(0, 0, 0.14);
     head.castShadow = true;
-    g.add(head);
+    headPivot.add(head);
 
     const snout = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.16), MATS.boarFur);
-    snout.position.set(0, 0.48, 0.88);
-    g.add(snout);
+    snout.position.set(0, -0.08, 0.38);
+    headPivot.add(snout);
 
     for (const s of [-1, 1]) {
       const tusk = new THREE.Mesh(new THREE.ConeGeometry(0.035, 0.2, 4), MATS.tusk);
-      tusk.position.set(s * 0.14, 0.5, 0.86);
+      tusk.position.set(s * 0.14, -0.06, 0.36);
       tusk.rotation.x = 0.6;
       tusk.rotation.z = -s * 0.35;
-      g.add(tusk);
+      headPivot.add(tusk);
 
       const eye = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.04), MATS.eyePred);
-      eye.position.set(s * 0.18, 0.66, 0.78);
-      g.add(eye);
+      eye.position.set(s * 0.18, 0.1, 0.28);
+      headPivot.add(eye);
     }
+    g.add(headPivot);
 
     for (const [lx, lz] of [[-0.22, 0.32], [0.22, 0.32], [-0.22, -0.32], [0.22, -0.32]]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.36, 0.12), MATS.boarFur);
@@ -260,61 +285,78 @@ function createAnimalMesh(type) {
       legs.push(leg);
     }
   } else {
-    // Серый волк
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.42, 0.98), MATS.wolfFur);
+    const furMat = isAlpha ? MATS.alphaFur : MATS.wolfFur;
+    const chestMat = isAlpha ? MATS.alphaMane : MATS.wolfLight;
+    const eyeMat = isAlpha ? MATS.eyeAlpha : MATS.eyePred;
+
+    const visualRoot = new THREE.Group();
+    if (isAlpha) visualRoot.scale.setScalar(1.2);
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.42, 0.98), furMat);
     body.position.y = 0.64;
     body.castShadow = true;
-    g.add(body);
+    visualRoot.add(body);
 
-    const chest = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.32, 0.34), MATS.wolfLight);
-    chest.position.set(0, 0.58, 0.34);
-    g.add(chest);
+    const chest = new THREE.Mesh(
+      new THREE.BoxGeometry(isAlpha ? 0.52 : 0.42, isAlpha ? 0.42 : 0.32, isAlpha ? 0.42 : 0.34),
+      chestMat
+    );
+    chest.position.set(0, isAlpha ? 0.64 : 0.58, 0.34);
+    chest.castShadow = true;
+    visualRoot.add(chest);
 
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.38), MATS.wolfFur);
-    head.position.set(0, 0.84, 0.6);
+    headPivot = new THREE.Group();
+    headPivot.position.set(0, 0.78, 0.48);
+
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.38), furMat);
+    head.position.set(0, 0.06, 0.12);
     head.castShadow = true;
-    g.add(head);
+    headPivot.add(head);
 
-    const muzzle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.22), MATS.wolfLight);
-    muzzle.position.set(0, 0.78, 0.82);
-    g.add(muzzle);
+    const muzzle = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.14, 0.22), chestMat);
+    muzzle.position.set(0, 0, 0.34);
+    headPivot.add(muzzle);
 
     for (const s of [-1, 1]) {
-      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 4), MATS.wolfFur);
-      ear.position.set(s * 0.1, 1.02, 0.52);
-      g.add(ear);
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 4), furMat);
+      ear.position.set(s * 0.1, 0.24, 0.04);
+      headPivot.add(ear);
 
-      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.04, 0.04), MATS.eyePred);
-      eye.position.set(s * 0.1, 0.88, 0.78);
-      g.add(eye);
+      const eye = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 0.045), eyeMat);
+      eye.position.set(s * 0.1, 0.1, 0.3);
+      headPivot.add(eye);
     }
+    visualRoot.add(headPivot);
 
-    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, 0.44), MATS.wolfFur);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, 0.46), furMat);
     tail.position.set(0, 0.68, -0.66);
     tail.rotation.x = -0.45;
-    g.add(tail);
+    visualRoot.add(tail);
 
     for (const [lx, lz] of [[-0.16, 0.34], [0.16, 0.34], [-0.16, -0.34], [0.16, -0.34]]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.48, 0.1), MATS.wolfFur);
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.48, 0.1), furMat);
       leg.position.set(lx, 0.24, lz);
       leg.castShadow = true;
-      g.add(leg);
+      visualRoot.add(leg);
       legs.push(leg);
     }
+    g.add(visualRoot);
   }
 
   const spec = ANIMAL_SPECS[type];
+  const hitScale = isAlpha ? 1.2 : 1.0;
   const hit = new THREE.Mesh(
-    new THREE.CylinderGeometry(spec.hitRadius, spec.hitRadius, spec.hitHeight * 1.4, 7),
+    new THREE.CylinderGeometry(spec.hitRadius * hitScale, spec.hitRadius * hitScale, spec.hitHeight * 1.4 * hitScale, 7),
     MATS.hitbox
   );
-  hit.position.y = spec.hitHeight * 0.65;
+  hit.position.y = spec.hitHeight * 0.65 * hitScale;
   g.add(hit);
 
-  const hpBar = makeHpBar(spec.barY);
+  const hpBar = makeHpBar(isAlpha ? ALPHA_OVERRIDES.barY : spec.barY);
   g.add(hpBar.group);
 
   g.userData.legs = legs;
+  g.userData.headPivot = headPivot;
   g.userData.hpBar = hpBar;
   return g;
 }
@@ -341,16 +383,32 @@ export function createFaunaSystem(ctx) {
     btnAttack,
     getSnakes,
     onHitSnake,
+    tracking = null,
   } = ctx;
 
   const rng = createRng(202690);
   const animals = [];
-  const meshPool = { hare: [], deer: [], boar: [], wolf: [] };
+  const meshPool = { hare: [], deer: [], boar: [], wolf: [], alpha_wolf: [] };
   const respawnQueue = [];
   const poisonPuffs = [];
   let meleeCooldown = 0;
   let ecologyTimer = 1.0;
+  let predatorGraceTimer = 0; // передышка после боя с хищником
+  let packSeq = 1;
   let assetLoader = null;
+  let prevPlayerX = state.x;
+  let prevPlayerZ = state.z;
+
+  // Стартовая защита на День 1: первые ~2.5 минуты (до 10:30) хищники не лезут на игрока
+  function isStartSafeActive() {
+    return state.day === 1 && state.timeMinutes < 8 * 60 + 150;
+  }
+
+  function getAnimalStats(a) {
+    const base = ANIMAL_SPECS[a.animalType];
+    if (a.isAlpha) return { ...base, ...ALPHA_OVERRIDES };
+    return base;
+  }
 
   function swapAnimalToGlb(a) {
     if (!assetLoader || !assetLoader.has(a.animalType) || a.hasGlbModel) return;
@@ -364,8 +422,10 @@ export function createFaunaSystem(ctx) {
       a.mesh.remove(ch);
     }
 
+    if (a.isAlpha) inst.scene.scale.multiplyScalar(1.22);
     a.mesh.add(inst.scene);
     a.mesh.userData.legs = [];
+    a.mesh.userData.headPivot = null;
     a.hasGlbModel = true;
 
     const clips = inst.animations || [];
@@ -430,19 +490,23 @@ export function createFaunaSystem(ctx) {
     return n;
   }
 
+  function hasActiveAlpha() {
+    return animals.some((a) => a.isAlpha);
+  }
+
   function pickSpeciesForPoint(x, z, forcedType = null) {
     if (forcedType && countSpecies(forcedType) < SPECIES_CAP[forcedType]) {
       return forcedType;
     }
     const biome = getBiomeAt(x, z);
     const weights = BIOME_FAUNA_WEIGHTS[biome.id] || BIOME_FAUNA_WEIGHTS.birch_grove;
-    const nearStart = Math.hypot(x, z) < 26;
+    const blockHostiles = Math.hypot(x, z) < 38 || isStartSafeActive();
 
     const candidates = [];
     let totalW = 0;
     for (const [type, w] of weights) {
       if (countSpecies(type) >= SPECIES_CAP[type]) continue;
-      if (nearStart && ANIMAL_SPECS[type].hostile) continue;
+      if (blockHostiles && ANIMAL_SPECS[type].hostile) continue;
       candidates.push([type, w]);
       totalW += w;
     }
@@ -456,24 +520,38 @@ export function createFaunaSystem(ctx) {
     return candidates[candidates.length - 1][0];
   }
 
-  function findSpawnPointAroundPlayer(minR = 26, maxR = 72, avoidFire = false) {
+  function isValidSpawnSpot(x, z, avoidFire = false, minAnimalGap = 7.5, minOriginDist = 16) {
     const limit = world.WORLD_SIZE / 2 - 14;
+    if (Math.abs(x) > limit || Math.abs(z) > limit) return false;
+    if (Math.hypot(x, z) < minOriginDist) return false;
+    if (getPondFactor(x, z) < 10.4) return false;
+    if (getHeightAt(x, z) < WATER_LEVEL + 0.1) return false;
+    if (avoidFire && world.campfires.some((f) => f.fuel > 0 && Math.hypot(f.x - x, f.z - z) < 11)) {
+      return false;
+    }
+    if (world.colliders.some((c) => Math.hypot(c.x - x, c.z - z) < 2.2)) return false;
+    if (animals.some((a) => Math.hypot(a.x - x, a.z - z) < minAnimalGap)) return false;
+    return true;
+  }
+
+  function findSpawnPointAroundPlayer(minR = 28, maxR = 74, avoidFire = false, minOriginDist = 16) {
     for (let tries = 0; tries < 36; tries++) {
       const ang = rng() * Math.PI * 2;
       const dist = minR + rng() * (maxR - minR);
       const x = state.x + Math.cos(ang) * dist;
       const z = state.z + Math.sin(ang) * dist;
+      if (isValidSpawnSpot(x, z, avoidFire, 8, minOriginDist)) return { x, z };
+    }
+    return null;
+  }
 
-      if (Math.abs(x) > limit || Math.abs(z) > limit) continue;
-      if (Math.hypot(x, z) < 14) continue;
-      if (getPondFactor(x, z) < 10.4) continue;
-      if (getHeightAt(x, z) < WATER_LEVEL + 0.1) continue;
-      if (avoidFire && world.campfires.some((f) => f.fuel > 0 && Math.hypot(f.x - x, f.z - z) < 11)) {
-        continue;
-      }
-      if (world.colliders.some((c) => Math.hypot(c.x - x, c.z - z) < 2.2)) continue;
-      if (animals.some((a) => Math.hypot(a.x - x, a.z - z) < 8)) continue;
-      return { x, z };
+  function findNearbyPackSpot(ox, oz) {
+    for (let tries = 0; tries < 18; tries++) {
+      const ang = rng() * Math.PI * 2;
+      const dist = 3.5 + rng() * 5.0;
+      const x = ox + Math.cos(ang) * dist;
+      const z = oz + Math.sin(ang) * dist;
+      if (isValidSpawnSpot(x, z, true, 2.5, 34)) return { x, z };
     }
     return null;
   }
@@ -483,26 +561,20 @@ export function createFaunaSystem(ctx) {
     if (idx !== -1) animals.splice(idx, 1);
     world.removeInteractable(a);
     if (a.mesh.userData.hpBar) a.mesh.userData.hpBar.group.visible = false;
-    const pool = meshPool[a.animalType];
+    const poolKey = a.isAlpha ? 'alpha_wolf' : a.animalType;
+    const pool = meshPool[poolKey];
     if (pool && pool.length < 6) pool.push(a);
   }
 
-  function spawnAnimal(forcedType = null, minR = 26, maxR = 72) {
-    const pt = findSpawnPointAroundPlayer(
-      minR,
-      maxR,
-      forcedType ? ANIMAL_SPECS[forcedType].hostile : false
-    );
-    if (!pt) return null;
-
-    const type = pickSpeciesForPoint(pt.x, pt.z, forcedType);
-    if (!type) return null;
-
-    const spec = ANIMAL_SPECS[type];
+  function createOrReuseAnimal(type, pt, opts = {}) {
+    const isAlpha = type === 'wolf' && !!opts.isAlpha;
+    const baseSpec = ANIMAL_SPECS[type];
+    const spec = isAlpha ? { ...baseSpec, ...ALPHA_OVERRIDES } : baseSpec;
+    const poolKey = isAlpha ? 'alpha_wolf' : type;
     const y = getHeightAt(pt.x, pt.z);
     const angle = rng() * Math.PI * 2;
 
-    let data = meshPool[type].pop();
+    let data = meshPool[poolKey].pop();
     if (data) {
       data.x = pt.x;
       data.z = pt.z;
@@ -511,12 +583,23 @@ export function createFaunaSystem(ctx) {
       data.rotY = angle;
       data.hp = spec.hp;
       data.maxHp = spec.hp;
+      data.name = spec.name;
+      data.isAlpha = isAlpha;
+      data.packId = opts.packId || null;
+      data.flankSign = opts.flankSign || 0;
       data.phase = rng() * Math.PI * 2;
       data.wanderAngle = angle;
       data.wanderTimer = 2 + rng() * 4;
       data.attackCooldown = 0;
+      data.huntAttackCd = 0;
+      data.satiatedTimer = 0;
       data.fleeTimer = 0;
       data.aggroTimer = 0;
+      data.howlTimer = 0;
+      data.howlCooldown = 6 + rng() * 12;
+      data.drinkTimer = 0;
+      data.wateredSlot = -1;
+      data.trackDist = 0;
       data.warned = false;
       data.poisonTimer = 0;
       data.poisonDps = 0;
@@ -525,14 +608,17 @@ export function createFaunaSystem(ctx) {
       data.mesh.rotation.y = angle;
       data.mesh.visible = true;
     } else {
-      const mesh = createAnimalMesh(type);
+      const mesh = createAnimalMesh(type, isAlpha);
       mesh.position.set(pt.x, y, pt.z);
       mesh.rotation.y = angle;
 
       data = {
-        id: `animal_${type}_${Date.now()}_${Math.floor(rng() * 10000)}`,
+        id: `animal_${poolKey}_${Date.now()}_${Math.floor(rng() * 10000)}`,
         kind: 'animal',
         animalType: type,
+        isAlpha,
+        packId: opts.packId || null,
+        flankSign: opts.flankSign || 0,
         name: spec.name,
         hostile: spec.hostile,
         mesh,
@@ -543,13 +629,20 @@ export function createFaunaSystem(ctx) {
         rotY: angle,
         hp: spec.hp,
         maxHp: spec.hp,
-        radius: spec.hitRadius,
+        radius: spec.hitRadius * (isAlpha ? 1.18 : 1.0),
         phase: rng() * Math.PI * 2,
         wanderAngle: angle,
         wanderTimer: 2 + rng() * 4,
         attackCooldown: 0,
+        huntAttackCd: 0,
+        satiatedTimer: 0,
         fleeTimer: 0,
         aggroTimer: 0,
+        howlTimer: 0,
+        howlCooldown: 6 + rng() * 12,
+        drinkTimer: 0,
+        wateredSlot: -1,
+        trackDist: 0,
         warned: false,
         poisonTimer: 0,
         poisonDps: 0,
@@ -565,9 +658,38 @@ export function createFaunaSystem(ctx) {
     return data;
   }
 
+  function spawnAnimal(forcedType = null, minR = 28, maxR = 74) {
+    const hostileForced = forcedType ? ANIMAL_SPECS[forcedType].hostile : false;
+    const pt = findSpawnPointAroundPlayer(minR, maxR, hostileForced, hostileForced ? 38 : 16);
+    if (!pt) return null;
+
+    const type = pickSpeciesForPoint(pt.x, pt.z, forcedType);
+    if (!type) return null;
+
+    if (type === 'wolf' && !hasActiveAlpha() && countSpecies('wolf') <= SPECIES_CAP.wolf - 2) {
+      const packId = `pack_${packSeq++}`;
+      const alpha = createOrReuseAnimal('wolf', pt, { isAlpha: true, packId, flankSign: 0 });
+      const mates = Math.min(2, SPECIES_CAP.wolf - countSpecies('wolf'));
+      for (let i = 0; i < mates; i++) {
+        const mPt = findNearbyPackSpot(pt.x, pt.z);
+        if (mPt) {
+          createOrReuseAnimal('wolf', mPt, {
+            isAlpha: false,
+            packId,
+            flankSign: i === 0 ? -1 : 1,
+          });
+        }
+      }
+      return alpha;
+    }
+
+    return createOrReuseAnimal(type, pt);
+  }
+
   function populate() {
     for (let i = 0; i < TARGET_ACTIVE_ANIMALS; i++) {
-      spawnAnimal(null, 18, 68);
+      if (animals.length >= TARGET_ACTIVE_ANIMALS) break;
+      spawnAnimal(null, 22, 70);
     }
   }
 
@@ -584,20 +706,103 @@ export function createFaunaSystem(ctx) {
     const missing = TARGET_ACTIVE_ANIMALS - (animals.length + respawnQueue.length);
     const toSpawn = Math.min(2, missing);
     for (let i = 0; i < toSpawn; i++) {
-      spawnAnimal(null, 32, 76);
+      spawnAnimal(null, 34, 78);
+    }
+  }
+
+  function rallyWolfPack(alpha, aggroSec = 18, announce = true) {
+    alpha.howlTimer = 1.35;
+    alpha.howlCooldown = 24 + rng() * 14;
+    let rallied = 0;
+
+    for (let i = 0; i < animals.length; i++) {
+      const w = animals[i];
+      if (w === alpha || w.animalType !== 'wolf') continue;
+      const samePack = alpha.packId && w.packId === alpha.packId;
+      const closeLone = !w.packId && Math.hypot(w.x - alpha.x, w.z - alpha.z) < 28;
+      if (samePack || closeLone) {
+        if (closeLone) {
+          w.packId = alpha.packId;
+          w.flankSign = rallied % 2 === 0 ? -1 : 1;
+        }
+        w.aggroTimer = Math.max(w.aggroTimer, aggroSec);
+        w.fleeTimer = 0;
+        rallied++;
+      }
+    }
+
+    if (announce) {
+      showToast(
+        rallied > 0
+          ? 'Протяжный вой Альфа-волка! Стая сходится и окружает с флангов!'
+          : 'В лесу раздался глубокий вой Альфа-волка!'
+      );
+    }
+  }
+
+  function killPreyByWolf(prey, killer) {
+    if (!animals.includes(prey)) return;
+    const px = prey.x;
+    const pz = prey.z;
+    const py = getHeightAt(px, pz);
+    const preyName = prey.name;
+
+    recycleAnimal(prey);
+    respawnQueue.push({ timer: 110 + rng() * 80 });
+
+    if (Math.hypot(px - state.x, pz - state.z) < 42) {
+      playerAnim.spawnBurst(px, py + 0.35, pz, 'dirt');
+    }
+    if (tracking) {
+      tracking.addTrack({
+        x: px,
+        z: pz,
+        rotY: killer.rotY,
+        animalType: prey.animalType,
+        wounded: true,
+        running: false,
+      });
+    }
+
+    // Оставляем немного остатков охоты на земле — игрок может их подобрать
+    world.createPickup(px, pz, { itemType: 'resource', itemName: 'Сырое мясо', qty: 1 });
+    world.createPickup(px + 0.35, pz + 0.2, { itemType: 'resource', itemName: 'Кость', qty: 1 });
+
+    // Волк и ближайшие сородичи наедаются и не трогают игрока без провокации
+    killer.satiatedTimer = 75;
+    killer.aggroTimer = 0;
+    if (killer.packId) {
+      for (let i = 0; i < animals.length; i++) {
+        const w = animals[i];
+        if (w !== killer && w.packId === killer.packId && Math.hypot(w.x - px, w.z - pz) < 22) {
+          w.satiatedTimer = 60;
+        }
+      }
+    }
+
+    if (Math.hypot(px - state.x, pz - state.z) < 34) {
+      showToast(`${killer.name} загнал добычу (${preyName}) — на месте охоты остались мясо и кость`);
     }
   }
 
   function killAnimal(a, dropOnGround = false) {
     if (!animals.includes(a)) return;
 
-    const spec = ANIMAL_SPECS[a.animalType];
+    const spec = getAnimalStats(a);
+    const wasAlpha = !!a.isAlpha;
+    const wasHostile = !!a.hostile;
+    const packId = a.packId;
     const ax = a.x;
     const az = a.z;
     const ay = getHeightAt(ax, az);
 
     recycleAnimal(a);
     playerAnim.spawnBurst(ax, ay + 0.45, az, 'dirt');
+
+    if (wasHostile) {
+      // Передышка 38 сек после боя с хищником, чтобы не было волн атак подряд
+      predatorGraceTimer = Math.max(predatorGraceTimer, 38);
+    }
 
     if (dropOnGround) {
       world.createPickup(ax, az, { itemType: 'resource', itemName: 'Сырое мясо', qty: spec.meat });
@@ -611,13 +816,29 @@ export function createFaunaSystem(ctx) {
       showToast(`${spec.name} повержен! Мясо ×${spec.meat}, Шкура ×${spec.hide}, Кость ×${spec.bones}`);
     }
 
-    gainSkill('fitness', 0.55);
+    if (wasAlpha && packId) {
+      let panicked = 0;
+      for (let i = 0; i < animals.length; i++) {
+        const w = animals[i];
+        if (w.animalType === 'wolf' && w.packId === packId) {
+          w.aggroTimer = 0;
+          w.fleeTimer = 18;
+          w.warned = false;
+          panicked++;
+        }
+      }
+      if (panicked > 0) {
+        showToast('Вожак убит — оставшиеся волки стаи в панике разбегаются!');
+      }
+    }
+
+    gainSkill('fitness', wasAlpha ? 0.9 : 0.55);
     respawnQueue.push({ timer: 120 + rng() * 90 });
   }
 
   function captureAnimal(a) {
     if (!animals.includes(a)) return null;
-    const spec = ANIMAL_SPECS[a.animalType];
+    const spec = getAnimalStats(a);
     recycleAnimal(a);
     respawnQueue.push({ timer: 120 + rng() * 90 });
     return {
@@ -632,8 +853,23 @@ export function createFaunaSystem(ctx) {
   function damageAnimal(a, dmg, { poisoned = false, poisonDps = 6.5, poisonSec = 8, fromRanged = false } = {}) {
     if (!animals.includes(a)) return;
     a.hp -= dmg;
+    a.drinkTimer = 0;
+    a.satiatedTimer = 0;
 
     const ay = getHeightAt(a.x, a.z);
+    if (tracking) {
+      tracking.addTrack({
+        x: a.x,
+        z: a.z,
+        rotY: a.rotY,
+        animalType: a.animalType,
+        isAlpha: a.isAlpha,
+        wounded: true,
+        poisoned,
+        running: true,
+      });
+    }
+
     if (poisoned) {
       a.poisonTimer = Math.max(a.poisonTimer, poisonSec);
       a.poisonDps = Math.max(a.poisonDps, poisonDps);
@@ -648,18 +884,28 @@ export function createFaunaSystem(ctx) {
     }
 
     if (a.hostile) {
-      a.aggroTimer = 14;
+      a.aggroTimer = 16;
+      if (a.isAlpha && a.howlCooldown <= 10) {
+        rallyWolfPack(a, 16, true);
+      } else if (a.animalType === 'wolf' && a.packId) {
+        for (let i = 0; i < animals.length; i++) {
+          const w = animals[i];
+          if (w !== a && w.packId === a.packId && w.fleeTimer <= 0) {
+            w.aggroTimer = Math.max(w.aggroTimer, 14);
+          }
+        }
+      }
       showToast(
         poisoned
           ? `${a.name} ранен и отравлен ядом (${Math.ceil(a.hp)} HP)!`
           : `${a.name} ранен (${Math.ceil(a.hp)} HP) — он бросается в атаку!`
       );
     } else {
-      a.fleeTimer = 9;
+      a.fleeTimer = 10;
       showToast(
         poisoned
-          ? `${a.name} отравлен ядом (${Math.ceil(a.hp)} HP) — иди по следу!`
-          : `${a.name} ранен (${Math.ceil(a.hp)} HP) и убегает!`
+          ? `${a.name} отравлен ядом (${Math.ceil(a.hp)} HP) — иди по зелёному следу!`
+          : `${a.name} ранен (${Math.ceil(a.hp)} HP) и убегает — ищи кровавый след!`
       );
     }
   }
@@ -819,25 +1065,28 @@ export function createFaunaSystem(ctx) {
     if (bow && !a.hostile) {
       actions.push({
         label: 'Держать дистанцию для лука',
-        hint: 'возьми лук в руку',
-        run: () => showToast('Возьми лук в руку и стреляй кнопкой «Выстрел»'),
+        hint: 'стой тихо и стреляй',
+        run: () => showToast('Не беги к дичи — стой на месте, возьми лук и стреляй'),
       });
     }
 
-    openActionMenu(
-      a.name,
-      a.hostile ? `${status} · Хищник — боится факела и костра` : `${status} · Пугливая добыча`,
-      actions
-    );
+    const sub = a.isAlpha
+      ? `${status} · Вожак стаи — убей его, чтобы разогнать остальных волков`
+      : a.hostile
+        ? `${status} · Хищник — боится факела, костра и не пройдёт через частокол`
+        : `${status} · Пугливая добыча — выходит на водопой утром и вечером`;
+
+    openActionMenu(a.name, sub, actions);
   }
 
   function checkArrowHit(ax, ay, az, { damage = 32, isPoisoned = false } = {}) {
     for (const a of animals) {
-      const spec = ANIMAL_SPECS[a.animalType];
+      const spec = getAnimalStats(a);
+      const scale = a.isAlpha ? 1.2 : 1.0;
       const groundY = getHeightAt(a.x, a.z);
       const horiz = Math.hypot(ax - a.x, az - a.z);
-      const vert = Math.abs(ay - (groundY + spec.hitHeight * 0.6));
-      if (horiz < spec.hitRadius + 0.35 && vert < spec.hitHeight * 0.85 + 0.35) {
+      const vert = Math.abs(ay - (groundY + spec.hitHeight * 0.6 * scale));
+      if (horiz < spec.hitRadius * scale + 0.35 && vert < spec.hitHeight * 0.85 * scale + 0.35) {
         damageAnimal(a, damage, {
           poisoned: isPoisoned,
           poisonDps: 6.8,
@@ -854,23 +1103,81 @@ export function createFaunaSystem(ctx) {
     const limit = world.WORLD_SIZE / 2 - 8;
     const nx = THREE.MathUtils.clamp(a.x + Math.sin(angle) * speed * dt, -limit, limit);
     const nz = THREE.MathUtils.clamp(a.z + Math.cos(angle) * speed * dt, -limit, limit);
-    if (getPondFactor(nx, nz) > 8.6 && getHeightAt(nx, nz) > WATER_LEVEL + 0.05) {
-      a.x = nx;
-      a.z = nz;
-      return true;
+
+    if (getPondFactor(nx, nz) <= 8.6 || getHeightAt(nx, nz) <= WATER_LEVEL + 0.05) {
+      return false;
     }
-    return false;
+
+    for (let i = 0; i < world.colliders.length; i++) {
+      const c = world.colliders[i];
+      if (!c.ref || c.ref.kind !== 'camp_struct') continue;
+      const minD = c.radius + a.radius * 0.6;
+      if (Math.hypot(nx - c.x, nz - c.z) < minD) {
+        return false;
+      }
+    }
+
+    a.x = nx;
+    a.z = nz;
+    return true;
+  }
+
+  function findPackLeader(a) {
+    if (!a.packId || a.isAlpha) return null;
+    for (let i = 0; i < animals.length; i++) {
+      const cand = animals[i];
+      if (cand.isAlpha && cand.packId === a.packId) return cand;
+    }
+    return null;
+  }
+
+  function findNearestPreyForWolf(wolf, maxDist = 24) {
+    let best = null;
+    let bestD = maxDist;
+    for (let i = 0; i < animals.length; i++) {
+      const p = animals[i];
+      if (p.animalType !== 'hare' && p.animalType !== 'deer') continue;
+      if (p.hp <= 0) continue;
+      const d = Math.hypot(p.x - wolf.x, p.z - wolf.z);
+      if (d < bestD) {
+        bestD = d;
+        best = p;
+      }
+    }
+    return best ? { prey: best, dist: bestD } : null;
+  }
+
+  function findNearestWolfForPrey(prey, maxDist = 11.5) {
+    let best = null;
+    let bestD = maxDist;
+    for (let i = 0; i < animals.length; i++) {
+      const w = animals[i];
+      if (w.animalType !== 'wolf' || w.fleeTimer > 0) continue;
+      const d = Math.hypot(w.x - prey.x, w.z - prey.z);
+      if (d < bestD) {
+        bestD = d;
+        best = w;
+      }
+    }
+    return best;
   }
 
   function update(dt, now) {
     if (meleeCooldown > 0) meleeCooldown = Math.max(0, meleeCooldown - dt);
+    if (predatorGraceTimer > 0) predatorGraceTimer = Math.max(0, predatorGraceTimer - dt);
     updatePoisonPuffs(dt);
+
+    const playerMoved = Math.hypot(state.x - prevPlayerX, state.z - prevPlayerZ);
+    prevPlayerX = state.x;
+    prevPlayerZ = state.z;
+    const playerStanding = playerMoved < 0.015;
+    const noiseMult = state.sprinting ? 1.45 : playerStanding ? 0.72 : 1.0;
 
     for (let i = respawnQueue.length - 1; i >= 0; i--) {
       respawnQueue[i].timer -= dt;
       if (respawnQueue[i].timer <= 0) {
         respawnQueue.splice(i, 1);
-        spawnAnimal(null, 36, 76);
+        spawnAnimal(null, 36, 78);
       }
     }
 
@@ -880,14 +1187,23 @@ export function createFaunaSystem(ctx) {
       updateEcology();
     }
 
+    const startSafe = isStartSafeActive();
     const playerSafe = isClimbing() || isSleeping();
     const litTorch = getHandTorch ? getHandTorch(true) : null;
     const hour = (state.timeMinutes / 60) % 24;
     const isNight = hour < 5.5 || hour > 20.5;
+    const waterSlot =
+      hour >= 6.0 && hour <= 9.5
+        ? state.day * 2
+        : hour >= 17.5 && hour <= 20.5
+          ? state.day * 2 + 1
+          : -1;
+
+    const pendingPreyKills = [];
 
     for (let i = animals.length - 1; i >= 0; i--) {
       const a = animals[i];
-      const spec = ANIMAL_SPECS[a.animalType];
+      const spec = getAnimalStats(a);
 
       if (a.poisonTimer > 0) {
         a.poisonTimer = Math.max(0, a.poisonTimer - dt);
@@ -904,95 +1220,282 @@ export function createFaunaSystem(ctx) {
       }
 
       if (a.attackCooldown > 0) a.attackCooldown -= dt;
+      if (a.huntAttackCd > 0) a.huntAttackCd -= dt;
+      if (a.satiatedTimer > 0) a.satiatedTimer -= dt;
       if (a.fleeTimer > 0) a.fleeTimer -= dt;
       if (a.aggroTimer > 0) a.aggroTimer -= dt;
+      if (a.howlCooldown > 0) a.howlCooldown -= dt;
 
       const dxP = state.x - a.x;
       const dzP = state.z - a.z;
       const distP = Math.hypot(dxP, dzP);
 
-      if (distP > 54 && a.poisonTimer <= 0) continue;
+      if (distP > 58 && a.poisonTimer <= 0 && a.aggroTimer <= 0) continue;
 
       let speed = spec.walkSpeed;
       let targetAngle = a.wanderAngle;
+      let isHowling = false;
+      let isDrinking = false;
 
       const nearFire = a.hostile
         ? world.campfires.find((f) => f.fuel > 0 && Math.hypot(f.x - a.x, f.z - a.z) < 6.0)
         : null;
 
-      if (nearFire) {
+      if (a.howlTimer > 0) {
+        a.howlTimer -= dt;
+        speed = 0;
+        isHowling = true;
+        targetAngle = Math.atan2(dxP, dzP);
+      } else if (nearFire) {
         targetAngle = Math.atan2(a.x - nearFire.x, a.z - nearFire.z);
         speed = spec.runSpeed * 0.85;
+        a.drinkTimer = 0;
+      } else if (a.fleeTimer > 0) {
+        targetAngle = Math.atan2(-dxP, -dzP);
+        speed = a.hp < a.maxHp * 0.65 ? spec.runSpeed * 0.82 : spec.runSpeed;
+        a.drinkTimer = 0;
       } else if (a.hostile) {
-        const detect = a.animalType === 'wolf' && isNight ? spec.detectDist * 1.35 : spec.detectDist;
-        if (!playerSafe && litTorch && distP < 7.5) {
+        const baseDetect = a.animalType === 'wolf' && isNight ? spec.detectDist * 1.3 : spec.detectDist;
+        const satiatedMult = a.satiatedTimer > 0 ? 0.42 : 1.0;
+        const detect = baseDetect * noiseMult * satiatedMult;
+
+        // Без провокации хищники не нападают в стартовое окно и во время передышки после боя
+        const canUnprovokedAggro =
+          !playerSafe &&
+          !startSafe &&
+          (predatorGraceTimer <= 0 || distP < 3.0);
+
+        // Волки охотятся на зайцев и оленей, если не сыты и не в бою с игроком
+        const huntTarget =
+          a.animalType === 'wolf' && a.aggroTimer <= 0 && a.satiatedTimer <= 0
+            ? findNearestPreyForWolf(a, 24)
+            : null;
+
+        if (!playerSafe && litTorch && distP < 7.5 && !a.isAlpha) {
           targetAngle = Math.atan2(-dxP, -dzP);
           speed = spec.runSpeed * 0.9;
           if (!a.warned) {
             a.warned = true;
             showToast(`${a.name} отступает от огня твоего факела!`);
           }
-        } else if (!playerSafe && (distP < detect || a.aggroTimer > 0) && distP < 22) {
+        } else if (huntTarget && (distP > 7.0 || !canUnprovokedAggro)) {
+          // Активная охота волка на зайца или оленя
+          const prey = huntTarget.prey;
+          a.drinkTimer = 0;
+          targetAngle = Math.atan2(prey.x - a.x, prey.z - a.z);
+          speed = huntTarget.dist < 16 ? spec.runSpeed * 1.15 : spec.runSpeed * 0.92;
+
+          if (huntTarget.dist <= 1.55 && a.huntAttackCd <= 0) {
+            a.huntAttackCd = 1.15;
+            prey.hp -= a.isAlpha ? 28 : 22;
+            prey.fleeTimer = 5.5;
+            if (tracking) {
+              tracking.addTrack({
+                x: prey.x,
+                z: prey.z,
+                rotY: prey.rotY,
+                animalType: prey.animalType,
+                wounded: true,
+                running: true,
+              });
+            }
+            if (prey.hp <= 0) {
+              pendingPreyKills.push({ prey, killer: a });
+            }
+          }
+        } else if (
+          a.animalType === 'boar' &&
+          a.aggroTimer <= 0 &&
+          canUnprovokedAggro &&
+          distP < detect &&
+          distP > 4.2 &&
+          !state.sprinting
+        ) {
+          // Кабан сначала предупреждает и держит позицию — атакует только при сближении или беге
           targetAngle = Math.atan2(dxP, dzP);
-          speed = spec.runSpeed;
+          speed = 0.25;
           if (!a.warned) {
             a.warned = true;
-            showToast(
-              a.animalType === 'wolf'
-                ? 'Рычание в лесу — серый волк заметил тебя!'
-                : 'Хриплый визг — дикий кабан идёт на таран!'
-            );
+            showToast('Дикий кабан хрюкает и роет землю — отойди, пока не бросился!');
           }
-          if (distP <= spec.attackDist && a.attackCooldown <= 0) {
-            a.attackCooldown = 1.65;
-            const trauma =
-              a.animalType === 'wolf'
-                ? { bleed: 32, injury: 12, reason: 'Волк разорвал кожу — началось кровотечение!' }
-                : { bleed: 18, injury: 28, reason: 'Удар кабана оставил ушиб и рваную рану!' };
-            damagePlayer(spec.damage, `${a.name} атаковал тебя! (−${spec.damage} здоровья)`, 0, trauma);
+        } else if (
+          !playerSafe &&
+          ((canUnprovokedAggro && distP < detect) || a.aggroTimer > 0) &&
+          distP < 28
+        ) {
+          a.drinkTimer = 0;
+          if (a.animalType === 'boar' && a.aggroTimer <= 0) a.aggroTimer = 10;
+          const directAngle = Math.atan2(dxP, dzP);
+
+          if (a.isAlpha && a.howlCooldown <= 0 && distP > 5.5) {
+            rallyWolfPack(a, 18, true);
+            speed = 0;
+            isHowling = true;
+            targetAngle = directAngle;
+          } else {
+            const flankOffset =
+              a.animalType === 'wolf' && !a.isAlpha && a.flankSign && distP > 3.2 && distP < 16
+                ? a.flankSign * 0.56
+                : 0;
+            targetAngle = directAngle + flankOffset;
+            speed = spec.runSpeed;
+
+            if (!a.warned) {
+              a.warned = true;
+              showToast(
+                a.isAlpha
+                  ? 'Альфа-волк взял твой след!'
+                  : a.animalType === 'wolf'
+                    ? 'Рычание в лесу — серый волк заметил тебя!'
+                    : 'Хриплый визг — дикий кабан идёт на таран!'
+              );
+            }
+            if (distP <= spec.attackDist && a.attackCooldown <= 0) {
+              a.attackCooldown = a.isAlpha ? 1.45 : 1.65;
+              const trauma = a.isAlpha
+                ? { bleed: 42, injury: 18, reason: 'Альфа-волк глубоко рванул клыками — сильное кровотечение!' }
+                : a.animalType === 'wolf'
+                  ? { bleed: 32, injury: 12, reason: 'Волк разорвал кожу — началось кровотечение!' }
+                  : { bleed: 18, injury: 28, reason: 'Удар кабана оставил ушиб и рваную рану!' };
+              damagePlayer(spec.damage, `${a.name} атаковал тебя! (−${spec.damage} здоровья)`, 0, trauma);
+            }
           }
         } else if (isClimbing() && distP < 8) {
           targetAngle = Math.atan2(dxP, dzP) + Math.PI / 2;
           speed = spec.walkSpeed * 1.1;
         } else {
-          if (distP > detect + 4) a.warned = false;
-          a.wanderTimer -= dt;
-          if (a.wanderTimer <= 0) {
-            a.wanderTimer = 2.5 + rng() * 3.5;
-            const distHome = Math.hypot(a.x - a.homeX, a.z - a.homeZ);
-            a.wanderAngle =
-              distHome > 16 ? Math.atan2(a.homeX - a.x, a.homeZ - a.z) : rng() * Math.PI * 2;
+          if (distP > detect + 5) a.warned = false;
+
+          if (a.isAlpha && isNight && !startSafe && !playerSafe && predatorGraceTimer <= 0 && distP < 34 && a.howlCooldown <= 0) {
+            rallyWolfPack(a, 12, true);
+            speed = 0;
+            isHowling = true;
+          } else {
+            const leader = a.animalType === 'wolf' ? findPackLeader(a) : null;
+            if (leader) {
+              const fAng = leader.rotY + a.flankSign * 1.35;
+              const tx = leader.x + Math.sin(fAng) * 4.2;
+              const tz = leader.z + Math.cos(fAng) * 4.2;
+              const dLead = Math.hypot(tx - a.x, tz - a.z);
+              if (dLead > 2.2) {
+                targetAngle = Math.atan2(tx - a.x, tz - a.z);
+                speed = dLead > 7 ? spec.runSpeed * 0.78 : spec.walkSpeed * 1.1;
+              } else {
+                targetAngle = leader.rotY;
+                speed = spec.walkSpeed * 0.8;
+              }
+            } else if (a.animalType === 'boar' && waterSlot !== -1 && a.wateredSlot !== waterSlot) {
+              const pond = getNearestPondCenter ? getNearestPondCenter(a.x, a.z) : null;
+              if (pond && Number.isFinite(pond.x) && Math.hypot(pond.x - a.x, pond.z - a.z) < 50) {
+                if (getPondFactor(a.x, a.z) <= 11.6) {
+                  if (a.drinkTimer <= 0) a.drinkTimer = 5 + rng() * 4;
+                  a.drinkTimer -= dt;
+                  speed = 0;
+                  isDrinking = true;
+                  targetAngle = Math.atan2(pond.x - a.x, pond.z - a.z);
+                  if (a.drinkTimer <= 0) a.wateredSlot = waterSlot;
+                } else {
+                  targetAngle = Math.atan2(pond.x - a.x, pond.z - a.z);
+                  speed = spec.walkSpeed;
+                }
+              }
+            } else {
+              a.wanderTimer -= dt;
+              if (a.wanderTimer <= 0) {
+                a.wanderTimer = 2.5 + rng() * 3.5;
+                const distHome = Math.hypot(a.x - a.homeX, a.z - a.homeZ);
+                a.wanderAngle =
+                  distHome > 18 ? Math.atan2(a.homeX - a.x, a.homeZ - a.z) : rng() * Math.PI * 2;
+              }
+              targetAngle = a.wanderAngle;
+            }
           }
-          targetAngle = a.wanderAngle;
         }
       } else {
-        const spookDist = state.sprinting ? spec.detectDist * 1.25 : spec.detectDist;
-        if ((!playerSafe && distP < spookDist) || a.fleeTimer > 0) {
+        // Мирные животные (олень, заяц) — пугаются и игрока, и охотящихся волков
+        const nearWolf = findNearestWolfForPrey(a, 11.5);
+        const spookDist = spec.detectDist * noiseMult;
+
+        if (nearWolf) {
+          a.drinkTimer = 0;
+          targetAngle = Math.atan2(a.x - nearWolf.x, a.z - nearWolf.z);
+          speed = a.hp < a.maxHp * 0.7 ? spec.runSpeed * 0.82 : spec.runSpeed;
+        } else if (!playerSafe && distP < spookDist) {
+          a.drinkTimer = 0;
           targetAngle = Math.atan2(-dxP, -dzP);
-          speed = spec.runSpeed;
+          speed = a.hp < a.maxHp * 0.7 ? spec.runSpeed * 0.82 : spec.runSpeed;
+        } else if (waterSlot !== -1 && a.wateredSlot !== waterSlot) {
+          const pond = getNearestPondCenter ? getNearestPondCenter(a.x, a.z) : null;
+          if (pond && Number.isFinite(pond.x) && Math.hypot(pond.x - a.x, pond.z - a.z) < 55) {
+            if (getPondFactor(a.x, a.z) <= 11.6) {
+              if (a.drinkTimer <= 0) a.drinkTimer = 6 + rng() * 4;
+              a.drinkTimer -= dt;
+              speed = 0;
+              isDrinking = true;
+              targetAngle = Math.atan2(pond.x - a.x, pond.z - a.z);
+              if (a.drinkTimer <= 0) a.wateredSlot = waterSlot;
+            } else {
+              targetAngle = Math.atan2(pond.x - a.x, pond.z - a.z);
+              speed = spec.walkSpeed;
+            }
+          } else {
+            a.wateredSlot = waterSlot;
+          }
         } else {
           a.wanderTimer -= dt;
           if (a.wanderTimer <= 0) {
             a.wanderTimer = 2.0 + rng() * 4.0;
             const distHome = Math.hypot(a.x - a.homeX, a.z - a.homeZ);
             a.wanderAngle =
-              distHome > 18 ? Math.atan2(a.homeX - a.x, a.homeZ - a.z) : rng() * Math.PI * 2;
+              distHome > 20 ? Math.atan2(a.homeX - a.x, a.homeZ - a.z) : rng() * Math.PI * 2;
           }
           targetAngle = a.wanderAngle;
         }
       }
 
-      const moved = moveAnimal(a, targetAngle, speed, dt);
-      if (!moved) a.wanderAngle += Math.PI * 0.75;
+      if (speed > 0.05) {
+        const moved = moveAnimal(a, targetAngle, speed, dt);
+        if (!moved) {
+          if (!moveAnimal(a, targetAngle + 0.9, speed * 0.8, dt)) {
+            moveAnimal(a, targetAngle - 0.9, speed * 0.8, dt);
+          }
+          a.wanderAngle += Math.PI * 0.65;
+        } else if (tracking && distP < 48) {
+          a.trackDist += speed * dt;
+          const isWounded = a.hp < a.maxHp * 0.78;
+          const isPois = a.poisonTimer > 0;
+          const isRun = speed > spec.walkSpeed + 0.8;
+          const stepGap = isWounded || isPois ? 1.55 : isRun ? 2.1 : 2.9;
+          if (a.trackDist >= stepGap) {
+            a.trackDist = 0;
+            tracking.addTrack({
+              x: a.x,
+              z: a.z,
+              rotY: targetAngle,
+              animalType: a.animalType,
+              isAlpha: a.isAlpha,
+              wounded: isWounded,
+              poisoned: isPois,
+              running: isRun,
+            });
+          }
+        }
+      }
 
       a.rotY = targetAngle;
       const y = getHeightAt(a.x, a.z);
       a.mesh.position.set(a.x, y, a.z);
       a.mesh.rotation.y = a.rotY;
 
+      const headPivot = a.mesh.userData.headPivot;
+      if (headPivot) {
+        const targetPitch = isHowling ? -0.68 : isDrinking ? 0.58 : 0;
+        headPivot.rotation.x += (targetPitch - headPivot.rotation.x) * Math.min(1, dt * 7);
+      }
+
       if (a.glbMixer) {
         const isFast = speed > spec.walkSpeed + 0.9;
-        const target = isFast ? a.glbActions.run : a.glbActions.walk;
+        const target = speed < 0.1 ? a.glbActions.idle : isFast ? a.glbActions.run : a.glbActions.walk;
         if (target && a.glbCurrent !== target) {
           target.reset().play();
           if (a.glbCurrent) a.glbCurrent.crossFadeTo(target, 0.2, false);
@@ -1000,14 +1503,18 @@ export function createFaunaSystem(ctx) {
         }
         a.glbMixer.update(dt * (isFast ? 1.15 : 0.95));
       } else {
-        a.phase += dt * (4 + speed * 2.3);
         const legs = a.mesh.userData.legs;
         if (legs && legs.length === 4) {
-          const amp = speed > spec.walkSpeed + 1 ? 0.65 : 0.32;
-          legs[0].rotation.x = Math.sin(a.phase) * amp;
-          legs[1].rotation.x = -Math.sin(a.phase) * amp;
-          legs[2].rotation.x = -Math.sin(a.phase) * amp;
-          legs[3].rotation.x = Math.sin(a.phase) * amp;
+          if (speed < 0.1) {
+            for (let l = 0; l < 4; l++) legs[l].rotation.x *= 0.85;
+          } else {
+            a.phase += dt * (4 + speed * 2.3);
+            const amp = speed > spec.walkSpeed + 1 ? 0.65 : 0.32;
+            legs[0].rotation.x = Math.sin(a.phase) * amp;
+            legs[1].rotation.x = -Math.sin(a.phase) * amp;
+            legs[2].rotation.x = -Math.sin(a.phase) * amp;
+            legs[3].rotation.x = Math.sin(a.phase) * amp;
+          }
         }
       }
 
@@ -1023,6 +1530,10 @@ export function createFaunaSystem(ctx) {
           hpBar.group.quaternion.copy(camera.quaternion);
         }
       }
+    }
+
+    for (let i = 0; i < pendingPreyKills.length; i++) {
+      killPreyByWolf(pendingPreyKills[i].prey, pendingPreyKills[i].killer);
     }
 
     if (btnAttack) {

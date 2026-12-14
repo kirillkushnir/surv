@@ -38,6 +38,7 @@ import { createMenuSystem } from './menus.js';
 import { createSaveSystem } from './save.js';
 import { createSurvivalSystem, HEAL_ITEMS } from './survival.js';
 import { createCampSystem } from './camp.js';
+import { createTrackingSystem } from './tracking.js';
 
 // === 1. СЦЕНА, РЕНДЕР И КАМЕРА ===
 const canvas = document.getElementById('game-canvas');
@@ -1702,6 +1703,16 @@ const climbing = createClimbSystem({
   onLootNest: (tree) => wildlife.lootBirdNest(tree),
 });
 
+const tracking = createTrackingSystem({
+  scene,
+  world,
+  showToast,
+  openActionMenu,
+  playerAnim,
+  gainSkill,
+  getRainIntensity: () => weather.getRainIntensity(),
+});
+
 const fauna = createFaunaSystem({
   scene,
   camera,
@@ -1723,6 +1734,7 @@ const fauna = createFaunaSystem({
   btnAttack,
   getSnakes: () => wildlife.snakes,
   onHitSnake: (s, dmg, opts) => wildlife.hitSnake(s, dmg, opts),
+  tracking,
 });
 
 const fishingSys = createFishingSystem({
@@ -1898,6 +1910,7 @@ const menus = createMenuSystem({
   onNewGame: () => {
     saveSys.clearSave();
     saveSys.save(true);
+    tracking.clear();
   },
   onSaveNow: (silent = false) => saveSys.save(silent),
   onResume: () => {
@@ -2552,6 +2565,15 @@ playerAnim.spawnBurst(pt.x, world.getHeightAt(pt.x, pt.z) + 0.1, pt.z, 'dirt');
       },
     },
   ];
+  const nearTrack = tracking.findNearestTrack(pt.x, pt.z, 3.2);
+  if (nearTrack) {
+    actions.unshift({
+      label: 'Осмотреть след на земле',
+      hint: nearTrack.poisoned ? 'яд!' : nearTrack.wounded ? 'кровь!' : 'кто прошёл?',
+      accent: true,
+      run: () => tracking.inspectTrack(nearTrack),
+    });
+  }
   addDewActionIfMorning(actions);
   addRainActionIfRaining(actions);
   if ((state.inventory['Сложенный шалаш'] || 0) > 0) {
@@ -2991,10 +3013,12 @@ function handleNearbyObjectTap(clientX, clientY) {
   }
 
   // Если тап попал в землю совсем рядом с лежащим предметом (до 1.35 м) — подбираем его
+  let groundTapPt = null;
   if (!chosen) {
     const gHits = raycaster.intersectObject(world.groundMesh, true);
     if (gHits.length > 0) {
       const gp = gHits[0].point;
+      groundTapPt = gp;
       let bestP = null;
       let bestPd = 1.35;
       for (const p of world.pickups) {
@@ -3031,6 +3055,14 @@ function handleNearbyObjectTap(clientX, clientY) {
   if (farHit) {
     showToast(`Подойди ближе к объекту (${farHit.name})`);
     return;
+  }
+
+if (groundTapPt && groundTapPt.y >= -0.32 && Math.hypot(groundTapPt.x - state.x, groundTapPt.z - state.z) <= 4.2) {
+    const tappedTrack = tracking.findNearestTrack(groundTapPt.x, groundTapPt.z, 1.35);
+    if (tappedTrack) {
+      tracking.inspectTrack(tappedTrack);
+      return;
+    }
   }
 
   const waterHits = raycaster.intersectObject(world.waterMesh, true);
@@ -3204,6 +3236,7 @@ if (sleepSys.isSleeping()) {
     weather.update(dt, now, true);
     wildlife.update(dt, now);
     fauna.update(dt, now);
+    tracking.update(dt, now);
     traps.update(dt, now);
     camp.update(dt * 8);
     survival.update(dt);
@@ -3351,6 +3384,7 @@ if (cullTimer <= 0) {
   });
   wildlife.update(dt, now);
   fauna.update(dt, now);
+  tracking.update(dt, now);
   traps.update(dt, now);
   camp.update(dt);
   survival.update(dt);
