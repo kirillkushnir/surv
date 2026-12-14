@@ -85,6 +85,12 @@ jobs:
           sed -i "s/versionCode [0-9]*/versionCode $FINAL_CODE/" android/app/build.gradle
           sed -i "s/versionName \".*\"/versionName \"${APK_VER}\"/" android/app/build.gradle
 
+          # Поднимаем compileSdk/targetSdk до 35 и minSdk до 23 под @capgo/capacitor-updater
+          sed -i 's/compileSdkVersion = [0-9]*/compileSdkVersion = 35/' android/variables.gradle
+          sed -i 's/targetSdkVersion = [0-9]*/targetSdkVersion = 35/' android/variables.gradle
+          sed -i 's/minSdkVersion = [0-9]*/minSdkVersion = 23/' android/variables.gradle
+          echo "android.suppressUnsupportedCompileSdk=35" >> android/gradle.properties
+
       - name: Собрать подписанный Release APK (или Debug, если ключ ещё не задан)
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
