@@ -1052,11 +1052,19 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
   const colSkyNight = new THREE.Color(0x121d2b);
   const tmpSunDir = new THREE.Vector3();
 
+ const colLightning = new THREE.Color(0xdbe8ff);
   let wetSmooth = 0;
   let lastDaylight = 1.0;
+  let lastLightning = 0;
+  let lastFogAmount = 0;
+  let lastWindStrength = 0.12;
 
   function updateAtmosphere({ hour, daylight, atm, playerX, playerZ }) {
     lastDaylight = daylight;
+    lastLightning = atm.lightningFlash || 0;
+    lastFogAmount = atm.fogAmount || 0;
+    lastWindStrength = atm.windStrength ?? 0.12;
+
     const p = gfx.getPreset();
     const golden = Math.max(0, 1 - Math.abs(daylight - 0.28) / 0.28);
     const night = 1 - daylight;
@@ -1068,6 +1076,11 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
     if (golden > 0.02) hemiLight.color.lerp(colHemiSkyGold, golden * 0.45);
     hemiLight.groundColor.copy(colHemiGndNight).lerp(colHemiGndDay, daylight);
 
+    if (lastLightning > 0.01) {
+      sunLight.color.lerp(colLightning, Math.min(0.85, lastLightning * 0.85));
+      hemiLight.color.lerp(colLightning, Math.min(0.75, lastLightning * 0.75));
+    }
+
     sunLight.intensity = (0.34 + daylight * 1.55) * atm.sunMult;
     hemiLight.intensity = (0.32 + daylight * 0.56) * atm.hemiMult;
     scene.environmentIntensity = (0.15 + daylight * 0.58) * atm.hemiMult * p.envIntensityMult;
@@ -1075,6 +1088,7 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
     const skyCol = colSkyNight.clone().lerp(colSkyDay, daylight);
     if (golden > 0.02) skyCol.lerp(colSkyGold, golden * 0.55);
     if (atm.tintMix > 0.01) skyCol.lerp(atm.tintColor, atm.tintMix * (0.35 + daylight * 0.65));
+    if (lastLightning > 0.01) skyCol.lerp(colLightning, Math.min(0.55, lastLightning * 0.55));
 
     scene.background.copy(skyCol);
     scene.fog.color.copy(skyCol);
@@ -1106,7 +1120,9 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
     wetSmooth += (targetWet - wetSmooth) * Math.min(1, dt * (targetWet > wetSmooth ? 0.55 : 0.14));
     shared.uWetness.value = wetSmooth;
 
-    shared.uWind.value = p.wind ? 0.85 + rainIntensity * 1.45 : 0.0;
+    shared.uWind.value = p.wind
+      ? 0.55 + Math.max(rainIntensity * 0.9, lastWindStrength * 1.95)
+      : 0.0;
 
     skyDome.update({
       dt,
@@ -1118,6 +1134,8 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
       horizonColor: shared.uHorizonColor.value,
       sunColor: shared.uSunColor.value,
       quality: p.shaderLevel,
+      lightning: lastLightning,
+      fogAmount: lastFogAmount,
     });
 
     if (p.particles) {

@@ -1162,6 +1162,12 @@ export function createFaunaSystem(ctx) {
     return best;
   }
 
+function turnAngle(cur, target, maxStep) {
+    const twoPi = Math.PI * 2;
+    const diff = ((((target - cur + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
+    return cur + THREE.MathUtils.clamp(diff, -maxStep, maxStep);
+  }
+  
   function update(dt, now) {
     if (meleeCooldown > 0) meleeCooldown = Math.max(0, meleeCooldown - dt);
     if (predatorGraceTimer > 0) predatorGraceTimer = Math.max(0, predatorGraceTimer - dt);
@@ -1237,10 +1243,41 @@ export function createFaunaSystem(ctx) {
       let isHowling = false;
       let isDrinking = false;
 
-      const nearFire = a.hostile
-        ? world.campfires.find((f) => f.fuel > 0 && Math.hypot(f.x - a.x, f.z - a.z) < 6.0)
-        : null;
+if (a.spikeCd > 0) a.spikeCd -= dt;
+      if (a.hostile && !(a.spikeCd > 0)) {
+        let hitSpike = null;
+        for (let si = 0; si < world.interactables.length; si++) {
+          const o = world.interactables[si];
+          if (o.kind !== 'camp_struct' || o.structType !== 'spikes' || o.hp <= 0) continue;
+          if (Math.hypot(o.x - a.x, o.z - a.z) > 2.3) continue;
+          const pts = o.colliders && o.colliders.length ? o.colliders : [o];
+          if (pts.some((p) => Math.hypot(p.x - a.x, p.z - a.z) < a.radius + 0.58)) {
+            hitSpike = o;
+            break;
+          }
+        }
+        if (hitSpike) {
+          a.spikeCd = 1.8;
+          hitSpike.hp = Math.max(0, hitSpike.hp - 20);
+          damageAnimal(a, 28, { fromRanged: true });
+          if (!animals.includes(a)) continue;
+          a.fleeTimer = 3.2;
+          showToast(`${a.name} напоролся на оборонительные колья (−28 HP)!`);
+        }
+      }
 
+      const nearFire = a.hostile
+        ? world.campfires.find((f) => f.fuel > 0 && Math.hypot(f.x - a.x, f.z - a.z) < 6.0) ||
+          world.interactables.find(
+            (o) =>
+              o.kind === 'camp_struct' &&
+              o.structType === 'torch_stand' &&
+              o.lit &&
+              o.fuel > 0 &&
+              Math.hypot(o.x - a.x, o.z - a.z) < 6.8
+          )
+        : null;
+        
       if (a.howlTimer > 0) {
         a.howlTimer -= dt;
         speed = 0;
@@ -1422,12 +1459,13 @@ export function createFaunaSystem(ctx) {
           speed = a.hp < a.maxHp * 0.7 ? spec.runSpeed * 0.82 : spec.runSpeed;
         } else if (!playerSafe && distP < spookDist) {
           a.drinkTimer = 0;
+          a.fleeTimer = 2.2;
           targetAngle = Math.atan2(-dxP, -dzP);
           speed = a.hp < a.maxHp * 0.7 ? spec.runSpeed * 0.82 : spec.runSpeed;
         } else if (waterSlot !== -1 && a.wateredSlot !== waterSlot) {
           const pond = getNearestPondCenter ? getNearestPondCenter(a.x, a.z) : null;
           if (pond && Number.isFinite(pond.x) && Math.hypot(pond.x - a.x, pond.z - a.z) < 55) {
-            if (getPondFactor(a.x, a.z) <= 11.6) {
+            if (getPondFactor(a.x, a.z) <= 11.6 || getHeightAt(a.x, a.z) <= WATER_LEVEL + 0.38) {
               if (a.drinkTimer <= 0) a.drinkTimer = 6 + rng() * 4;
               a.drinkTimer -= dt;
               speed = 0;
@@ -1482,7 +1520,8 @@ export function createFaunaSystem(ctx) {
         }
       }
 
-      a.rotY = targetAngle;
+      const turnSpeed = speed > spec.walkSpeed + 0.8 ? 9.0 : 5.2;
+      a.rotY = turnAngle(a.rotY, targetAngle, dt * turnSpeed);
       const y = getHeightAt(a.x, a.z);
       a.mesh.position.set(a.x, y, a.z);
       a.mesh.rotation.y = a.rotY;

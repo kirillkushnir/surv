@@ -1010,6 +1010,7 @@ const weather = createWeatherSystem({
   showToast,
   getHandTorch,
   weatherPill,
+  audio,
 });
 const toastBox = document.getElementById('toast-box');
 const actionMenu = document.getElementById('action-menu');
@@ -1456,7 +1457,6 @@ function addRainActionIfRaining(actions) {
       if (vessel) {
         vessel.waterType = 'clean';
         vessel.waterAmount = vessel.maxWater;
-        playerAnim.play('gather'); syncPlayerVisuals();
         playerAnim.play('gather');
 playerAnim.spawnBurst(state.x, world.getHeightAt(state.x, state.z) + 0.3, state.z, 'water');
 syncPlayerVisuals();
@@ -1944,7 +1944,6 @@ function finishCraft(recipe, score = 1, spot = null) {
   if (!canCraft(recipe, state.inventory, state.skills, nearby)) {
     showToast('Не хватает ресурсов для завершения крафта');
     return;
-    saveSys.save(true);
   }
 
   const cost = effectiveStaminaCost(recipe.staminaCost);
@@ -3218,9 +3217,12 @@ visuals.update(dt, {
     updateDayNight();
     const py0 = world.getHeightAt(state.x, state.z);
     positionCamera(state.x, py0 + 1.6, state.z, 8.5, 0.22);
-    audio.updateAmbient(dt, { rainIntensity: weather.getRainIntensity(), paused: false });
+    audio.updateAmbient(dt, {
+      rainIntensity: weather.getRainIntensity(),
+      windStrength: weather.getWindStrength(),
+      paused: false,
+    });
     renderer.render(scene, camera);
-    return;
   }
 
   if (menus.isPaused()) {
@@ -3480,6 +3482,7 @@ if (cullTimer <= 0) {
 const curHour = (state.timeMinutes / 60) % 24;
   audio.updateAmbient(dt, {
     rainIntensity: weather.getRainIntensity(),
+    windStrength: weather.getWindStrength(),
     nearFire: hasBurningCampfireNearby(7.5),
     isNight: curHour < 5.5 || curHour > 20.5,
     paused: false,

@@ -5,13 +5,22 @@ import {
   installOtaUpdate,
 } from './updater.js';
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.7.0';
 
 function injectUpdaterStyles() {
   if (document.getElementById('wild-ota-styles')) return;
   const style = document.createElement('style');
   style.id = 'wild-ota-styles';
   style.textContent = `
+    .menu-card {
+      max-height: 90vh;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+    }
+    .save-transfer-row {
+      flex-wrap: wrap;
+      gap: 6px;
+    }
     .ota-banner-btn {
       width: 100%;
       margin-top: 4px;
@@ -98,7 +107,6 @@ export function createMenuSystem({
   let cachedUpdate = null;
   let updateCheckStarted = false;
 
-  // Подтверждаем OTA-плагину, что текущая версия успешно загрузилась
   setTimeout(() => {
     confirmAppReady();
   }, 800);
@@ -119,6 +127,39 @@ export function createMenuSystem({
     } catch {
       // Нет сети — тихо пропускаем
     }
+  }
+
+  async function exportSaveAsFile(code) {
+    const sum = getSaveSummary();
+    const dayTag = sum ? `day${sum.day}` : 'backup';
+    const fileName = `WILD-save-${dayTag}.wild`;
+    const blob = new Blob([code], { type: 'text/plain;charset=utf-8' });
+    const isMobile = /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+
+    if (isMobile && typeof File !== 'undefined' && navigator.share && navigator.canShare) {
+      try {
+        const file = new File([blob], fileName, { type: 'text/plain' });
+        if (navigator.canShare({ files: [file] })) {
+          await navigator.share({
+            title: 'WILD // Сохранение',
+            files: [file],
+          });
+          return 'shared';
+        }
+      } catch (err) {
+        if (err && err.name === 'AbortError') return 'cancelled';
+      }
+    }
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = fileName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+    return 'downloaded';
   }
 
   function renderUpdateProgress(info, backTarget) {
@@ -200,15 +241,15 @@ export function createMenuSystem({
       renderUpdateProgress(info, backTarget);
       return;
     }
-    // Веб-версия (iPhone / ПК): просто обновляем страницу с сервера
     if (!window.Capacitor) {
       if (confirm(`Доступна новая версия ${info.latestTag}! Перезагрузить страницу для обновления?`)) {
         if (onSaveNow) onSaveNow(true);
-        window.location.reload();
+        const url = new URL(window.location.href);
+        url.searchParams.set('v', info.latestVersion || String(Date.now()));
+        window.location.replace(url.toString());
       }
       return;
     }
-    // Старая APK-оболочка без OTA-плагина — открываем ссылку на APK
     if (info.apkUrl) window.open(info.apkUrl, '_blank');
   }
 
@@ -242,11 +283,12 @@ export function createMenuSystem({
 
     const hasCachedUpd = !!(cachedUpdate && cachedUpdate.hasUpdate);
     const updBtnLabel = hasCachedUpd ? `Обновить ${cachedUpdate.latestTag}` : 'Обновление';
+    const updSizeTxt = isOtaSupported() && cachedUpdate?.bundleSizeMb ? ` (${cachedUpdate.bundleSizeMb} МБ)` : '';
     const updSubText = hasCachedUpd
-      ? `Доступна новая ${cachedUpdate.latestTag}${cachedUpdate.bundleSizeMb ? ` (${cachedUpdate.bundleSizeMb} МБ)` : ''}`
+      ? `Доступна новая ${cachedUpdate.latestTag}${updSizeTxt}`
       : isOtaSupported()
         ? 'Обновления скачиваются прямо внутри игры'
-        : 'Сохрани резервный код перед сменой телефона';
+        : 'Сохраняй прогресс файлом .wild или сжатым кодом';
 
     overlayEl.innerHTML = `
       <div class="menu-card">
@@ -295,10 +337,13 @@ export function createMenuSystem({
             <div class="setting-name">Сохранения и обновления (v${APP_VERSION})</div>
             <div id="upd-status" class="setting-sub">${updSubText}</div>
             <div class="save-transfer-row">
+              <button type="button" id="btn-export-file" class="gfx-btn">Файл (.wild)</button>
+              <button type="button" id="btn-import-file" class="gfx-btn">Загрузить файл</button>
               <button type="button" id="btn-export-save" class="gfx-btn">Копировать код</button>
               <button type="button" id="btn-import-save" class="gfx-btn">Вставить код</button>
               <button type="button" id="btn-check-upd" class="gfx-btn active">${updBtnLabel}</button>
             </div>
+            <input id="input-import-file" type="file" accept=".wild,.txt,.json" style="display:none;" />
           </div>
         </div>
 
@@ -353,14 +398,52 @@ export function createMenuSystem({
       }
     }
 
+    const updStatus = overlayEl.querySelector('#upd-status');
+
+    const expFileBtn = overlayEl.querySelector('#btn-export-file');
+    if (expFileBtn && onExportSave) {
+      expFileBtn.onclick = async () => {
+        const code = await onExportSave();
+        if (!code) return alert('Сначала начни игру, чтобы создать сохранение.');
+        const res = await exportSaveAsFile(code);
+        if (res === 'downloaded' && updStatus) {
+          updStatus.textContent = 'Файл .wild скачан — его можно отправить в «Избранное» Telegram';
+        } else if (res === 'shared' && updStatus) {
+          updStatus.textContent = 'Файл сохранения .wild отправлен';
+        }
+      };
+    }
+
+    const impFileBtn = overlayEl.querySelector('#btn-import-file');
+    const impFileInput = overlayEl.querySelector('#input-import-file');
+    if (impFileBtn && impFileInput && onImportSave) {
+      impFileBtn.onclick = () => {
+        impFileInput.value = '';
+        impFileInput.click();
+      };
+      impFileInput.onchange = async () => {
+        const file = impFileInput.files && impFileInput.files[0];
+        if (!file) return;
+        const text = await file.text();
+        if (await onImportSave(text)) {
+          enterGame();
+        }
+      };
+    }
+
     const expBtn = overlayEl.querySelector('#btn-export-save');
     if (expBtn && onExportSave) {
       expBtn.onclick = async () => {
-        const code = onExportSave();
+        const code = await onExportSave();
         if (!code) return alert('Сначала начни игру, чтобы создать сохранение.');
+        const len = code.length;
         try {
           await navigator.clipboard.writeText(code);
-          alert('Код сохранения скопирован в буфер! Отправь его себе в заметки или Telegram.');
+          alert(
+            len <= 4096
+              ? `Сжатый код скопирован (${len} симв.) — свободно влезет в Telegram!`
+              : `Код скопирован (${len} симв.). Для очень большого сохранения удобнее кнопка «Файл (.wild)».`
+          );
         } catch {
           prompt('Скопируй код сохранения вручную:', code);
         }
@@ -369,19 +452,17 @@ export function createMenuSystem({
 
     const impBtn = overlayEl.querySelector('#btn-import-save');
     if (impBtn && onImportSave) {
-      impBtn.onclick = () => {
+      impBtn.onclick = async () => {
         const code = prompt('Вставь ранее сохранённый код прогресса:');
-        if (code && onImportSave(code)) {
+        if (code && (await onImportSave(code))) {
           enterGame();
         }
       };
     }
 
     const updBtn = overlayEl.querySelector('#btn-check-upd');
-    const updStatus = overlayEl.querySelector('#upd-status');
     if (updBtn && updStatus) {
       updBtn.onclick = async () => {
-        // Если уже знаем о новой версии — сразу запускаем установку
         if (cachedUpdate && cachedUpdate.hasUpdate) {
           startUpdateFlow(cachedUpdate, backTarget);
           return;
@@ -426,9 +507,9 @@ export function createMenuSystem({
         <div class="help-list">
           <div class="help-item"><b>Управление:</b> джойстик или WASD, бег — край джойстика / Shift, поворот камеры — свайп или Q/E.</div>
           <div class="help-item"><b>Первые шаги:</b> собери ветки, кору и кремень, скрафти верёвку, нож, топор и рюкзак.</div>
-          <div class="help-item"><b>Климат и раны:</b> следи за температурой и сыростью у костра или под навесом; кровотечение лечат подорожник, тысячелистник, бинт и припарка.</div>
-          <div class="help-item"><b>Крафт и лагерь:</b> сушилка коптит мясо/рыбу и выделывает шкуры; орудия можно точить камнем и улучшать до +3.</div>
-          <div class="help-item"><b>Сохранение:</b> игра автоматически сохраняется каждые 25 секунд, при паузе и сворачивании приложения.</div>
+          <div class="help-item"><b>Климат и стихия:</b> в грозу и ветер костёр защищает Навес; водосбор сам копит дождевую воду, а факельная стойка и колья берегут лагерь ночью.</div>
+          <div class="help-item"><b>Крафт и охота:</b> ищи следы зверей на земле, точи и улучшай орудия до +3, вяль мясо и выделывай шкуры на сушилке.</div>
+          <div class="help-item"><b>Сохранение:</b> автосохранение каждые 25 сек; резервную копию можно скачать файлом .wild или сжатым кодом в настройках.</div>
         </div>
 
         <button id="m-done" class="menu-btn primary">Понятно</button>
@@ -463,7 +544,7 @@ export function createMenuSystem({
     const contLabel = sum ? `Продолжить (День ${sum.day} · ${sum.timeText})` : 'Продолжить';
 
     const showOtaBanner = !!(cachedUpdate && cachedUpdate.hasUpdate);
-    const bannerSize = cachedUpdate?.bundleSizeMb ? ` · ${cachedUpdate.bundleSizeMb} МБ` : '';
+    const bannerSize = isOtaSupported() && cachedUpdate?.bundleSizeMb ? ` · ${cachedUpdate.bundleSizeMb} МБ` : '';
     const bannerHtml = showOtaBanner
       ? `<button id="m-update" class="ota-banner-btn">
            <span>Доступна новая ${cachedUpdate.latestTag}${bannerSize}</span>

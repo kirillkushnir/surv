@@ -54,7 +54,7 @@ export function createAudioSystem() {
     musicGain.connect(ctx.destination);
     sfxGain.connect(ctx.destination);
 
-    // Общий 2-секундный буфер шума (дождь, ветер, костёр, шаги, шорох)
+    // Общий 2-секундный буфер шума (дождь, ветер, гром, костёр, шаги)
     const len = ctx.sampleRate * 2;
     noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = noiseBuf.getChannelData(0);
@@ -166,27 +166,41 @@ export function createAudioSystem() {
     osc.stop(t0 + dur + 0.03);
   }
 
-  function playNoise({ dur = 0.12, vol = 0.2, filterType = 'bandpass', freq = 900, q = 1.2, delay = 0 }) {
+  function playNoise({
+    dur = 0.12,
+    vol = 0.2,
+    filterType = 'bandpass',
+    freq = 900,
+    endFreq = null,
+    q = 1.2,
+    delay = 0,
+    attack = 0.012,
+  }) {
     if (!ctx || ctx.state !== 'running' || !settings.sfx || !noiseBuf) return;
     const t0 = ctx.currentTime + delay;
     const src = ctx.createBufferSource();
     src.buffer = noiseBuf;
+    src.loop = true;
 
     const f = ctx.createBiquadFilter();
     f.type = filterType;
     f.frequency.setValueAtTime(freq, t0);
+    if (endFreq !== null) {
+      f.frequency.exponentialRampToValueAtTime(Math.max(30, endFreq), t0 + dur);
+    }
     f.Q.value = q;
 
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, t0);
-    g.gain.linearRampToValueAtTime(vol, t0 + 0.012);
+    g.gain.linearRampToValueAtTime(vol, t0 + Math.min(attack, dur * 0.45));
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
 
     src.connect(f);
     f.connect(g);
     g.connect(sfxGain);
 
-    src.start(t0, Math.random() * 1.2, dur + 0.04);
+    src.start(t0, Math.random() * 1.5);
+    src.stop(t0 + dur + 0.05);
   }
 
   // Звуковые эффекты игры
@@ -240,6 +254,73 @@ export function createAudioSystem() {
       vibrate([70, 40, 110]);
     } else if (type === 'relief') {
       playNoise({ dur: 0.35, vol: 0.14, filterType: 'bandpass', freq: 1600, q: 2.2 });
+    } else if (type === 'thunder') {
+      const intensity = Math.max(0.3, Math.min(1.2, opts.intensity ?? 0.9));
+      const dist = Math.max(0, Math.min(1, opts.distance ?? 0.4));
+      // Резкий разряд при близкой молнии
+      if (dist < 0.5) {
+        playNoise({
+          dur: 0.32,
+          vol: 0.34 * intensity * (1 - dist * 0.8),
+          filterType: 'bandpass',
+          freq: 720,
+          endFreq: 220,
+          q: 0.8,
+          attack: 0.01,
+        });
+      }
+      // Основной глубокий удар грома
+      playTone({
+        freq: 76 - dist * 16,
+        endFreq: 30,
+        dur: 1.05,
+        type: 'sine',
+        vol: 0.34 * intensity,
+      });
+      playNoise({
+        dur: 1.9 + dist * 0.9,
+        vol: 0.46 * intensity,
+        filterType: 'lowpass',
+        freq: 210 - dist * 70,
+        endFreq: 75,
+        q: 0.7,
+        attack: 0.04,
+      });
+      // Вторичные перекаты вдали
+      playNoise({
+        dur: 1.5,
+        vol: 0.26 * intensity,
+        filterType: 'lowpass',
+        freq: 150,
+        endFreq: 65,
+        q: 0.9,
+        delay: 0.55 + dist * 0.25,
+        attack: 0.15,
+      });
+      if (dist < 0.55) {
+        vibrate([45, 35, 95]);
+      }
+    } else if (type === 'gust') {
+      const intensity = Math.max(0.25, Math.min(1.0, opts.intensity ?? 0.7));
+      playNoise({
+        dur: 1.85,
+        vol: 0.18 * intensity,
+        filterType: 'bandpass',
+        freq: 260,
+        endFreq: 640,
+        q: 2.4,
+        attack: 0.45,
+      });
+      playNoise({
+        dur: 1.5,
+        vol: 0.14 * intensity,
+        filterType: 'bandpass',
+        freq: 620,
+        endFreq: 210,
+        q: 2.0,
+        delay: 0.95,
+        attack: 0.25,
+      });
     }
   }
 
@@ -267,7 +348,6 @@ export function createAudioSystem() {
       });
     }
 
-    // Нежный перебор с паузами для воздуха
     if (Math.random() < 0.78) {
       const note = SCALE[(musicStep * 2 + bar + Math.floor(Math.random() * 2)) % SCALE.length];
       playTone({
@@ -284,8 +364,11 @@ export function createAudioSystem() {
     musicTimer = 1.05 + (beat === 3 ? 0.65 : 0.15);
   }
 
-  // Живая природа: ветер, дождь, костёр и ночные сверчки
-  function updateAmbient(dt, { rainIntensity = 0, nearFire = false, isNight = false, paused = false } = {}) {
+  // Живая природа: ветер, порывы, дождь, костёр и ночные сверчки
+  function updateAmbient(
+    dt,
+    { rainIntensity = 0, windStrength = 0, nearFire = false, isNight = false, paused = false } = {}
+  ) {
     updateMusic(dt, paused);
 
     if (!ctx || ctx.state !== 'running' || !windGain || !windFilter) return;
@@ -296,13 +379,12 @@ export function createAudioSystem() {
       return;
     }
 
-    // Ветер усиливается и «светлеет» во время дождя
-    const targetWind = 0.045 + rainIntensity * 0.24;
-    const targetFreq = 320 + rainIntensity * 1450;
-    windGain.gain.setTargetAtTime(targetWind, now, 0.25);
-    windFilter.frequency.setTargetAtTime(targetFreq, now, 0.25);
+    const stormFactor = Math.max(rainIntensity, windStrength * 0.88);
+    const targetWind = 0.04 + rainIntensity * 0.22 + windStrength * 0.14;
+    const targetFreq = 280 + rainIntensity * 1350 + windStrength * 520;
+    windGain.gain.setTargetAtTime(Math.min(0.42, targetWind), now, 0.22);
+    windFilter.frequency.setTargetAtTime(targetFreq, now, 0.22);
 
-    // Треск поленьев рядом с горящим костром
     if (nearFire) {
       crackleTimer -= dt;
       if (crackleTimer <= 0) {
@@ -317,8 +399,7 @@ export function createAudioSystem() {
       }
     }
 
-    // Сверчки тихой ночью без дождя
-    if (isNight && rainIntensity < 0.2) {
+    if (isNight && stormFactor < 0.25) {
       cricketTimer -= dt;
       if (cricketTimer <= 0) {
         cricketTimer = 1.6 + Math.random() * 2.4;

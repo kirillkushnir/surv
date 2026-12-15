@@ -354,6 +354,23 @@ export const RECIPES = [
     ],
   },
 
+  {
+    id: 'rain_catcher',
+    group: 'water',
+    short: 'Водосбор',
+    name: 'Сборщик дождевой воды',
+    category: 'place_camp',
+    structType: 'rain_catcher',
+    skill: 'crafting',
+    staminaCost: 14,
+    desc: 'Ставится под открытым небом: сам собирает до 6 порций чистой питьевой воды во время дождя.',
+    ingredients: [
+      { items: ['Ветка'], label: 'Ветка', qty: 3 },
+      { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 3 },
+      { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
+    ],
+  },
+
   // === ЛАГЕРЬ (ОГОНЬ, УКРЫТИЕ И ПОСТРОЙКИ) ===
   {
     id: 'campfire',
@@ -465,6 +482,41 @@ export const RECIPES = [
       { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
     ],
   },
+
+{
+    id: 'torch_stand',
+    group: 'fire',
+    short: 'Стойка',
+    name: 'Факельная стойка',
+    category: 'place_camp',
+    structType: 'torch_stand',
+    skill: 'firemaking',
+    staminaCost: 12,
+    desc: 'Высокий стационарный факел для периметра лагеря — горит намного дольше ручного и отпугивает хищников.',
+    ingredients: [
+      { items: ['Дрова'], label: 'Дрова', qty: 1 },
+      { items: ['Ветка'], label: 'Ветка', qty: 2 },
+      { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 2 },
+      { items: ['Верёвка'], label: 'Верёвка', qty: 1 },
+    ],
+  },
+  {
+    id: 'spikes',
+    group: 'fire',
+    short: 'Колья',
+    name: 'Оборонительные колья',
+    category: 'place_camp',
+    structType: 'spikes',
+    skill: 'crafting',
+    staminaCost: 14,
+    desc: 'Заострённая рогатка перед лагерем: ранит, пускает кровь и отбрасывает атакующих волков и кабанов.',
+    ingredients: [
+      { items: ['Дрова'], label: 'Дрова', qty: 2 },
+      { items: ['Ветка'], label: 'Ветка', qty: 4 },
+      { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
+    ],
+  },
+
 ];
 
 export function getSkillLevel(xp) {

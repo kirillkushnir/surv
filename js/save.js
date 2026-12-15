@@ -1,5 +1,48 @@
 const SAVE_KEY = 'wild_save_v1';
 
+function uint8ToBase64Url(bytes) {
+  let bin = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function base64UrlToUint8(str) {
+  let b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+  while (b64.length % 4) b64 += '=';
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function gzipString(str) {
+  if (typeof CompressionStream === 'undefined') return null;
+  const bytes = new TextEncoder().encode(str);
+  const stream = new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'));
+  const buf = await new Response(stream).arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+async function gunzipToString(bytes) {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('Браузер не поддерживает распаковку gzip');
+  }
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return await new Response(stream).text();
+}
+
+function compactStringify(obj) {
+  return JSON.stringify(obj, (key, val) => {
+    if (typeof val === 'number' && !Number.isInteger(val)) {
+      return Math.round(val * 100) / 100;
+    }
+    return val;
+  });
+}
+
 export function createSaveSystem(ctx) {
   const {
     state,
@@ -106,6 +149,7 @@ export function createSaveSystem(ctx) {
         hasBackpack: state.hasBackpack,
         hasFrontPack: state.hasFrontPack,
         hasBigBackpack: state.hasBigBackpack,
+        hasFurCloak: !!state.hasFurCloak,
         handItem: { ...state.handItem },
         stats: { ...state.stats },
         skills: { ...state.skills },
@@ -125,11 +169,10 @@ export function createSaveSystem(ctx) {
         navMap: navigation ? navigation.serialize() : null,
         campStructs: camp ? camp.serialize() : [],
       },
-      
     };
 
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify(payload));
+      localStorage.setItem(SAVE_KEY, compactStringify(payload));
       if (!silent) showToast('Прогресс сохранён');
       return true;
     } catch {
@@ -169,6 +212,7 @@ export function createSaveSystem(ctx) {
     state.hasBackpack = !!s.hasBackpack;
     state.hasFrontPack = !!s.hasFrontPack;
     state.hasBigBackpack = !!s.hasBigBackpack;
+    state.hasFurCloak = !!s.hasFurCloak;
     state.handItem = { L: s.handItem?.L || null, R: s.handItem?.R || null };
 
     Object.assign(state.stats, s.stats || {});
@@ -182,7 +226,6 @@ export function createSaveSystem(ctx) {
 
     clearDynamicWorldObjects();
 
-    // Восстанавливаем чанковые модификации и подгружаем чанки вокруг позиции игрока
     if (world.restoreChunkMods) {
       const modPayload = w.chunkMods || (data.v === 2 ? w : null);
       world.restoreChunkMods(modPayload, state.x, state.z);
@@ -214,11 +257,9 @@ export function createSaveSystem(ctx) {
     if (packStash && Array.isArray(w.droppedPacks)) {
       packStash.restore(w.droppedPacks);
     }
-    if (navigation) {
-      navigation.restore(w.navMap || null);
-      if (survival) survival.restore(s.survival || null);
+    if (navigation) navigation.restore(w.navMap || null);
+    if (survival) survival.restore(s.survival || null);
     if (camp) camp.restore(w.campStructs || []);
-    }
 
     const py = world.getHeightAt(state.x, state.z);
     playerMesh.position.set(state.x, py, state.z);
@@ -239,32 +280,46 @@ export function createSaveSystem(ctx) {
     }
   }
 
-  function exportCode() {
+  async function exportCode() {
     save(true);
     try {
       const raw = localStorage.getItem(SAVE_KEY);
       if (!raw) return null;
-      return btoa(unescape(encodeURIComponent(raw)));
+      const gz = await gzipString(raw);
+      if (gz) return `W2:${uint8ToBase64Url(gz)}`;
+      return `W1:${btoa(unescape(encodeURIComponent(raw)))}`;
     } catch {
       return null;
     }
   }
 
-  function importCode(code) {
+  async function importCode(code) {
     try {
       const clean = String(code || '').trim();
-      const json = decodeURIComponent(escape(atob(clean)));
+      if (!clean) return false;
+
+      let json;
+      if (clean.startsWith('{')) {
+        json = clean;
+      } else if (clean.startsWith('W2:')) {
+        const bytes = base64UrlToUint8(clean.slice(3).replace(/\s+/g, ''));
+        json = await gunzipToString(bytes);
+      } else {
+        const b64 = clean.startsWith('W1:') ? clean.slice(3) : clean;
+        json = decodeURIComponent(escape(atob(b64.replace(/\s+/g, ''))));
+      }
+
       const parsed = JSON.parse(json);
       if (!parsed || (parsed.v !== 1 && parsed.v !== 2) || !parsed.state) {
-        showToast('Неверный код сохранения');
+        showToast('Неверный формат сохранения');
         return false;
       }
-      localStorage.setItem(SAVE_KEY, json);
+      localStorage.setItem(SAVE_KEY, compactStringify(parsed));
       load();
-      showToast('Сохранение восстановлено из кода!');
+      showToast('Сохранение успешно восстановлено!');
       return true;
     } catch {
-      showToast('Не удалось прочитать код сохранения');
+      showToast('Не удалось прочитать сохранение');
       return false;
     }
   }

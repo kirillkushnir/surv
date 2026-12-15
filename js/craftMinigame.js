@@ -27,14 +27,25 @@ function getModeForRecipe(recipe) {
   const id = recipe.id;
   if (id === 'bow') return 'bow';
   if (id === 'campfire') return 'fire';
-  if (['shelter', 'canopy', 'smoker', 'stash', 'palisade'].includes(id)) return 'shelter';
+  if (
+    recipe.category === 'place_camp' ||
+    recipe.category === 'place_shelter' ||
+    ['shelter', 'canopy', 'smoker', 'stash', 'palisade', 'rain_catcher', 'torch_stand', 'spikes'].includes(id)
+  ) {
+    return 'shelter';
+  }
   if (id === 'rope') return 'twist';
   if (id === 'bark_bandage') return 'roll';
   if (id === 'herbal_poultice') return 'grind';
   if (id === 'clay_pot') return 'clay';
-  if (id === 'water_filter' || id === 'bark_vessel') return 'layers';
+  if (id === 'water_filter' || id === 'bark_vessel' || recipe.toolType === 'vessel') return 'layers';
   if (id === 'poison_arrow') return 'poison';
-  if (['belt', 'sling', 'backpack', 'front_pack', 'big_backpack', 'fur_cloak'].includes(id)) return 'weave';
+  if (
+    recipe.category === 'wearable' ||
+    ['belt', 'sling', 'backpack', 'front_pack', 'big_backpack', 'fur_cloak'].includes(id)
+  ) {
+    return 'weave';
+  }
   return 'lash'; // axe, knife, bone_knife, spear, bone_spear, arrow, rod, torch
 }
 
@@ -88,6 +99,45 @@ function getBuildPreset(id) {
         { label: 'Центр. бревно', x: 160, y: 144, rot: 0, len: 146, w: 22, col: '#694a31', placed: false },
         { label: 'Правое бревно', x: 204, y: 150, rot: 0, len: 136, w: 22, col: '#5c412b', placed: false },
         { label: 'Поперечина', x: 160, y: 136, rot: Math.PI / 2, len: 132, w: 14, col: '#7d5a3b', placed: false },
+      ],
+    };
+  }
+  if (id === 'rain_catcher') {
+    return {
+      tieX: 160,
+      tieY: 128,
+      tieHint: 'Обвяжи воронку из коры по краям каркаса (води по центру)',
+      parts: [
+        { label: 'Левые опоры', x: 106, y: 158, rot: 0, len: 116, w: 12, col: '#694a30', placed: false },
+        { label: 'Правые опоры', x: 214, y: 158, rot: 0, len: 116, w: 12, col: '#694a30', placed: false },
+        { label: 'Бадья для воды', x: 160, y: 186, rot: 0, len: 54, w: 78, col: '#594230', isBasin: true, placed: false },
+        { label: 'Воронка из коры', x: 160, y: 122, rot: 0, len: 54, w: 136, col: '#876242', isFunnel: true, placed: false },
+      ],
+    };
+  }
+  if (id === 'torch_stand') {
+    return {
+      tieX: 160,
+      tieY: 96,
+      tieHint: 'Обмотай жаровню промасленной корой и верёвкой (води по верхушке)',
+      parts: [
+        { label: 'Несущий столб', x: 160, y: 150, rot: 0, len: 134, w: 18, col: '#593e28', placed: false },
+        { label: 'Левая подпорка', x: 132, y: 192, rot: 0.45, len: 58, w: 10, col: '#6e4e34', placed: false },
+        { label: 'Правая подпорка', x: 188, y: 192, rot: -0.45, len: 58, w: 10, col: '#6e4e34', placed: false },
+        { label: 'Жаровня и трут', x: 160, y: 88, rot: 0, len: 36, w: 54, col: '#8f6944', isBrazier: true, placed: false },
+      ],
+    };
+  }
+  if (id === 'spikes') {
+    return {
+      tieX: 160,
+      tieY: 174,
+      tieHint: 'Туго стяни заострённые колья на бревне (води по центру)',
+      parts: [
+        { label: 'Опорное бревно', x: 160, y: 190, rot: Math.PI / 2, len: 176, w: 22, col: '#4e3724', placed: false },
+        { label: 'Левый кол', x: 116, y: 150, rot: 0.34, len: 112, w: 14, col: '#7d5b3c', isSpike: true, placed: false },
+        { label: 'Центр. кол', x: 160, y: 142, rot: 0.24, len: 122, w: 15, col: '#8a6544', isSpike: true, placed: false },
+        { label: 'Правый кол', x: 204, y: 150, rot: 0.34, len: 112, w: 14, col: '#7d5b3c', isSpike: true, placed: false },
       ],
     };
   }
@@ -1178,6 +1228,40 @@ export function createCraftMinigame({ overlayEl }) {
     }
   }
 
+  function traceShelterPartPath(c, p) {
+    if (p.isRoof) {
+      c.beginPath();
+      c.moveTo(0, -54);
+      c.lineTo(64, 54);
+      c.lineTo(-64, 54);
+      c.closePath();
+    } else if (p.isFunnel) {
+      c.beginPath();
+      c.moveTo(-p.w / 2, -p.len / 2);
+      c.lineTo(p.w / 2, -p.len / 2);
+      c.lineTo(p.w * 0.2, p.len / 2);
+      c.lineTo(-p.w * 0.2, p.len / 2);
+      c.closePath();
+    } else if (p.isBrazier) {
+      c.beginPath();
+      c.moveTo(-p.w / 2, -p.len / 2);
+      c.lineTo(p.w / 2, -p.len / 2);
+      c.lineTo(p.w * 0.32, p.len / 2);
+      c.lineTo(-p.w * 0.32, p.len / 2);
+      c.closePath();
+    } else if (p.isSpike) {
+      c.beginPath();
+      c.moveTo(0, -p.len / 2 - 14);
+      c.lineTo(p.w / 2, -p.len / 2 + 12);
+      c.lineTo(p.w / 2, p.len / 2);
+      c.lineTo(-p.w / 2, p.len / 2);
+      c.lineTo(-p.w / 2, -p.len / 2 + 12);
+      c.closePath();
+    } else {
+      roundRectPath(c, -p.w / 2, -p.len / 2, p.w, p.len, 5);
+    }
+  }
+
   function drawShelter(c, g, t) {
     c.fillStyle = '#2d3b27';
     c.fillRect(24, 214, 272, 14);
@@ -1189,14 +1273,7 @@ export function createCraftMinigame({ overlayEl }) {
       c.rotate(p.rot);
       if (p.placed) {
         c.fillStyle = p.col;
-        if (p.isRoof) {
-          c.beginPath();
-          c.moveTo(0, -54);
-          c.lineTo(64, 54);
-          c.lineTo(-64, 54);
-          c.closePath();
-          c.fill();
-        } else if (p.isHooks) {
+        if (p.isHooks) {
           c.strokeStyle = p.col;
           c.lineWidth = 4;
           for (let h = -36; h <= 36; h += 24) {
@@ -1207,24 +1284,32 @@ export function createCraftMinigame({ overlayEl }) {
             c.stroke();
           }
         } else {
-          roundRectPath(c, -p.w / 2, -p.len / 2, p.w, p.len, 5);
+          traceShelterPartPath(c, p);
           c.fill();
+          if (p.isBasin) {
+            c.fillStyle = '#5bb7cc';
+            roundRectPath(c, -p.w * 0.38, -p.len * 0.3, p.w * 0.76, p.len * 0.38, 4);
+            c.fill();
+          } else if (p.isBrazier) {
+            c.fillStyle = '#2c2520';
+            roundRectPath(c, -p.w * 0.38, -p.len * 0.56, p.w * 0.76, 12, 4);
+            c.fill();
+          } else if (p.isSpike) {
+            c.fillStyle = '#b59466';
+            c.beginPath();
+            c.moveTo(0, -p.len / 2 - 14);
+            c.lineTo(p.w / 2, -p.len / 2 + 12);
+            c.lineTo(-p.w / 2, -p.len / 2 + 12);
+            c.closePath();
+            c.fill();
+          }
         }
       } else if (g.step === 0 && i === g.curPart) {
         c.strokeStyle = '#9ce072';
         c.lineWidth = 2.5;
         c.setLineDash([6, 5]);
-        if (p.isRoof) {
-          c.beginPath();
-          c.moveTo(0, -54);
-          c.lineTo(64, 54);
-          c.lineTo(-64, 54);
-          c.closePath();
-          c.stroke();
-        } else {
-          roundRectPath(c, -p.w / 2, -p.len / 2, p.w, p.len, 5);
-          c.stroke();
-        }
+        traceShelterPartPath(c, p);
+        c.stroke();
         c.setLineDash([]);
       }
       c.restore();
@@ -1235,7 +1320,7 @@ export function createCraftMinigame({ overlayEl }) {
       if (p) {
         drawPulseRing(c, p.x, p.y, 24, t, '#9ce072');
         c.fillStyle = p.col;
-        roundRectPath(c, g.dragX - 54, g.dragY - 15, 108, 30, 10);
+        roundRectPath(c, g.dragX - 58, g.dragY - 15, 116, 30, 10);
         c.fill();
         c.fillStyle = '#f4f6f0';
         c.font = 'bold 11px sans-serif';
@@ -1284,7 +1369,6 @@ export function createCraftMinigame({ overlayEl }) {
   function drawRoll(c, g, t) {
     const pct = clamp((g.rollX - 64) / (252 - 64), 0, 1);
 
-    // Направляющая
     c.strokeStyle = 'rgba(156, 224, 114, 0.35)';
     c.lineWidth = 2;
     c.setLineDash([7, 6]);
@@ -1294,7 +1378,6 @@ export function createCraftMinigame({ overlayEl }) {
     c.stroke();
     c.setLineDash([]);
 
-    // Несвёрнутая лента лыка справа от рулона
     if (g.rollX < 254) {
       c.fillStyle = '#d9ccb0';
       roundRectPath(c, g.rollX, 134, 260 - g.rollX, 52, 8);
@@ -1309,7 +1392,6 @@ export function createCraftMinigame({ overlayEl }) {
       }
     }
 
-    // Растущий рулон бинта
     const rad = 14 + pct * 22;
     c.fillStyle = '#e5dac2';
     c.strokeStyle = '#9e8b67';
@@ -1319,7 +1401,6 @@ export function createCraftMinigame({ overlayEl }) {
     c.fill();
     c.stroke();
 
-    // Спираль витков на торце рулона
     c.strokeStyle = '#8b7754';
     c.lineWidth = 2;
     c.beginPath();
@@ -1338,7 +1419,6 @@ export function createCraftMinigame({ overlayEl }) {
     drawPulseRing(c, g.rollX, 160, rad + 8, t, '#f2da8d');
     drawPulseRing(c, 254, 160, 16, t, '#9ce072');
 
-    // Прогресс
     c.fillStyle = 'rgba(255,255,255,0.14)';
     roundRectPath(c, 60, 276, 200, 12, 6);
     c.fill();
@@ -1350,7 +1430,6 @@ export function createCraftMinigame({ overlayEl }) {
   function drawGrind(c, g, t) {
     const k = g.prog / 100;
 
-    // Плоский камень-ступка
     c.fillStyle = '#5e6360';
     c.strokeStyle = 'rgba(255,255,255,0.16)';
     c.lineWidth = 3;
@@ -1364,7 +1443,6 @@ export function createCraftMinigame({ overlayEl }) {
     c.ellipse(160, 162, 72, 62, 0, 0, Math.PI * 2);
     c.fill();
 
-    // Растёртая целебная паста (растёт с прогрессом)
     if (k > 0.05) {
       c.fillStyle = 'rgba(88, 152, 64, 0.85)';
       c.beginPath();
@@ -1372,7 +1450,6 @@ export function createCraftMinigame({ overlayEl }) {
       c.fill();
     }
 
-    // Листья подорожника и цветки тысячелистника (постепенно измельчаются)
     const leafScale = Math.max(0.25, 1 - k * 0.78);
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + 0.4;
@@ -1393,7 +1470,6 @@ export function createCraftMinigame({ overlayEl }) {
       c.fill();
     }
 
-    // Камень-пестик в руке игрока
     c.fillStyle = '#8b918c';
     c.strokeStyle = 'rgba(255,255,255,0.28)';
     c.lineWidth = 2;
@@ -1415,7 +1491,6 @@ export function createCraftMinigame({ overlayEl }) {
   function drawSharpen(c, g, t) {
     const k = g.prog / 100;
 
-    // Точильный брусок
     c.fillStyle = '#6f7470';
     c.strokeStyle = 'rgba(255,255,255,0.22)';
     c.lineWidth = 2.5;
@@ -1423,12 +1498,10 @@ export function createCraftMinigame({ overlayEl }) {
     c.fill();
     c.stroke();
 
-    // Зернистая рабочая поверхность камня
     c.fillStyle = '#5a5f5b';
     roundRectPath(c, 74, 144, 172, 36, 8);
     c.fill();
 
-    // Стрелки направления влево-вправо
     c.strokeStyle = 'rgba(242, 218, 141, 0.45)';
     c.lineWidth = 2;
     c.setLineDash([6, 6]);
@@ -1438,7 +1511,6 @@ export function createCraftMinigame({ overlayEl }) {
     c.stroke();
     c.setLineDash([]);
 
-    // Затачиваемое лезвие / остриё / дуга
     c.save();
     c.translate(g.bladeX, g.bladeY);
     c.rotate(-0.28);
@@ -1446,7 +1518,6 @@ export function createCraftMinigame({ overlayEl }) {
     const headCol = g.isBone ? '#ebe3cc' : g.toolType === 'axe' ? '#8c9296' : '#4a5058';
     const edgeCol = g.gleam > 0.1 ? '#fff7c2' : '#cfd9d4';
 
-    // Рукоять
     c.fillStyle = '#755338';
     roundRectPath(c, -62, -7, 46, 14, 5);
     c.fill();
@@ -1480,7 +1551,6 @@ export function createCraftMinigame({ overlayEl }) {
 
     drawPulseRing(c, g.bladeX, g.bladeY, 24, t, '#f2da8d');
 
-    // Прогресс заточки
     c.fillStyle = 'rgba(255,255,255,0.14)';
     roundRectPath(c, 60, 266, 200, 14, 7);
     c.fill();
@@ -1491,7 +1561,6 @@ export function createCraftMinigame({ overlayEl }) {
 
   function drawWeave(c, g, t) {
     if (g.isFur) {
-      // Силуэт меховой накидки на плечи
       c.fillStyle = '#6d4d34';
       c.strokeStyle = '#c4a678';
       c.lineWidth = 3;

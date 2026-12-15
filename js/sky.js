@@ -13,6 +13,8 @@ export function createSkyDome(scene) {
     uDaylight: { value: 1.0 },
     uRain: { value: 0.0 },
     uQuality: { value: 1.0 },
+    uLightning: { value: 0.0 },
+    uFog: { value: 0.0 },
   };
 
   const mat = new THREE.ShaderMaterial({
@@ -37,6 +39,8 @@ export function createSkyDome(scene) {
       uniform float uDaylight;
       uniform float uRain;
       uniform float uQuality;
+      uniform float uLightning;
+      uniform float uFog;
 
       varying vec3 vDir;
 
@@ -84,17 +88,16 @@ export function createSkyDome(scene) {
         // Солнце, тёплое рассеивание и закатный ореол
         vec3 sunDir = normalize(uSunDir);
         float sunDot = max(dot(dir, sunDir), 0.0);
-        float sunVis = smoothstep(0.02, 0.25, uDaylight) * (1.0 - uRain * 0.82);
+        float fogBlock = 1.0 - uFog * 0.72;
+        float sunVis = smoothstep(0.02, 0.25, uDaylight) * (1.0 - uRain * 0.82) * fogBlock;
 
-        // Мягкое атмосферное свечение вокруг солнца
         float halo = pow(sunDot, 7.0) * 0.38 + pow(sunDot, 48.0) * 0.55;
         col += uSunColor * halo * sunVis;
 
-        // Чёткий солнечный диск
         float disc = smoothstep(0.9982, 0.9994, sunDot);
         col += uSunColor * disc * 2.8 * sunVis;
 
-// Плывущие облака (на Низкой — 1 лёгкий шум вместо 8 октав)
+        // Плывущие облака
         if (h > 0.02 && uQuality > 0.25) {
           vec2 cloudUV = dir.xz / (h + 0.16) * 1.15;
           cloudUV += vec2(uTime * 0.012, uTime * 0.007);
@@ -102,15 +105,14 @@ export function createSkyDome(scene) {
           float c2 = uQuality > 1.5 ? fbm(cloudUV * 2.3 - vec2(uTime * 0.018, -uTime * 0.01)) : noise2(cloudUV * 2.3 - vec2(uTime * 0.015, 0.0));
           float cloudRaw = c1 * 0.72 + c2 * 0.28;
 
-          float cover = mix(0.50, 0.24, uRain);
+          float cover = mix(0.50, 0.22, uRain);
           float cloudMask = smoothstep(cover, cover + 0.28, cloudRaw);
           cloudMask *= smoothstep(0.02, 0.20, h);
 
-          // Подсветка облаков от солнца + затемнение в дождь
           vec3 cloudBright = mix(vec3(0.18, 0.24, 0.34), vec3(0.98, 0.96, 0.92), uDaylight);
           cloudBright = mix(cloudBright, uSunColor * 1.15, pow(sunDot, 3.0) * 0.55 * sunVis);
           vec3 cloudDark = mix(vec3(0.08, 0.12, 0.18), vec3(0.52, 0.58, 0.62), uDaylight);
-          cloudDark = mix(cloudDark, vec3(0.24, 0.28, 0.31), uRain * 0.75);
+          cloudDark = mix(cloudDark, vec3(0.22, 0.26, 0.30), uRain * 0.78);
 
           float lit = smoothstep(0.35, 0.8, c2) * (1.0 - uRain * 0.65);
           vec3 cloudCol = mix(cloudDark, cloudBright, lit);
@@ -118,7 +120,7 @@ export function createSkyDome(scene) {
         }
 
         // Звёзды ясной ночью
-        float nightAmt = clamp(1.0 - uDaylight * 2.4, 0.0, 1.0) * (1.0 - uRain * 0.9);
+        float nightAmt = clamp(1.0 - uDaylight * 2.4, 0.0, 1.0) * (1.0 - uRain * 0.9) * fogBlock;
         if (nightAmt > 0.02 && h > 0.08) {
           vec2 starGrid = floor(dir.xz / (h + 0.25) * 140.0);
           float s = hash21(starGrid);
@@ -126,6 +128,20 @@ export function createSkyDome(scene) {
             float tw = 0.55 + 0.45 * sin(uTime * 2.4 + s * 200.0);
             col += vec3(0.85, 0.92, 1.0) * tw * nightAmt * smoothstep(0.08, 0.35, h);
           }
+        }
+
+        // Вспышка молнии в грозовом небе
+        if (uLightning > 0.005) {
+          vec3 flashCol = vec3(0.84, 0.91, 1.0);
+          float domeGlow = smoothstep(-0.04, 0.62, h);
+          col = mix(col, flashCol, clamp(uLightning * 0.62 * domeGlow, 0.0, 0.84));
+          col += flashCol * uLightning * 0.42 * domeGlow;
+        }
+
+        // Плотная пелена тумана у горизонта
+        if (uFog > 0.01) {
+          float fogVeil = smoothstep(0.58, 0.01, h) * clamp(uFog, 0.0, 1.0);
+          col = mix(col, uSkyHorizon, fogVeil * 0.88);
         }
 
         gl_FragColor = vec4(col, 1.0);
@@ -145,7 +161,19 @@ export function createSkyDome(scene) {
   const topNight = new THREE.Color(0x09111c);
   const topRain = new THREE.Color(0x3a464d);
 
-function update({ dt, sunDir, daylight, rainIntensity, playerX, playerZ, horizonColor, sunColor, quality = 1 }) {
+  function update({
+    dt,
+    sunDir,
+    daylight,
+    rainIntensity,
+    playerX,
+    playerZ,
+    horizonColor,
+    sunColor,
+    quality = 1,
+    lightning = 0,
+    fogAmount = 0,
+  }) {
     uniforms.uTime.value += dt;
     uniforms.uQuality.value = quality;
     uniforms.uSunDir.value.copy(sunDir).normalize();
@@ -153,6 +181,8 @@ function update({ dt, sunDir, daylight, rainIntensity, playerX, playerZ, horizon
     uniforms.uSkyHorizon.value.copy(horizonColor);
     uniforms.uDaylight.value = daylight;
     uniforms.uRain.value = rainIntensity;
+    uniforms.uLightning.value = lightning;
+    uniforms.uFog.value = fogAmount;
 
     const golden = Math.max(0, 1 - Math.abs(daylight - 0.28) / 0.28);
     uniforms.uSkyTop.value.copy(topNight).lerp(topDay, daylight);
