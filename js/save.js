@@ -58,6 +58,7 @@ export function createSaveSystem(ctx) {
     updateBars,
     survival = null,
     camp = null,
+    raft = null,
   } = ctx;
 
   let autoTimer = 25;
@@ -123,8 +124,10 @@ export function createSaveSystem(ctx) {
     }));
 
     const savedTraps = traps.traps.map((t) => ({
+      trapType: t.trapType || 'pit',
       x: t.x,
       z: t.z,
+      rotY: t.rotY || 0,
       status: t.status,
       bait: t.bait,
       baitGroup: t.baitGroup,
@@ -168,6 +171,7 @@ export function createSaveSystem(ctx) {
         droppedPacks: packStash ? packStash.serialize() : [],
         navMap: navigation ? navigation.serialize() : null,
         campStructs: camp ? camp.serialize() : [],
+        rafts: raft ? raft.serialize() : null,
       },
     };
 
@@ -187,6 +191,8 @@ export function createSaveSystem(ctx) {
       world.removeInteractable(sh);
     }
     for (const p of [...world.pickups]) world.removePickup(p);
+    for (const tr of [...traps.traps]) world.removeInteractable(tr);
+    traps.traps.length = 0;
   }
 
   function load() {
@@ -262,8 +268,13 @@ export function createSaveSystem(ctx) {
     if (camp) camp.restore(w.campStructs || []);
 
     const py = world.getHeightAt(state.x, state.z);
-    playerMesh.position.set(state.x, py, state.z);
-    playerMesh.rotation.y = state.rotY;
+    if (raft) raft.restore(w.rafts || null);
+
+    if (!raft || !raft.isSailing()) {
+      const py = world.getHeightAt(state.x, state.z);
+      playerMesh.position.set(state.x, py, state.z);
+      playerMesh.rotation.y = state.rotY;
+    }
 
     updateInventoryBadge();
     syncPlayerVisuals();

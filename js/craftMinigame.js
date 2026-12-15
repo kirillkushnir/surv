@@ -30,7 +30,9 @@ function getModeForRecipe(recipe) {
   if (
     recipe.category === 'place_camp' ||
     recipe.category === 'place_shelter' ||
-    ['shelter', 'canopy', 'smoker', 'stash', 'palisade', 'rain_catcher', 'torch_stand', 'spikes'].includes(id)
+    recipe.category === 'place_raft' ||
+    recipe.category === 'place_trap' ||
+    ['shelter', 'canopy', 'smoker', 'stash', 'palisade', 'rain_catcher', 'torch_stand', 'spikes', 'raft', 'snare', 'jaw_trap'].includes(id)
   ) {
     return 'shelter';
   }
@@ -141,6 +143,44 @@ function getBuildPreset(id) {
       ],
     };
   }
+if (id === 'raft') {
+    return {
+      tieX: 160,
+      tieY: 152,
+      tieHint: 'Стяни брёвна плота поперечной верёвкой (води по центру)',
+      parts: [
+        { label: 'Левые брёвна', x: 112, y: 152, rot: 0, len: 148, w: 30, col: '#5c4029', placed: false },
+        { label: 'Центр. бревно', x: 160, y: 148, rot: 0, len: 156, w: 32, col: '#694a30', placed: false },
+        { label: 'Правые брёвна', x: 208, y: 152, rot: 0, len: 148, w: 30, col: '#5c4029', placed: false },
+        { label: 'Бортовой ящик', x: 160, y: 184, rot: 0, len: 42, w: 72, col: '#7d5a3b', placed: false },
+      ],
+    };
+  }
+  if (id === 'snare') {
+    return {
+      tieX: 160,
+      tieY: 168,
+      tieHint: 'Завяжи скользящую петлю силка (води по центру)',
+      parts: [
+        { label: 'Колышек', x: 118, y: 178, rot: -0.15, len: 68, w: 12, col: '#5c412b', placed: false },
+        { label: 'Упругий прут', x: 146, y: 132, rot: 0.48, len: 124, w: 10, col: '#785638', placed: false },
+        { label: 'Петля верёвки', x: 192, y: 174, rot: 0, len: 44, w: 58, col: '#d4be8e', placed: false },
+      ],
+    };
+  }
+  if (id === 'jaw_trap') {
+    return {
+      tieX: 160,
+      tieY: 162,
+      tieHint: 'Натяни пружинную связку капкана (води по центру)',
+      parts: [
+        { label: 'Рама капкана', x: 160, y: 176, rot: Math.PI / 2, len: 144, w: 22, col: '#4a3625', placed: false },
+        { label: 'Левая челюсть', x: 112, y: 148, rot: 0.25, len: 92, w: 18, col: '#634832', placed: false },
+        { label: 'Правая челюсть', x: 208, y: 148, rot: -0.25, len: 92, w: 18, col: '#634832', placed: false },
+        { label: 'Костяные зубья', x: 160, y: 138, rot: 0, len: 28, w: 104, col: '#e3dbc4', placed: false },
+      ],
+    };
+  }
   return {
     tieX: 160,
     tieY: 106,
@@ -248,6 +288,7 @@ export function createCraftMinigame({ overlayEl }) {
         arrow: { headLabel: 'Остриё', headColor: '#4a5057', kind: 'tip' },
         rod: { headLabel: 'Катушка', headColor: '#c9b285', kind: 'reel' },
         torch: { headLabel: 'Трут и кора', headColor: '#9c7c5a', kind: 'rag' },
+        fat_torch: { headLabel: 'Жировой трут', headColor: '#d4b46a', kind: 'rag' },
       };
       const cfg = presets[recipe.id] || presets.axe;
       const cx = 160;

@@ -13,6 +13,7 @@ const ANIMAL_NAMES = {
   boar: 'Дикий кабан',
   wolf: 'Серый волк',
   alpha_wolf: 'Альфа-волк (вожак стаи)',
+  bear: 'Бурый медведь',
 };
 
 const COMPASS_DIRS = [
@@ -238,13 +239,15 @@ export function createTrackingSystem(ctx) {
     const baseScale =
       kind === 'blood' || kind === 'poison'
         ? 1.05
-        : isAlpha
-          ? 1.35
-          : animalType === 'hare'
-            ? 0.65
-            : animalType === 'deer'
-              ? 1.15
-              : 1.0;
+        : animalType === 'bear'
+          ? 1.72
+          : isAlpha
+            ? 1.35
+            : animalType === 'hare'
+              ? 0.65
+              : animalType === 'deer'
+                ? 1.15
+                : 1.0;
 
     if (tracks.length >= MAX_TRACKS) {
       tracks.shift();

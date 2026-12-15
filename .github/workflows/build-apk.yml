@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Версия приложения (например, 1.5.1)'
+        description: 'Версия приложения (например, 1.8.0)'
         required: false
-        default: '1.5.1'
+        default: '1.8.0'
 
 permissions:
   contents: write
@@ -34,7 +34,7 @@ jobs:
 
       - name: Собрать веб-папку www и OTA-архив
         env:
-          VER_NAME: ${{ github.event.inputs.version_name || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '1.5.1' }}
+          VER_NAME: ${{ github.event.inputs.version_name || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '1.8.0' }}
         run: |
           CLEAN_VER="${VER_NAME#v}"
           echo "APK_VER=$CLEAN_VER" >> $GITHUB_ENV
@@ -51,7 +51,7 @@ jobs:
         run: |
           npm init -y
           npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capgo/capacitor-updater@lts-v6
-          cat << 'EOF' > capacitor.config.json
+          cat << EOF > capacitor.config.json
           {
             "appId": "com.wild.survival",
             "appName": "WILD Выживание",
@@ -62,7 +62,10 @@ jobs:
             "plugins": {
               "CapacitorUpdater": {
                 "autoUpdate": false,
+                "version": "${APK_VER}",
                 "appReadyTimeout": 15000,
+                "responseTimeout": 120,
+                "statsUrl": "",
                 "autoDeletePrevious": true,
                 "autoDeleteFailed": true
               }

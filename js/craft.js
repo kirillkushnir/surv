@@ -269,6 +269,40 @@ export const RECIPES = [
     ],
   },
 
+  {
+    id: 'snare',
+    group: 'tools',
+    short: 'Силок',
+    name: 'Силок на зайцев',
+    category: 'place_trap',
+    trapType: 'snare',
+    skill: 'crafting',
+    staminaCost: 8,
+    desc: 'Лёгкая петля с упругим прутом: ставится готовой и ловит пробегающих зайцев.',
+    ingredients: [
+      { items: ['Ветка'], label: 'Ветка', qty: 2 },
+      { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
+    ],
+  },
+
+  {
+    id: 'jaw_trap',
+    group: 'tools',
+    short: 'Капкан',
+    name: 'Усиленный капкан',
+    category: 'place_trap',
+    trapType: 'jaw_trap',
+    skill: 'crafting',
+    staminaCost: 14,
+    desc: 'Мощная костяная западня: ловит хищников, а бурого медведя и Альфа-волка ранит и держит на месте 6 сек.',
+    ingredients: [
+      { items: ['Дрова'], label: 'Дрова', qty: 2 },
+      { items: ['Кость'], label: 'Кость', qty: 3 },
+      { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
+    ],
+  },
+
+
   // === БЫТ, ВОДА И МЕДИЦИНА ===
   {
     id: 'bark_vessel',
@@ -514,6 +548,40 @@ export const RECIPES = [
       { items: ['Дрова'], label: 'Дрова', qty: 2 },
       { items: ['Ветка'], label: 'Ветка', qty: 4 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
+    ],
+  },
+
+  {
+    id: 'fat_torch',
+    group: 'fire',
+    short: 'Жир.факел',
+    name: 'Жировой факел',
+    category: 'tool',
+    toolType: 'torch',
+    baseDurability: 220,
+    qualityBonus: 30,
+    skill: 'firemaking',
+    staminaCost: 7,
+    desc: 'Факел, пропитанный медвежьим жиром: горит более чем вдвое дольше обычного.',
+    ingredients: [
+      { items: ['Ветка'], label: 'Ветка', qty: 1 },
+      { items: ['Медвежий жир'], label: 'Медвежий жир', qty: 1 },
+      { items: ['Верёвка'], label: 'Верёвка', qty: 1 },
+    ],
+  },
+  {
+    id: 'raft',
+    group: 'fire',
+    short: 'Плот',
+    name: 'Деревянный плот',
+    category: 'place_raft',
+    skill: 'crafting',
+    staminaCost: 20,
+    desc: 'Спускается на воду у реки или озера: перевозка груза в ящике (20 мест), рыбалка с глубины и спасение от хищников.',
+    ingredients: [
+      { items: ['Дрова'], label: 'Дрова', qty: 6 },
+      { items: ['Ветка'], label: 'Ветка', qty: 4 },
+      { items: ['Верёвка'], label: 'Верёвка', qty: 4 },
     ],
   },
 

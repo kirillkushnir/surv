@@ -39,6 +39,7 @@ import { createSaveSystem } from './save.js';
 import { createSurvivalSystem, HEAL_ITEMS } from './survival.js';
 import { createCampSystem } from './camp.js';
 import { createTrackingSystem } from './tracking.js';
+import { createRaftSystem } from './raft.js';
 
 // === 1. СЦЕНА, РЕНДЕР И КАМЕРА ===
 const canvas = document.getElementById('game-canvas');
@@ -562,6 +563,7 @@ const EDIBLE_ITEMS = {
   'Змеиное мясо': { hunger: 14, thirst: 0, risk: 0.65, msg: 'Сырое мясо змеи — лучше жарить!' },
   'Сырое мясо': { hunger: 16, thirst: 0, risk: 0.6, msg: 'Сырое мясо — лучше пожарить на костре!' },
   'Жареное мясо': { hunger: 34, thirst: 0, health: 10, msg: 'Жареное мясо (+здоровье, +++голод)' },
+  'Медвежий жир': { hunger: 44, thirst: -6, health: 18, msg: 'Питательный медвежий жир (+++голод, +здоровье)' },
   'Дикое яблоко': { hunger: 16, thirst: 6, msg: 'Съедено дикое яблоко (+голод, +жажда)' },
   'Личинка': { hunger: 10, thirst: 2, msg: 'Противно, но питательно (+голод)' },
   'Съедобный корень': { hunger: 12, thirst: 0, msg: 'Съеден сырой корень (+голод)' },
@@ -1579,6 +1581,7 @@ if (!Number.isFinite(state.stats.health)) state.stats.health = 100;
 
   if (state.stats.health <= 0) {
     if (climbing.isClimbing()) climbing.forceExit();
+    if (raft.isSailing()) raft.forceExit();
     if (state.fishing) cancelFishing();
     state.x = 0;
     state.z = 0;
@@ -1735,6 +1738,7 @@ const fauna = createFaunaSystem({
   getSnakes: () => wildlife.snakes,
   onHitSnake: (s, dmg, opts) => wildlife.hitSnake(s, dmg, opts),
   tracking,
+  isSailing: () => typeof raft !== 'undefined' && raft.isSailing(),
 });
 
 const fishingSys = createFishingSystem({
@@ -1767,6 +1771,30 @@ const traps = createTrapSystem({
   playerAnim,
   getAnimals: () => fauna.animals,
   onCaptureAnimal: (a) => fauna.captureAnimal(a),
+  onTrapBigAnimal: (a, dmg, sec) => fauna.trapBigAnimal(a, dmg, sec),
+});
+
+const raft = createRaftSystem({
+  scene,
+  world,
+  state,
+  playerMesh,
+  showToast,
+  addItem,
+  consumeOldestRawFish,
+  placeToolIntoBestSlot,
+  getTotalResources,
+  getResourceCapacity,
+  updateInventoryBadge,
+  syncPlayerVisuals,
+  openActionMenu,
+  playerAnim,
+  gainSkill,
+  getBestTool,
+  startFishing,
+  clamp,
+  isClimbing: () => climbing.isClimbing(),
+  isSleeping: () => sleepSys.isSleeping(),
 });
 
 const packStash = createPackStashSystem({
@@ -1893,6 +1921,7 @@ const saveSys = createSaveSystem({
   updateBars,
   survival, 
   camp,
+  raft,
 });
 
 const menus = createMenuSystem({
@@ -1911,6 +1940,7 @@ const menus = createMenuSystem({
     saveSys.clearSave();
     saveSys.save(true);
     tracking.clear();
+    raft.clear();
   },
   onSaveNow: (silent = false) => saveSys.save(silent),
   onResume: () => {
@@ -1989,6 +2019,27 @@ function finishCraft(recipe, score = 1, spot = null) {
   showToast(`Построено: ${recipe.name}!`);
   return;
 }
+
+if (recipe.category === 'place_raft') {
+    const sp = spot || raft.getPlacementSpot();
+    raft.createRaft(sp.x, sp.z, sp.rotY);
+    gainSkill('crafting', 1.1 * xpMult);
+    gainSkill('fitness', 0.35);
+    updateInventoryBadge();
+    syncPlayerVisuals();
+    showToast('Плот спущен на воду! Подойди к берегу и нажми на него, чтобы отплыть');
+    return;
+  }
+
+  if (recipe.category === 'place_trap') {
+    const sp = spot || traps.getPlacementSpot(recipe.trapType);
+    traps.placeTrap(recipe.trapType, sp.x, sp.z, sp.rotY);
+    gainSkill('crafting', 0.8 * xpMult);
+    gainSkill('fitness', 0.2);
+    updateInventoryBadge();
+    syncPlayerVisuals();
+    return;
+  }
 
   if (recipe.category === 'wearable') {
     state[recipe.wearableKey] = true;
@@ -2083,6 +2134,15 @@ function executeCraft(recipe) {
     const sp = camp.getPlacementSpot(recipe.structType);
     if (!camp.validateSpot(recipe.structType, sp)) return;
     spot = sp;
+
+  } else if (recipe.category === 'place_raft') {
+    const sp = raft.getPlacementSpot();
+    if (!raft.validateSpot(sp)) return;
+    spot = sp;
+  } else if (recipe.category === 'place_trap') {
+    const sp = traps.getPlacementSpot(recipe.trapType);
+    if (!traps.validateSpot(recipe.trapType, sp)) return;
+    spot = sp;
   }
 
   craftPanel.classList.add('hidden');
@@ -2110,6 +2170,7 @@ document.getElementById('btn-craft').onclick = () => {
 
 document.getElementById('btn-ground').onclick = () => {
   if (climbing.isClimbing()) return showToast('Сначала слезь с дерева');
+  if (raft.isSailing()) return showToast('Сначала сойди с плота на берег');
   if (state.fishing) return;
   interactWithGround({ x: state.x, z: state.z });
 };
@@ -2117,6 +2178,7 @@ document.getElementById('btn-ground').onclick = () => {
 document.getElementById('btn-rest').onclick = () => {
   
   if (climbing.isClimbing()) return showToast('Сначала слезь с дерева');
+  if (raft.isSailing()) return showToast('Сначала сойди с плота на берег');
   if (sleepSys.isSleeping()) return;
   if (state.fishing) cancelFishing();
   openActionMenu('Отдых и сон', 'Выбери, как восстановить силы', [
@@ -3000,7 +3062,8 @@ function handleNearbyObjectTap(clientX, clientY) {
     const t = curr && curr.userData.interactable;
     if (!t) continue;
     const d = Math.hypot(t.x - state.x, t.z - state.z);
-    if (d > 4.2) {
+    const maxTapDist = t.kind === 'raft' ? 5.6 : 4.2;
+    if (d > maxTapDist) {
       if (!farHit) farHit = t;
       continue;
     }
@@ -3047,6 +3110,7 @@ function handleNearbyObjectTap(clientX, clientY) {
     else if (chosen.kind === 'snake_nest') wildlife.interactWithSnakeNest(chosen);
     else if (chosen.kind === 'animal') fauna.interactWithAnimal(chosen);
     else if (chosen.kind === 'trap') traps.interactWithTrap(chosen);
+    else if (chosen.kind === 'raft') raft.interactWithRaft(chosen);
     else if (chosen.kind === 'poi_loot') interactWithPoiLoot(chosen);
     return;
   }
@@ -3206,6 +3270,7 @@ if (menus.isMainMenu()) {
   }
 world.updateCampfires(dt, now);
     world.updateWater(dt);
+    raft.update(dt, now, null);
     weather.update(dt, now, true);
 visuals.update(dt, {
   rainIntensity: weather.getRainIntensity(),
@@ -3223,6 +3288,7 @@ visuals.update(dt, {
       paused: false,
     });
     renderer.render(scene, camera);
+    return;
   }
 
   if (menus.isPaused()) {
@@ -3235,6 +3301,7 @@ if (sleepSys.isSleeping()) {
     sleepSys.update(dt);
     world.updateCampfires(dt, now);
     world.updateWater(dt);
+    raft.update(dt, now, null);
     weather.update(dt, now, true);
     wildlife.update(dt, now);
     fauna.update(dt, now);
@@ -3314,10 +3381,14 @@ if (needWarnCd > 0) needWarnCd -= dt;
 
 let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
   if (climbing.isClimbing()) {
-    if (moving && climbing.isPerched()) state.rotY = Math.atan2(moveX, moveZ);
-    climbing.update(dt, now);
-    camTargetY = playerMesh.position.y + 0.6;
-  } else {
+  if (moving && climbing.isPerched()) state.rotY = Math.atan2(moveX, moveZ);
+  climbing.update(dt, now);
+  camTargetY = playerMesh.position.y + 0.6;
+  raft.update(dt, now, null);
+} else if (raft.isSailing()) {
+  raft.update(dt, now, { moveX, moveZ, sprinting });
+  camTargetY = playerMesh.position.y + 0.65;
+} else {
     if (moving) {
       stepAudioTimer -= dt;
       if (stepAudioTimer <= 0) {
@@ -3356,6 +3427,7 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
       fishing: !!state.fishing,
       wetness: state.wetness,
     });
+    raft.update(dt, now, null);
   }
 
   fishingSys.update(dt, now);
@@ -3419,14 +3491,13 @@ if (cullTimer <= 0) {
 
   // Контекстная кнопка «Снять рюкзак», когда голоден 1–2 дня
   if (btnDropPack) {
-    btnDropPack.classList.toggle('hidden', !hungryPackBlocked || climbing.isClimbing());
+    btnDropPack.classList.toggle('hidden', !hungryPackBlocked || climbing.isClimbing() || raft.isSailing());
   }
 
   // Контекстная кнопка «Подобрать» рядом с лежащим предметом или рюкзаком
   if (btnPickup) {
-    if (climbing.isClimbing() || state.fishing) {
-      btnPickup.classList.add('hidden');
-    } else {
+    if (climbing.isClimbing() || state.fishing || raft.isSailing()) { btnPickup.classList.add('hidden'); }
+    else {
       let nearest = null;
       let bestD = 2.8;
       for (const p of world.pickups) {

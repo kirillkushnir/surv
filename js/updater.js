@@ -29,8 +29,8 @@ export function isNewerVersion(remote, current) {
 }
 
 /**
- * Обязательно вызывается при старте игры: подтверждает, что текущий бандл
- * загрузился без ошибок (иначе плагин откатит игру на прошлую рабочую версию).
+ * Подтверждает, что текущий бандл загрузился без ошибок
+ * (иначе плагин откатит игру на прошлую рабочую версию).
  */
 export async function confirmAppReady() {
   const updater = getNativeUpdater();
@@ -73,8 +73,8 @@ export async function checkForUpdate(currentVersion) {
 }
 
 /**
- * Скачивает ZIP-бандл с прогрессом 0..100%, применяет его и перезапускает игру
- * уже в новой версии.
+ * Скачивает ZIP-бандл с прогрессом 0..100% (1 автоповтор при сбое),
+ * применяет его и перезапускает игру в новой версии.
  */
 export async function installOtaUpdate({ url, version, onProgress, onStatus }) {
   const updater = getNativeUpdater();
@@ -86,6 +86,8 @@ export async function installOtaUpdate({ url, version, onProgress, onStatus }) {
   }
 
   let progressHandle = null;
+  let failHandle = null;
+  let nativeFailDetail = '';
   const cleanVer = normalizeVer(version);
 
   try {
@@ -100,25 +102,50 @@ export async function installOtaUpdate({ url, version, onProgress, onStatus }) {
           onStatus(pct < 100 ? `Загрузка файлов: ${pct}%` : 'Распаковка обновления…');
         }
       });
+      failHandle = await updater.addListener('downloadFailed', (info) => {
+        nativeFailDetail = info?.error || info?.message || JSON.stringify(info || {});
+      });
     }
 
-    const bundle = await updater.download({
-      url,
-      version: cleanVer,
-    });
+    let bundle = null;
+    let lastErr = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        if (attempt === 2 && onStatus) {
+          onStatus('Повторное подключение…');
+        }
+        bundle = await updater.download({
+          url,
+          version: cleanVer,
+        });
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+    }
+
+    if (!bundle) {
+      const msg = lastErr?.message || 'ошибка загрузки';
+      throw new Error(nativeFailDetail ? `${msg} [${nativeFailDetail}]` : msg);
+    }
 
     if (onProgress) onProgress(100);
     if (onStatus) onStatus('Установка и перезапуск…');
 
-    // Заменяет текущую папку www на скачанную и перезагружает WebView в новую версию
     await updater.set({ id: bundle.id });
     return true;
   } finally {
-    if (progressHandle && typeof progressHandle.remove === 'function') {
-      try {
-        await progressHandle.remove();
-      } catch {
-        // Игнорируем ошибку отписки
+    for (const h of [progressHandle, failHandle]) {
+      if (h && typeof h.remove === 'function') {
+        try {
+          await h.remove();
+        } catch {
+          // Игнорируем ошибку отписки
+        }
       }
     }
   }
