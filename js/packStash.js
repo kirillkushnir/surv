@@ -7,7 +7,7 @@ const MAT_PACK = new THREE.MeshStandardMaterial({ color: 0x6b4c32, roughness: 0.
 const MAT_BIG = new THREE.MeshStandardMaterial({ color: 0x4b5c3a, roughness: 0.88 });
 const MAT_STRAP = new THREE.MeshStandardMaterial({ color: 0xc9b285, roughness: 0.85 });
 const MAT_RING = new THREE.MeshBasicMaterial({ color: 0xf0c975, side: THREE.DoubleSide });
-const MAT_HIT = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false });
+const MAT_HIT = new THREE.MeshBasicMaterial({ visible: false });
 
 export function createPackStashSystem(ctx) {
   const {

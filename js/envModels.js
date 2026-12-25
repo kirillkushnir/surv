@@ -8,6 +8,9 @@ import { GLTFLoader } from './lib/GLTFLoader.js';
  * После загрузки каждая .glb автоматически нормируется по реальному Box3
  * к targetSize (по оси height / maxXZ / maxDim), после чего умножается на scale
  * и смещается по вертикали на yOffset.
+ * Для деревьев (tree) дополнительно автоматически замеряется реальный центр и радиус
+ * ствола на высоте 0.75–1.25 м, чтобы ствол стоял строго в (0, 0), а зарубки и снятая кора
+ * плотно облегали ствол.
  */
 export const ENV_CONFIG = {
   tree: {
@@ -21,10 +24,11 @@ export const ENV_CONFIG = {
     targetSize: 8.6, // с разбросом scale чанка (0.82..1.28) даёт ~7–11 м
     scale: 1.0,
     yOffset: -0.06,
-    castShadow: true,
+    trunkRadius: 0.13, // фоллбэк-радиус ствола, уточняется замером геометрии при загрузке
+    castShadow: true, // ствол отбрасывает тень; alpha-cutout листва без теней на мобильных
     receiveShadow: true,
     isFoliageAsset: true,
-    maxInstancesPerVariant: 320,
+    maxInstancesPerVariant: 280,
   },
   bush: {
     variants: [
@@ -35,10 +39,11 @@ export const ENV_CONFIG = {
     targetSize: 1.25, // с разбросом даёт ~1.0–1.6 м
     scale: 1.0,
     yOffset: -0.05,
-    castShadow: true,
-    receiveShadow: true,
+    castShadow: false,
+    receiveShadow: false,
+    castShadowHighOnly: true,
     isFoliageAsset: true,
-    maxInstancesPerVariant: 220,
+    maxInstancesPerVariant: 180,
   },
   rock: {
     variants: [
@@ -52,9 +57,10 @@ export const ENV_CONFIG = {
     scale: 1.0,
     yOffset: -0.08,
     castShadow: true,
+    castShadowHighOnly: true, // без shadow-pass на мобильных и low/medium
     receiveShadow: true,
     isFoliageAsset: false,
-    maxInstancesPerVariant: 220,
+    maxInstancesPerVariant: 200,
   },
   snag: {
     variants: [{ key: 'Snag', url: './assets/Snag.glb' }],
@@ -63,9 +69,10 @@ export const ENV_CONFIG = {
     scale: 1.0,
     yOffset: -0.06,
     castShadow: true,
+    castShadowHighOnly: true,
     receiveShadow: true,
     isFoliageAsset: false,
-    maxInstancesPerVariant: 160,
+    maxInstancesPerVariant: 140,
   },
   trunk: {
     variants: [{ key: 'Trunk', url: './assets/Trunk.glb' }],
@@ -74,9 +81,10 @@ export const ENV_CONFIG = {
     scale: 1.0,
     yOffset: -0.08,
     castShadow: true,
+    castShadowHighOnly: true,
     receiveShadow: true,
     isFoliageAsset: false,
-    maxInstancesPerVariant: 160,
+    maxInstancesPerVariant: 140,
   },
   campfire: {
     variants: [{ key: 'Campfire', url: './assets/Campfire.glb' }],
@@ -91,9 +99,15 @@ export const ENV_CONFIG = {
   },
 };
 
-const ZERO_MATRIX = new THREE.Matrix4().makeScale(0, 0, 0);
 const WHITE_COLOR = new THREE.Color(0xffffff);
 const TMP_COLOR = new THREE.Color();
+
+function detectIsMobile() {
+  return (
+    typeof navigator !== 'undefined' &&
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '')
+  );
+}
 
 // Плагин для GLTFLoader: безопасно пропускает пустые слоты текстур без source (UDIM-артефакты Blender)
 function registerSafeTexturePlugin(loader) {
@@ -114,20 +128,20 @@ function registerSafeTexturePlugin(loader) {
 }
 
 function optimizeMaterial(mat, { isFoliageAsset, category, rockFallbackMat }) {
-  if (!mat) return mat;
+  if (!mat) return { material: mat, isFoliage: false };
 
   if (mat.map) mat.map.anisotropy = 4;
   if (mat.normalMap) mat.normalMap.anisotropy = 4;
 
   // Критично для мобильного WebGL: чистый alpha-cutout без чёрных квадратов и сортировки blend
   const nameLower = (mat.name || '').toLowerCase();
-  const isFoliageMat =
+  const isFoliage =
     isFoliageAsset &&
     (mat.transparent ||
       !!mat.alphaMap ||
       /branch|leaf|leaves|foliage|shrub|bush|crown|needle/.test(nameLower));
 
-  if (isFoliageMat) {
+  if (isFoliage) {
     mat.transparent = false;
     mat.alphaTest = 0.45;
     mat.side = THREE.DoubleSide;
@@ -144,7 +158,84 @@ function optimizeMaterial(mat, { isFoliageAsset, category, rockFallbackMat }) {
   }
 
   mat.needsUpdate = true;
-  return mat;
+  return { material: mat, isFoliage };
+}
+
+// Точный замер центра (cx, cz) и радиуса сечения ствола пересечением рёбер треугольников плоскостью Y = yPlane
+function sliceGeometryAtY(geo, yPlane) {
+  const pos = geo && geo.attributes ? geo.attributes.position : null;
+  if (!pos) return null;
+  const idx = geo.index;
+  const triCount = Math.floor((idx ? idx.count : pos.count) / 3);
+  const pts = [];
+
+  for (let t = 0; t < triCount; t++) {
+    const i0 = idx ? idx.getX(t * 3) : t * 3;
+    const i1 = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+    const xs = [pos.getX(i0), pos.getX(i1), pos.getX(i2)];
+    const ys = [pos.getY(i0), pos.getY(i1), pos.getY(i2)];
+    const zs = [pos.getZ(i0), pos.getZ(i1), pos.getZ(i2)];
+
+    for (let e = 0; e < 3; e++) {
+      const n = (e + 1) % 3;
+      const ya = ys[e];
+      const yb = ys[n];
+      if ((ya <= yPlane && yb >= yPlane) || (yb <= yPlane && ya >= yPlane)) {
+        const dy = yb - ya;
+        if (Math.abs(dy) < 1e-6) continue;
+        const frac = (yPlane - ya) / dy;
+        pts.push(xs[e] + (xs[n] - xs[e]) * frac, zs[e] + (zs[n] - zs[e]) * frac);
+      }
+    }
+  }
+
+  const count = pts.length / 2;
+  if (count < 4) return null;
+  let sx = 0;
+  let sz = 0;
+  for (let i = 0; i < pts.length; i += 2) {
+    sx += pts[i];
+    sz += pts[i + 1];
+  }
+  const cx = sx / count;
+  const cz = sz / count;
+  let sumR = 0;
+  let maxR = 0;
+  for (let i = 0; i < pts.length; i += 2) {
+    const r = Math.hypot(pts[i] - cx, pts[i + 1] - cz);
+    sumR += r;
+    if (r > maxR) maxR = r;
+  }
+  return { cx, cz, avgR: sumR / count, maxR };
+}
+
+function measureTreeTrunk(parts, fallbackRadius = 0.13) {
+  const trunkPart = parts.find((p) => !p.isFoliage) || parts[0];
+  if (!trunkPart) return { cx: 0, cz: 0, radius: fallbackRadius };
+
+  const heights = [0.75, 1.0, 1.25];
+  let sumCx = 0;
+  let sumCz = 0;
+  let sumR = 0;
+  let samples = 0;
+
+  for (let i = 0; i < heights.length; i++) {
+    const sl = sliceGeometryAtY(trunkPart.geometry, heights[i]);
+    if (!sl) continue;
+    sumCx += sl.cx;
+    sumCz += sl.cz;
+    // Берём чуть выше среднего (ближе к maxR), чтобы открытое кольцо не резало кору ствола
+    sumR += sl.avgR * 0.35 + sl.maxR * 0.65;
+    samples++;
+  }
+
+  if (!samples) return { cx: 0, cz: 0, radius: fallbackRadius };
+  return {
+    cx: sumCx / samples,
+    cz: sumCz / samples,
+    radius: THREE.MathUtils.clamp(sumR / samples, 0.08, 0.22),
+  };
 }
 
 function extractNormalizedParts(gltfScene, category, cfg, rockFallbackMat) {
@@ -160,20 +251,34 @@ function extractNormalizedParts(gltfScene, category, cfg, rockFallbackMat) {
     geo.computeBoundingBox();
     if (geo.boundingBox) exactBox.union(geo.boundingBox);
 
-    const mat = Array.isArray(obj.material)
-      ? obj.material.map((m) =>
-          optimizeMaterial(m, { isFoliageAsset: cfg.isFoliageAsset, category, rockFallbackMat })
-        )
-      : optimizeMaterial(obj.material, {
+    let mat;
+    let isFoliage = false;
+    if (Array.isArray(obj.material)) {
+      mat = obj.material.map((m) => {
+        const res = optimizeMaterial(m, {
           isFoliageAsset: cfg.isFoliageAsset,
           category,
           rockFallbackMat,
         });
+        if (res.isFoliage) isFoliage = true;
+        return res.material;
+      });
+    } else {
+      const res = optimizeMaterial(obj.material, {
+        isFoliageAsset: cfg.isFoliageAsset,
+        category,
+        rockFallbackMat,
+      });
+      mat = res.material;
+      isFoliage = res.isFoliage;
+    }
 
-    rawParts.push({ geometry: geo, material: mat });
+    rawParts.push({ geometry: geo, material: mat, isFoliage });
   });
 
-  if (!rawParts.length || exactBox.isEmpty()) return rawParts;
+  if (!rawParts.length || exactBox.isEmpty()) {
+    return { parts: rawParts, trunkRadius: cfg.trunkRadius || 0.13 };
+  }
 
   const size = new THREE.Vector3();
   const center = new THREE.Vector3();
@@ -194,11 +299,28 @@ function extractNormalizedParts(gltfScene, category, cfg, rockFallbackMat) {
 
   for (const part of rawParts) {
     part.geometry.applyMatrix4(normMatrix);
+  }
+
+  // Для деревьев центрируем X/Z по реальному центру ствола (а не асимметричной кроны),
+  // чтобы коллайдер, пень, зарубка и снятая кора точно совпадали со стволом.
+  let trunkRadius = cfg.trunkRadius || 0.13;
+  if (category === 'tree') {
+    const trunkInfo = measureTreeTrunk(rawParts, trunkRadius);
+    trunkRadius = trunkInfo.radius;
+    if (Math.abs(trunkInfo.cx) > 0.001 || Math.abs(trunkInfo.cz) > 0.001) {
+      const recenter = new THREE.Matrix4().makeTranslation(-trunkInfo.cx, 0, -trunkInfo.cz);
+      for (const part of rawParts) {
+        part.geometry.applyMatrix4(recenter);
+      }
+    }
+  }
+
+  for (const part of rawParts) {
     part.geometry.computeBoundingBox();
     part.geometry.computeBoundingSphere();
   }
 
-  return rawParts;
+  return { parts: rawParts, trunkRadius };
 }
 
 export function createEnvModelsManager({
@@ -210,30 +332,53 @@ export function createEnvModelsManager({
   const loader = new GLTFLoader();
   registerSafeTexturePlugin(loader);
 
+  const isMobile = detectIsMobile();
+
   const instancedRoot = new THREE.Group();
   instancedRoot.name = 'env_instanced_root';
   if (scene) scene.add(instancedRoot);
 
   const loadPromises = new Map(); // url -> Promise<boolean>
-  const variantsByKey = new Map(); // variantKey -> { key, category, cfg, parts, pool }
+  const variantsByKey = new Map(); // variantKey -> { key, category, cfg, parts, trunkRadius, pool }
   const loadedKeysByCategory = new Map(); // category -> string[]
-  const trackedClones = new Set(); // { root, category, cfg }
+  const trackedClones = new Set(); // { root, category, cfg, parts }
 
-  let shadowsEnabled = gfx ? !!gfx.getPreset().shadows : true;
+  let currentPreset = gfx ? gfx.getPreset() : { id: 'medium', shadows: true };
 
-  function resolveShadowFlags(cfg) {
+  function resolvePartShadowFlags(cfg, isFoliage) {
+    const shadowsEnabled = currentPreset ? !!currentPreset.shadows : true;
+    const presetId = currentPreset && currentPreset.id ? currentPreset.id : 'medium';
+
+    if (!shadowsEnabled) {
+      return { cast: false, receive: false };
+    }
+
+    // Листва с alphaTest не принимает тени и не отбрасывает их на мобильных / low / medium / high:
+    // это убирает тысячи alpha-test треугольников из shadow-pass каждый кадр.
+    if (isFoliage) {
+      return {
+        cast: !isMobile && presetId === 'ultra' && !!cfg.castShadow,
+        receive: false,
+      };
+    }
+
+    const castAllowed = cfg.castShadowHighOnly
+      ? !isMobile && (presetId === 'high' || presetId === 'ultra')
+      : !!cfg.castShadow;
+
     return {
-      cast: shadowsEnabled && !!cfg.castShadow,
-      receive: shadowsEnabled && !!cfg.receiveShadow,
+      cast: castAllowed,
+      receive: !!cfg.receiveShadow,
     };
   }
 
   function createVariantPool(entry) {
     const cap = entry.cfg.maxInstancesPerVariant || 160;
-    const sh = resolveShadowFlags(entry.cfg);
     const meshes = entry.parts.map((part) => {
+      const sh = resolvePartShadowFlags(entry.cfg, part.isFoliage);
       const im = new THREE.InstancedMesh(part.geometry, part.material, cap);
       im.count = 0;
+      im.visible = false;
       im.frustumCulled = false;
       im.castShadow = sh.cast;
       im.receiveShadow = sh.receive;
@@ -251,20 +396,20 @@ export function createEnvModelsManager({
       entry,
       capacity: cap,
       meshes,
-      highWater: 0,
-      freeSlots: [],
-      dirtyMatrix: false,
-      dirtyColor: false,
+      handles: [],
+      visibleCount: 0,
+      dirty: false,
     };
   }
 
   function applyGraphicsPreset(preset) {
-    shadowsEnabled = preset ? !!preset.shadows : true;
+    currentPreset = preset || { id: 'medium', shadows: true };
 
     for (const entry of variantsByKey.values()) {
       if (!entry.pool) continue;
-      const sh = resolveShadowFlags(entry.cfg);
       for (let i = 0; i < entry.pool.meshes.length; i++) {
+        const part = entry.parts[i];
+        const sh = resolvePartShadowFlags(entry.cfg, !!(part && part.isFoliage));
         entry.pool.meshes[i].castShadow = sh.cast;
         entry.pool.meshes[i].receiveShadow = sh.receive;
       }
@@ -275,9 +420,11 @@ export function createEnvModelsManager({
         trackedClones.delete(rec);
         continue;
       }
-      const sh = resolveShadowFlags(rec.cfg);
+      let idx = 0;
       rec.root.traverse((o) => {
         if (!o.isMesh) return;
+        const part = rec.parts && rec.parts[idx++];
+        const sh = resolvePartShadowFlags(rec.cfg, !!(part && part.isFoliage));
         o.castShadow = sh.cast;
         o.receiveShadow = sh.receive;
       });
@@ -296,7 +443,7 @@ export function createEnvModelsManager({
         variant.url,
         (gltf) => {
           try {
-            const parts = extractNormalizedParts(gltf.scene, category, cfg, null);
+            const { parts, trunkRadius } = extractNormalizedParts(gltf.scene, category, cfg, null);
             if (!parts.length) {
               console.warn(`[EnvModels] Модель ${variant.url} не содержит мешей — фоллбэк`);
               resolve(false);
@@ -309,6 +456,7 @@ export function createEnvModelsManager({
               category,
               cfg,
               parts,
+              trunkRadius,
               pool: null,
             };
             variantsByKey.set(variant.key, entry);
@@ -316,8 +464,10 @@ export function createEnvModelsManager({
             if (!loadedKeysByCategory.has(category)) loadedKeysByCategory.set(category, []);
             loadedKeysByCategory.get(category).push(variant.key);
 
+            const trunkInfo =
+              category === 'tree' ? `, r_ствола=${trunkRadius.toFixed(3)}м` : '';
             console.info(
-              `[EnvModels] ✓ ${variant.key} (${variant.url}): ${parts.length} саб-меш(а)`
+              `[EnvModels] ✓ ${variant.key} (${variant.url}): ${parts.length} саб-меш(а)${trunkInfo}`
             );
             resolve(true);
           } catch (err) {
@@ -407,6 +557,17 @@ export function createEnvModelsManager({
     return variantsByKey.has(variantKey);
   }
 
+  function getTrunkMetrics(variantKey) {
+    const entry = variantKey ? variantsByKey.get(variantKey) : null;
+    const radius =
+      entry && entry.trunkRadius ? entry.trunkRadius : (config.tree && config.tree.trunkRadius) || 0.13;
+    return {
+      radius,
+      barkY: 1.02,
+      notchY: 1.24,
+    };
+  }
+
   function pickVariantKey(category, preferredKeys, seedFloat = 0) {
     const available = loadedKeysByCategory.get(category);
     if (!available || !available.length) return null;
@@ -428,83 +589,90 @@ export function createEnvModelsManager({
     if (!entry.pool) entry.pool = createVariantPool(entry);
 
     const pool = entry.pool;
-    let slot = -1;
-    if (pool.freeSlots.length > 0) {
-      slot = pool.freeSlots.pop();
-    } else if (pool.highWater < pool.capacity) {
-      slot = pool.highWater++;
-    } else {
-      return null;
-    }
+    if (pool.handles.length >= pool.capacity) return null;
 
-    const storedMat = matrix.clone();
-    const useColor = tintHex !== null && entry.category === 'rock';
-    if (useColor) TMP_COLOR.setHex(tintHex);
-
-    for (let i = 0; i < pool.meshes.length; i++) {
-      const im = pool.meshes[i];
-      im.setMatrixAt(slot, storedMat);
-      if (entry.category === 'rock') {
-        im.setColorAt(slot, useColor ? TMP_COLOR : WHITE_COLOR);
-      }
-      if (pool.highWater > im.count) im.count = pool.highWater;
-    }
-    pool.dirtyMatrix = true;
-    if (entry.category === 'rock') pool.dirtyColor = true;
-
-    return {
+    const handle = {
       variantKey,
       category: entry.category,
       pool,
-      slot,
-      matrix: storedMat,
+      listIndex: pool.handles.length,
+      matrix: matrix.clone(),
+      tintHex,
       visible: true,
       removed: false,
     };
+
+    pool.handles.push(handle);
+    pool.dirty = true;
+    return handle;
   }
 
   function setInstanceVisible(handle, visible) {
     if (!handle || handle.removed || handle.visible === visible) return;
     handle.visible = visible;
-    const mat = visible ? handle.matrix : ZERO_MATRIX;
-    const meshes = handle.pool.meshes;
-    for (let i = 0; i < meshes.length; i++) {
-      meshes[i].setMatrixAt(handle.slot, mat);
-    }
-    handle.pool.dirtyMatrix = true;
+    handle.pool.dirty = true;
   }
 
   function removeInstance(handle) {
     if (!handle || handle.removed) return;
     handle.removed = true;
     handle.visible = false;
+
     const pool = handle.pool;
-    for (let i = 0; i < pool.meshes.length; i++) {
-      pool.meshes[i].setMatrixAt(handle.slot, ZERO_MATRIX);
+    const idx = handle.listIndex;
+    const lastIdx = pool.handles.length - 1;
+    if (idx >= 0 && idx <= lastIdx) {
+      if (idx !== lastIdx) {
+        const swapped = pool.handles[lastIdx];
+        pool.handles[idx] = swapped;
+        swapped.listIndex = idx;
+      }
+      pool.handles.pop();
     }
-    pool.freeSlots.push(handle.slot);
-    pool.dirtyMatrix = true;
+    handle.listIndex = -1;
+    pool.dirty = true;
   }
 
+  // Компактная пересборка видимых матриц в глобальные InstancedMesh только при реальных изменениях:
+  // нет нулевых/вырожденных инстансов и нет draw calls у пустых пулов.
   function flush() {
     for (const entry of variantsByKey.values()) {
       const pool = entry.pool;
-      if (!pool) continue;
-      if (pool.dirtyMatrix) {
-        for (let i = 0; i < pool.meshes.length; i++) {
-          pool.meshes[i].count = pool.highWater;
-          pool.meshes[i].instanceMatrix.needsUpdate = true;
+      if (!pool || !pool.dirty) continue;
+
+      const isRock = entry.category === 'rock';
+      const handles = pool.handles;
+      const meshes = pool.meshes;
+      const meshCount = meshes.length;
+      let writeIdx = 0;
+
+      for (let i = 0; i < handles.length && writeIdx < pool.capacity; i++) {
+        const h = handles[i];
+        if (!h.visible) continue;
+
+        if (isRock) {
+          if (h.tintHex !== null) TMP_COLOR.setHex(h.tintHex);
+          else TMP_COLOR.copy(WHITE_COLOR);
         }
-        pool.dirtyMatrix = false;
-      }
-      if (pool.dirtyColor) {
-        for (let i = 0; i < pool.meshes.length; i++) {
-          if (pool.meshes[i].instanceColor) {
-            pool.meshes[i].instanceColor.needsUpdate = true;
-          }
+
+        for (let m = 0; m < meshCount; m++) {
+          meshes[m].setMatrixAt(writeIdx, h.matrix);
+          if (isRock) meshes[m].setColorAt(writeIdx, TMP_COLOR);
         }
-        pool.dirtyColor = false;
+        writeIdx++;
       }
+
+      pool.visibleCount = writeIdx;
+      for (let m = 0; m < meshCount; m++) {
+        const im = meshes[m];
+        im.count = writeIdx;
+        im.visible = writeIdx > 0;
+        if (writeIdx > 0) {
+          im.instanceMatrix.needsUpdate = true;
+          if (isRock && im.instanceColor) im.instanceColor.needsUpdate = true;
+        }
+      }
+      pool.dirty = false;
     }
   }
 
@@ -513,19 +681,20 @@ export function createEnvModelsManager({
     const entry = variantsByKey.get(variantKey);
     if (!entry) return null;
 
-    const sh = resolveShadowFlags(entry.cfg);
     const group = new THREE.Group();
     group.name = `EnvClone_${variantKey}`;
 
     for (let i = 0; i < entry.parts.length; i++) {
-      const m = new THREE.Mesh(entry.parts[i].geometry, entry.parts[i].material);
+      const part = entry.parts[i];
+      const sh = resolvePartShadowFlags(entry.cfg, part.isFoliage);
+      const m = new THREE.Mesh(part.geometry, part.material);
       m.castShadow = sh.cast;
       m.receiveShadow = sh.receive;
       group.add(m);
     }
 
     if (trackShadows) {
-      trackedClones.add({ root: group, category: entry.category, cfg: entry.cfg });
+      trackedClones.add({ root: group, category: entry.category, cfg: entry.cfg, parts: entry.parts });
     }
     return group;
   }
@@ -533,7 +702,7 @@ export function createEnvModelsManager({
   function getDrawCallCount() {
     let calls = 0;
     for (const entry of variantsByKey.values()) {
-      if (entry.pool && entry.pool.highWater > 0) {
+      if (entry.pool && entry.pool.visibleCount > 0) {
         calls += entry.pool.meshes.length;
       }
     }
@@ -546,6 +715,7 @@ export function createEnvModelsManager({
     preloadAll,
     hasCategory,
     hasVariant,
+    getTrunkMetrics,
     pickVariantKey,
     addInstance,
     setInstanceVisible,

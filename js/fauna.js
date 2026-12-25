@@ -36,7 +36,7 @@ const MATS = {
   eyeDark: new THREE.MeshBasicMaterial({ color: 0x161717 }),
   eyePred: new THREE.MeshBasicMaterial({ color: 0xf2b538 }),
   eyeAlpha: new THREE.MeshBasicMaterial({ color: 0xff5a36 }),
-  hitbox: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+  hitbox: new THREE.MeshBasicMaterial({ visible: false }),
   hpBg: new THREE.MeshBasicMaterial({ color: 0x171a18, side: THREE.DoubleSide }),
   hpFill: new THREE.MeshBasicMaterial({ color: 0xd95248, side: THREE.DoubleSide }),
   hpPoison: new THREE.MeshBasicMaterial({ color: 0x58c443, side: THREE.DoubleSide }),

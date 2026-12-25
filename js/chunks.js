@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from './utils/BufferGeometryUtils.js';
 import {
   CHUNK_SIZE,
   MIN_CHUNK,
@@ -41,6 +42,27 @@ function chunkKey(cx, cz) {
   return `${cx},${cz}`;
 }
 
+function mergeColoredParts(entries) {
+  const prepared = entries.map(({ geo, colorHex }) => {
+    const g = geo.index ? geo.toNonIndexed() : geo.clone();
+    if (!g.attributes.normal) g.computeVertexNormals();
+    if (g.attributes.uv) g.deleteAttribute('uv');
+    const c = new THREE.Color(colorHex);
+    const count = g.attributes.position.count;
+    const cols = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      cols[i * 3] = c.r;
+      cols[i * 3 + 1] = c.g;
+      cols[i * 3 + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    return g;
+  });
+  const merged = mergeGeometries(prepared, false);
+  for (const p of prepared) p.dispose();
+  return merged;
+}
+
 export function createChunkManager({
   scene,
   materials,
@@ -60,12 +82,84 @@ export function createChunkManager({
   propsGroup.name = 'chunk_props_group';
   scene.add(propsGroup);
 
-  // Общие легковесные геометрии и материалы для пней, зарубок и POI (минимум аллокаций)
+  // Объединённые 1-mesh геометрии для лечебных трав и грибов (снижает draw calls в 2–6 раз)
+  const buildPlantainGeo = () => {
+    const parts = [];
+    const base = new THREE.BoxGeometry(0.18, 0.025, 0.28);
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const e = new THREE.Euler();
+    const p = new THREE.Vector3();
+    const s = new THREE.Vector3(1, 1, 1);
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2 + 0.3;
+      const g = base.clone();
+      p.set(Math.cos(a) * 0.11, 0.06, Math.sin(a) * 0.11);
+      e.set(0.32, a, 0.1);
+      q.setFromEuler(e);
+      m.compose(p, q, s);
+      g.applyMatrix4(m);
+      parts.push({ geo: g, colorHex: 0x458536 });
+    }
+    base.dispose();
+    const merged = mergeColoredParts(parts);
+    for (const pt of parts) pt.geo.dispose();
+    return merged;
+  };
+
+  const buildYarrowGeo = () => {
+    const parts = [];
+    const stemBase = new THREE.CylinderGeometry(0.015, 0.02, 0.34, 4);
+    const bloomBase = new THREE.SphereGeometry(0.055, 5, 4);
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI * 2;
+      const ox = Math.cos(a) * 0.09;
+      const oz = Math.sin(a) * 0.09;
+      const st = stemBase.clone();
+      st.translate(ox, 0.17, oz);
+      parts.push({ geo: st, colorHex: 0x458536 });
+      const fl = bloomBase.clone();
+      fl.translate(ox, 0.36, oz);
+      parts.push({ geo: fl, colorHex: 0xf2f0dc });
+    }
+    stemBase.dispose();
+    bloomBase.dispose();
+    const merged = mergeColoredParts(parts);
+    for (const pt of parts) pt.geo.dispose();
+    return merged;
+  };
+
+  const buildMergedMushroomGeo = (capColorHex) => {
+    const stemGeo = templates.mushStems.clone();
+    const capGeo = templates.mushCaps.clone();
+    const merged = mergeColoredParts([
+      { geo: stemGeo, colorHex: 0xe6dec8 },
+      { geo: capGeo, colorHex: capColorHex },
+    ]);
+    stemGeo.dispose();
+    capGeo.dispose();
+    return merged;
+  };
+
+  const mushCapHex = {
+    porcini: (materials.mushCap && materials.mushCap.porcini && materials.mushCap.porcini.color)
+      ? materials.mushCap.porcini.color.getHex()
+      : 0x8a5b35,
+    russula: (materials.mushCap && materials.mushCap.russula && materials.mushCap.russula.color)
+      ? materials.mushCap.russula.color.getHex()
+      : 0xc28f48,
+    amanita: (materials.mushCap && materials.mushCap.amanita && materials.mushCap.amanita.color)
+      ? materials.mushCap.amanita.color.getHex()
+      : 0xc4372d,
+  };
+
+  // Общие легковесные геометрии и материалы для пней, зарубок и POI (минимум аллокаций и draw calls)
   const shared = {
     stumpBody: new THREE.CylinderGeometry(0.28, 0.36, 0.42, 8),
     stumpCap: new THREE.CylinderGeometry(0.26, 0.26, 0.04, 8),
-    notchRing: new THREE.CylinderGeometry(0.31, 0.33, 0.22, 8),
-    bareBark: new THREE.CylinderGeometry(0.29, 0.31, 0.45, 8),
+    // Открытые кольца без крышек (единичный радиус, масштабируются точно под реальный радиус ствола)
+    notchRing: new THREE.CylinderGeometry(1, 1, 0.14, 14, 1, true),
+    bareBark: new THREE.CylinderGeometry(1, 1, 0.32, 14, 1, true),
     poiRing: new THREE.RingGeometry(0.45, 0.58, 16),
     poiCrate: new THREE.BoxGeometry(0.68, 0.42, 0.48),
     poiWall: new THREE.BoxGeometry(1, 1, 1),
@@ -85,13 +179,18 @@ export function createChunkManager({
     matChestMetal: new THREE.MeshStandardMaterial({ color: 0x3b3d40, roughness: 0.55, metalness: 0.45 }),
     matReed: new THREE.MeshStandardMaterial({ color: 0x5c7538, roughness: 0.86, flatShading: true }),
     matPoiHint: new THREE.MeshBasicMaterial({ color: 0xebd79b, side: THREE.DoubleSide }),
-    matHit: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
-    herbLeaf: new THREE.BoxGeometry(0.18, 0.025, 0.28),
-    herbStem: new THREE.CylinderGeometry(0.015, 0.02, 0.34, 4),
-    herbBloom: new THREE.SphereGeometry(0.055, 5, 4),
-    matHerbLeaf: new THREE.MeshStandardMaterial({ color: 0x458536, roughness: 0.78 }),
-    matYarrowBloom: new THREE.MeshStandardMaterial({ color: 0xf2f0dc, roughness: 0.72 }),
-    treeHitCyl: new THREE.CylinderGeometry(0.65, 0.78, 4.6, 6),
+    // visible: false => 0 draw calls в WebGLRenderer, при этом Raycaster по-прежнему попадает в хитбокс!
+    matHit: new THREE.MeshBasicMaterial({ visible: false }),
+    plantainGeo: buildPlantainGeo(),
+    yarrowGeo: buildYarrowGeo(),
+    matHerbMerged: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78 }),
+    mushGeos: {
+      porcini: buildMergedMushroomGeo(mushCapHex.porcini),
+      russula: buildMergedMushroomGeo(mushCapHex.russula),
+      amanita: buildMergedMushroomGeo(mushCapHex.amanita),
+    },
+    matMushMerged: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.72 }),
+    treeHitCyl: new THREE.CylinderGeometry(0.55, 0.68, 4.6, 6),
     bushHitSphere: new THREE.SphereGeometry(0.75, 6, 5),
     rockHitSphere: new THREE.SphereGeometry(0.95, 6, 5),
   };
@@ -277,6 +376,27 @@ export function createChunkManager({
     limestone: 0xf2ead6,
   };
 
+  function syncTreeOverlayRings(item) {
+    if (!item || item.kind !== 'tree') return;
+    let r = 0.28;
+    let barkY = 0.88;
+    let notchY = 1.24;
+    if (item.envVariantKey && envModels && typeof envModels.getTrunkMetrics === 'function') {
+      const m = envModels.getTrunkMetrics(item.envVariantKey);
+      r = m.radius;
+      barkY = m.barkY;
+      notchY = m.notchY;
+    }
+    if (item.bareBarkMesh) {
+      item.bareBarkMesh.scale.set(r * 1.04, 1, r * 1.04);
+      item.bareBarkMesh.position.y = barkY;
+    }
+    if (item.notchMesh) {
+      item.notchMesh.scale.set(r * 1.05, 1, r * 1.05);
+      item.notchMesh.position.y = notchY;
+    }
+  }
+
   function attachEnvToItem(item, chunk) {
     if (!envModels || !item || item.envHandle) return false;
 
@@ -304,6 +424,7 @@ export function createChunkManager({
       item.envHandle = handle;
       item.envVariantKey = variantKey;
       item.hasGlbModel = true;
+      syncTreeOverlayRings(item);
       if (chunk) chunk.envHandles.push(handle);
       return true;
     }
@@ -912,10 +1033,11 @@ export function createChunkManager({
       localCols.push({ x: poi.x, z: poi.z });
     }
 
-    // 2. Деревья
-    const treeAttempts = centerBiome.treeTarget * 2 + 4;
+    // 2. Деревья (плотность снижена на ~25% под более крупные и пышные кроны Tree1-4.glb)
+    const treeCap = Math.max(4, Math.round(centerBiome.treeTarget * 0.74));
+    const treeAttempts = treeCap * 2 + 4;
     let treeIdx = 0;
-    for (let i = 0; i < treeAttempts && treeIdx < centerBiome.treeTarget + 2; i++) {
+    for (let i = 0; i < treeAttempts && treeIdx < treeCap; i++) {
       const x = x0 + 2 + rng() * (CHUNK_SIZE - 4);
       const z = z0 + 2 + rng() * (CHUNK_SIZE - 4);
       const type = pickWeighted(getBiomeAt(x, z).treeWeights, rng());
@@ -926,7 +1048,7 @@ export function createChunkManager({
       if (getPondFactor(x, z) < 11.2) continue;
       if (getHeightAt(x, z) < WATER_LEVEL + 0.08) continue;
       if (isNearPoi(x, z, 1.5)) continue;
-      if (tooCloseLocal(x, z, 3.9)) continue;
+      if (tooCloseLocal(x, z, 4.4)) continue;
 
       const id = `c_${cx}_${cz}_t_${treeIdx++}`;
       localCols.push({ x, z });
@@ -952,11 +1074,10 @@ export function createChunkManager({
       crown.castShadow = true;
       crown.receiveShadow = true;
       proceduralRoot.add(crown);
-      group.add(proceduralRoot);
-
       if (type === 'apple') {
-        group.add(new THREE.Mesh(templates.appleFruits, materials.appleFruit));
+        proceduralRoot.add(new THREE.Mesh(templates.appleFruits, materials.appleFruit));
       }
+      group.add(proceduralRoot);
 
       const names = { pine: 'Сосна', birch: 'Берёза', apple: 'Дикая яблоня' };
       const savedMod = mods.treeMods.get(id);
@@ -986,14 +1107,15 @@ export function createChunkManager({
 
       if (data.hasNotch) {
         const ring = new THREE.Mesh(shared.notchRing, materials.woodNotch);
-        ring.position.y = 1.25;
         group.add(ring);
+        data.notchMesh = ring;
       }
       if (data.barkLeft < 2) {
         const patch = new THREE.Mesh(shared.bareBark, materials.woodBare);
-        patch.position.y = 0.85;
         group.add(patch);
+        data.bareBarkMesh = patch;
       }
+      syncTreeOverlayRings(data);
 
       group.userData.interactable = data;
       chunk.group.add(group);
@@ -1069,10 +1191,11 @@ export function createChunkManager({
       if (!attachEnvToItem(data, chunk)) applyGlbToItem(data);
     }
 
-    // 4. Ягодные кусты
-    const bushAttempts = centerBiome.bushTarget * 2 + 1;
+    // 4. Ягодные кусты (плотность снижена на ~28% под более крупные кусты Bush1-2.glb)
+    const bushCap = Math.max(2, Math.round(centerBiome.bushTarget * 0.72));
+    const bushAttempts = bushCap * 2 + 2;
     let bushIdx = 0;
-    for (let i = 0; i < bushAttempts && bushIdx < centerBiome.bushTarget + 1; i++) {
+    for (let i = 0; i < bushAttempts && bushIdx < bushCap; i++) {
       const x = x0 + 2 + rng() * (CHUNK_SIZE - 4);
       const z = z0 + 2 + rng() * (CHUNK_SIZE - 4);
       const bType = pickWeighted(getBiomeAt(x, z).bushWeights, rng());
@@ -1083,7 +1206,7 @@ export function createChunkManager({
       if (getPondFactor(x, z) < 10.2) continue;
       if (getHeightAt(x, z) < WATER_LEVEL + 0.05) continue;
       if (isNearPoi(x, z, 0.5)) continue;
-      if (tooCloseLocal(x, z, 2.0)) continue;
+      if (tooCloseLocal(x, z, 2.4)) continue;
 
       const id = `c_${cx}_${cz}_b_${bushIdx++}`;
       localCols.push({ x, z });
@@ -1093,8 +1216,8 @@ export function createChunkManager({
       group.position.set(x, y, z);
 
       const leaves = new THREE.Mesh(templates.bushLeaves, materials.bush[bType]);
-      leaves.castShadow = true;
-      leaves.receiveShadow = true;
+      leaves.castShadow = false;
+      leaves.receiveShadow = false;
       group.add(leaves);
 
       const berries = new THREE.Mesh(templates.bushBerries, materials.berry[bType]);
@@ -1171,7 +1294,7 @@ export function createChunkManager({
       dwCount++;
     }
 
-    // 5. Грибы
+    // 5. Грибы (1 объединённый меш вместо 2)
     const mushMeta = {
       porcini: { name: 'Белые грибы', item: 'Белый гриб', desc: 'Крепкий съедобный гриб (вкуснее на костре)' },
       russula: { name: 'Сыроежки', item: 'Сыроежка', desc: 'Сырыми могут скрутить живот — лучше пожарить' },
@@ -1196,8 +1319,7 @@ export function createChunkManager({
       const y = getHeightAt(x, z);
       const group = new THREE.Group();
       group.position.set(x, y, z);
-      group.add(new THREE.Mesh(templates.mushStems, materials.mushStem));
-      group.add(new THREE.Mesh(templates.mushCaps, materials.mushCap[mType]));
+      group.add(new THREE.Mesh(shared.mushGeos[mType] || shared.mushGeos.porcini, shared.matMushMerged));
 
       const data = {
         id,
@@ -1218,7 +1340,7 @@ export function createChunkManager({
       chunk.interactables.push(data);
     }
 
-    // 6. Лечебные травы (Подорожник и Тысячелистник)
+    // 6. Лечебные травы (Подорожник и Тысячелистник — 1 объединённый меш вместо 4–6)
     const herbTarget = centerBiome.id === 'birch_grove' || centerBiome.id === 'river_lake' ? 3 : 2;
     let herbIdx = 0;
     for (let i = 0; i < herbTarget * 3 && herbIdx < herbTarget; i++) {
@@ -1238,27 +1360,11 @@ export function createChunkManager({
       const group = new THREE.Group();
       group.position.set(x, y, z);
 
-      if (hType === 'plantain') {
-        for (let k = 0; k < 4; k++) {
-          const a = (k / 4) * Math.PI * 2 + 0.3;
-          const lf = new THREE.Mesh(shared.herbLeaf, shared.matHerbLeaf);
-          lf.position.set(Math.cos(a) * 0.11, 0.06, Math.sin(a) * 0.11);
-          lf.rotation.set(0.32, a, 0.1);
-          group.add(lf);
-        }
-      } else {
-        for (let k = 0; k < 3; k++) {
-          const a = (k / 3) * Math.PI * 2;
-          const ox = Math.cos(a) * 0.09;
-          const oz = Math.sin(a) * 0.09;
-          const stem = new THREE.Mesh(shared.herbStem, shared.matHerbLeaf);
-          stem.position.set(ox, 0.17, oz);
-          group.add(stem);
-          const fl = new THREE.Mesh(shared.herbBloom, shared.matYarrowBloom);
-          fl.position.set(ox, 0.36, oz);
-          group.add(fl);
-        }
-      }
+      const herbMesh = new THREE.Mesh(
+        hType === 'plantain' ? shared.plantainGeo : shared.yarrowGeo,
+        shared.matHerbMerged
+      );
+      group.add(herbMesh);
 
       const hit = new THREE.Mesh(shared.poiHitSphere, shared.matHit);
       hit.scale.setScalar(0.5);
@@ -1421,6 +1527,10 @@ export function createChunkManager({
     // 3. Выгружаем дальние чанки и отсекаем объекты по дальности
     const vSq = viewDist * viewDist;
     const dSq = detailDist * detailDist;
+    const bushRockDist = detailDist * 0.82;
+    const bushRockSq = bushRockDist * bushRockDist;
+    const smallDist = Math.min(26, detailDist * 0.65);
+    const smallSq = smallDist * smallDist;
     const hitRangeSq = 22 * 22;
     const chunkCullDist = viewDist + CHUNK_SIZE * 0.8;
     const chunkCullSq = chunkCullDist * chunkCullDist;
@@ -1453,13 +1563,24 @@ export function createChunkManager({
         const dx = it.x - px;
         const dz = it.z - pz;
         const distSq = dx * dx + dz * dz;
-        const isLarge = it.kind === 'tree' || it.kind === 'poi_loot';
-        const vis = distSq <= (isLarge ? vSq : dSq);
+        let maxSq = dSq;
+        if (it.kind === 'tree' || it.kind === 'poi_loot') {
+          maxSq = vSq;
+        } else if (it.kind === 'bush') {
+          maxSq = bushRockSq;
+        } else if (it.kind === 'rock') {
+          maxSq = (it.rockSize || 0.45) < 0.5 ? bushRockSq : dSq;
+        } else if (it.kind === 'mushroom' || it.kind === 'herb') {
+          maxSq = smallSq;
+        }
+        const vis = distSq <= maxSq;
 
         if (it.envHandle && envModels) {
           envModels.setInstanceVisible(it.envHandle, vis);
-          // Держим hitbox-группу активной только рядом с игроком (тапы, гнёзда, ягоды)
-          it.mesh.visible = vis && distSq <= hitRangeSq;
+          // Держим hitbox-группу активной рядом с игроком (0 draw calls благодаря matHit.visible=false),
+          // а деревья с зарубкой/снятой корой — видимыми до detailDist как ориентиры
+          const showMarks = it.kind === 'tree' && (it.hasNotch || it.barkLeft < 2);
+          it.mesh.visible = vis && (distSq <= hitRangeSq || (showMarks && distSq <= dSq));
         } else {
           it.mesh.visible = vis;
         }
@@ -1471,7 +1592,7 @@ export function createChunkManager({
           if (!dw.handle) continue;
           const dx = dw.x - px;
           const dz = dw.z - pz;
-          envModels.setInstanceVisible(dw.handle, dx * dx + dz * dz <= dSq);
+          envModels.setInstanceVisible(dw.handle, dx * dx + dz * dz <= bushRockSq);
         }
         for (let i = 0; i < chunk.poiEnvEntries.length; i++) {
           const pe = chunk.poiEnvEntries[i];

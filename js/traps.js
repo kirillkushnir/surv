@@ -12,7 +12,7 @@ const MATS = {
   ironWood: new THREE.MeshStandardMaterial({ color: 0x423225, roughness: 0.92 }),
   baitBerry: new THREE.MeshStandardMaterial({ color: 0xc93636, roughness: 0.45 }),
   baitMeat: new THREE.MeshStandardMaterial({ color: 0xa84444, roughness: 0.55 }),
-  hitbox: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+  hitbox: new THREE.MeshBasicMaterial({ visible: false }),
   hareFur: new THREE.MeshStandardMaterial({ color: 0xa69b8a, roughness: 0.92 }),
   hareTail: new THREE.MeshStandardMaterial({ color: 0xebe8e0, roughness: 0.95 }),
   deerFur: new THREE.MeshStandardMaterial({ color: 0x8f623d, roughness: 0.88 }),

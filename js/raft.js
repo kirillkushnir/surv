@@ -18,7 +18,7 @@ const MATS = {
   crate: new THREE.MeshStandardMaterial({ color: 0x735235, roughness: 0.9, flatShading: true }),
   crateTrim: new THREE.MeshStandardMaterial({ color: 0x4f3823, roughness: 0.92, flatShading: true }),
   paddle: new THREE.MeshStandardMaterial({ color: 0x856040, roughness: 0.86, flatShading: true }),
-  hitbox: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+  hitbox: new THREE.MeshBasicMaterial({ visible: false }),
 };
 
 const GEO = {

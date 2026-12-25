@@ -201,11 +201,18 @@ export function createAnimalModelsManager({
     if (cfg.rotY) root.rotation.y = cfg.rotY;
     root.add(clonedScene);
 
+    const allowSpeciesShadow = species !== 'hare' && species !== 'snake';
     const meshes = [];
     clonedScene.traverse((obj) => {
       if (!obj.isMesh) return;
       obj.frustumCulled = false;
-      obj.castShadow = shadowsEnabled;
+      const geo = obj.geometry;
+      const triCount = geo
+        ? Math.round((geo.index ? geo.index.count : geo.attributes.position ? geo.attributes.position.count : 0) / 3)
+        : 0;
+      const isMainShadowPart = allowSpeciesShadow && triCount >= 200;
+      obj.userData._castShadowPart = isMainShadowPart;
+      obj.castShadow = shadowsEnabled && isMainShadowPart;
       obj.receiveShadow = shadowsEnabled;
       meshes.push(obj);
     });
@@ -306,7 +313,7 @@ export function createAnimalModelsManager({
 
     function setShadows(enabled) {
       for (let i = 0; i < meshes.length; i++) {
-        meshes[i].castShadow = enabled;
+        meshes[i].castShadow = enabled && !!meshes[i].userData._castShadowPart;
         meshes[i].receiveShadow = enabled;
       }
     }

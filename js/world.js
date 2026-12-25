@@ -189,14 +189,11 @@ export function createWorld(scene) {
     side: THREE.DoubleSide,
   });
   const pickupHitGeo = new THREE.SphereGeometry(0.68, 6, 5);
-  const pickupHitMat = new THREE.MeshBasicMaterial({
-    transparent: true,
-    opacity: 0,
-    depthWrite: false,
-  });
+  const pickupHitMat = new THREE.MeshBasicMaterial({ visible: false });
   const digGeo = new THREE.CylinderGeometry(0.45, 0.65, 0.16, 8);
-  const notchGeo = new THREE.CylinderGeometry(0.31, 0.33, 0.22, 8);
-  const bareBarkGeo = new THREE.CylinderGeometry(0.29, 0.31, 0.45, 8);
+  // Открытые тонкие кольца без крышек (единичный радиус; масштабируются под реальный ствол Tree1-4.glb)
+  const notchGeo = new THREE.CylinderGeometry(1, 1, 0.14, 14, 1, true);
+  const bareBarkGeo = new THREE.CylinderGeometry(1, 1, 0.32, 14, 1, true);
   const stumpBodyGeo = new THREE.CylinderGeometry(0.28, 0.36, 0.42, 8);
   const stumpCapGeo = new THREE.CylinderGeometry(0.26, 0.26, 0.04, 8);
 
@@ -421,6 +418,197 @@ export function createWorld(scene) {
     return true;
   }
 
+  // === ПРОЦЕДУРНЫЕ МЯГКИЕ ТЕКСТУРЫ ДЛЯ ПЛАМЕНИ, УГЛЕЙ И ДЫМА КОСТРА ===
+  function createSoftFlameTexture(size = 128) {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.clearRect(0, 0, size, size);
+    const cx = size * 0.5;
+
+    // Внешний мягкий оранжево-красный язык пламени
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(cx, size * 0.06);
+    ctx.bezierCurveTo(size * 0.72, size * 0.30, size * 0.86, size * 0.66, cx, size * 0.96);
+    ctx.bezierCurveTo(size * 0.14, size * 0.66, size * 0.28, size * 0.30, cx, size * 0.06);
+    ctx.closePath();
+    const outerGrad = ctx.createRadialGradient(cx, size * 0.70, size * 0.04, cx, size * 0.56, size * 0.46);
+    outerGrad.addColorStop(0.0, 'rgba(255, 245, 200, 0.98)');
+    outerGrad.addColorStop(0.28, 'rgba(255, 182, 62, 0.88)');
+    outerGrad.addColorStop(0.62, 'rgba(240, 88, 18, 0.48)');
+    outerGrad.addColorStop(0.88, 'rgba(180, 32, 6, 0.12)');
+    outerGrad.addColorStop(1.0, 'rgba(120, 12, 0, 0.0)');
+    ctx.fillStyle = outerGrad;
+    ctx.fill();
+    ctx.restore();
+
+    // Внутреннее яркое бело-жёлтое ядро у основания
+    ctx.save();
+    const coreGrad = ctx.createRadialGradient(cx, size * 0.76, size * 0.01, cx, size * 0.72, size * 0.24);
+    coreGrad.addColorStop(0.0, 'rgba(255, 255, 242, 1.0)');
+    coreGrad.addColorStop(0.45, 'rgba(255, 234, 150, 0.82)');
+    coreGrad.addColorStop(1.0, 'rgba(255, 160, 40, 0.0)');
+    ctx.fillStyle = coreGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx, size * 0.73, size * 0.20, size * 0.25, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Дополнительный мягкий боковой язычок для естественной формы
+    ctx.save();
+    const tongueGrad = ctx.createRadialGradient(cx - size * 0.08, size * 0.54, 1, cx - size * 0.05, size * 0.50, size * 0.22);
+    tongueGrad.addColorStop(0.0, 'rgba(255, 210, 95, 0.65)');
+    tongueGrad.addColorStop(0.55, 'rgba(245, 105, 22, 0.26)');
+    tongueGrad.addColorStop(1.0, 'rgba(200, 40, 5, 0.0)');
+    ctx.fillStyle = tongueGrad;
+    ctx.beginPath();
+    ctx.ellipse(cx - size * 0.04, size * 0.50, size * 0.14, size * 0.26, -0.14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Гарантируем мягкое затухание в 0 у всех краёв холста (никаких резких рамок)
+    ctx.globalCompositeOperation = 'destination-in';
+    const maskGrad = ctx.createRadialGradient(cx, size * 0.56, size * 0.10, cx, size * 0.52, size * 0.48);
+    maskGrad.addColorStop(0.0, 'rgba(255,255,255,1)');
+    maskGrad.addColorStop(0.72, 'rgba(255,255,255,0.85)');
+    maskGrad.addColorStop(1.0, 'rgba(255,255,255,0)');
+    ctx.fillStyle = maskGrad;
+    ctx.fillRect(0, 0, size, size);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function createEmberBedTexture(size = 128) {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+
+    const half = size * 0.5;
+    const base = ctx.createRadialGradient(half, half, 2, half, half, half * 0.94);
+    base.addColorStop(0.0, 'rgba(255, 196, 86, 0.95)');
+    base.addColorStop(0.32, 'rgba(245, 96, 20, 0.78)');
+    base.addColorStop(0.68, 'rgba(145, 28, 8, 0.36)');
+    base.addColorStop(1.0, 'rgba(50, 8, 0, 0.0)');
+    ctx.fillStyle = base;
+    ctx.fillRect(0, 0, size, size);
+
+    // Несколько ярких тлеющих угольков в центре
+    for (let i = 0; i < 14; i++) {
+      const a = i * 2.39996;
+      const r = Math.sqrt(i / 14) * half * 0.56;
+      const gx = half + Math.cos(a) * r;
+      const gy = half + Math.sin(a) * r;
+      const cr = 3 + (i % 4) * 1.6;
+      const cg = ctx.createRadialGradient(gx, gy, 0.5, gx, gy, cr);
+      cg.addColorStop(0.0, 'rgba(255, 240, 175, 0.85)');
+      cg.addColorStop(0.6, 'rgba(255, 118, 28, 0.35)');
+      cg.addColorStop(1.0, 'rgba(255, 60, 10, 0.0)');
+      ctx.fillStyle = cg;
+      ctx.beginPath();
+      ctx.arc(gx, gy, cr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function createSoftSmokeTexture(size = 128) {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+
+    const half = size * 0.5;
+    const blobs = [
+      [0, 0, 0.44, 0.55],
+      [-0.14, 0.06, 0.30, 0.38],
+      [0.15, -0.05, 0.28, 0.34],
+      [0.04, 0.14, 0.26, 0.32],
+    ];
+    for (const [ox, oy, rad, alpha] of blobs) {
+      const bx = half + ox * size;
+      const by = half + oy * size;
+      const br = rad * size;
+      const g = ctx.createRadialGradient(bx, by, 1, bx, by, br);
+      g.addColorStop(0.0, `rgba(195, 200, 198, ${alpha})`);
+      g.addColorStop(0.55, `rgba(145, 152, 150, ${(alpha * 0.45).toFixed(3)})`);
+      g.addColorStop(1.0, 'rgba(110, 118, 116, 0.0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  const softFlameTex = createSoftFlameTexture(128);
+  const emberBedTex = createEmberBedTexture(128);
+  const softSmokeTex = createSoftSmokeTexture(128);
+
+  function buildCrossedFlameGeo(width, height, yBase, planesCount, rotOffset = 0) {
+    const parts = [];
+    for (let i = 0; i < planesCount; i++) {
+      const p = new THREE.PlaneGeometry(width, height);
+      p.translate(0, yBase, 0);
+      p.rotateY((i / planesCount) * Math.PI + rotOffset);
+      parts.push(p);
+    }
+    return mergeParts(parts);
+  }
+
+  const flameOuterGeo = buildCrossedFlameGeo(0.64, 0.84, 0.40, 3, 0);
+  const flameInnerGeo = buildCrossedFlameGeo(0.38, 0.54, 0.25, 2, Math.PI / 6);
+  const emberBedGeo = new THREE.PlaneGeometry(0.76, 0.76);
+  emberBedGeo.rotateX(-Math.PI / 2);
+
+  const softFlameOuterMat = new THREE.MeshBasicMaterial({
+    map: softFlameTex,
+    color: 0xffb86c,
+    transparent: true,
+    opacity: 0.92,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const softFlameInnerMat = new THREE.MeshBasicMaterial({
+    map: softFlameTex,
+    color: 0xfff5cc,
+    transparent: true,
+    opacity: 0.96,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const emberBedMat = new THREE.MeshBasicMaterial({
+    map: emberBedTex,
+    color: 0xff9a3c,
+    transparent: true,
+    opacity: 0.86,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
   // 3D-костёр
   function createCampfire(x, z) {
     const y = getHeightAt(x, z);
@@ -445,25 +633,41 @@ export function createWorld(scene) {
     }
     group.add(proceduralBase);
 
-    const flameOuter = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.85, 6), mats.flameOuter);
-    flameOuter.position.y = 0.5;
+    // Мягкий светящийся круг тлеющих углей в центре кольца камней
+    const emberBed = new THREE.Mesh(emberBedGeo, emberBedMat);
+    emberBed.position.y = 0.065;
+    group.add(emberBed);
+
+    // Мягкое пламя из 3 пересекающихся плоскостей (объединено в 1 draw call, посажено в дрова)
+    const flameOuter = new THREE.Mesh(flameOuterGeo, softFlameOuterMat);
+    flameOuter.position.y = 0.08;
     group.add(flameOuter);
 
-    const flameInner = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.52, 6), mats.flameInner);
-    flameInner.position.y = 0.42;
+    // Яркое внутреннее ядро пламени из 2 пересекающихся плоскостей (1 draw call)
+    const flameInner = new THREE.Mesh(flameInnerGeo, softFlameInnerMat);
+    flameInner.position.y = 0.06;
     group.add(flameInner);
 
+    // Редкие мягкие полупрозрачные клубы дыма выше пламени (спрайты вместо икосаэдров)
     const smokePuffs = [];
     for (let i = 0; i < 3; i++) {
-      const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(0.14, 1), mats.smoke);
-      puff.position.set(0, 1.0 + i * 0.45, 0);
+      const smMat = new THREE.SpriteMaterial({
+        map: softSmokeTex,
+        color: 0xd0d6d4,
+        transparent: true,
+        opacity: 0.22,
+        depthWrite: false,
+      });
+      const puff = new THREE.Sprite(smMat);
+      puff.position.set(0, 0.85 + i * 0.55, 0);
+      puff.scale.setScalar(0.55);
       puff.userData.phase = i / 3;
       group.add(puff);
       smokePuffs.push(puff);
     }
 
     const light = new THREE.PointLight(0xff8c3b, 4.2, 16, 1.6);
-    light.position.y = 1.1;
+    light.position.y = 0.95;
     group.add(light);
 
     const data = {
@@ -472,6 +676,7 @@ export function createWorld(scene) {
       name: 'Костёр',
       mesh: group,
       proceduralBase,
+      emberBed,
       x,
       z,
       radius: 0.65,
@@ -494,18 +699,41 @@ export function createWorld(scene) {
   }
 
   function updateCampfires(dt, now) {
+    const tSec = now * 0.001;
     for (const f of campfires) {
       if (f.fuel > 0) f.fuel = Math.max(0, f.fuel - dt * 0.45);
       const alive = f.fuel > 0;
       f.flameOuter.visible = alive;
       f.flameInner.visible = alive;
+      if (f.emberBed) f.emberBed.visible = alive;
 
       if (alive) {
-        const flicker = 0.88 + Math.sin(now * 0.015 + f.x) * 0.14;
-        const sizeFactor = Math.max(0.4, f.fuel / 100);
-        f.flameOuter.scale.set(sizeFactor, sizeFactor * flicker, sizeFactor);
-        f.flameInner.scale.set(sizeFactor, sizeFactor * (1.05 - (flicker - 0.88)), sizeFactor);
-        f.light.intensity = (2.6 + sizeFactor * 2.2) * flicker;
+        const phase = f.x * 1.7 + f.z * 1.3;
+        const flickA = 0.90 + Math.sin(tSec * 11.5 + phase) * 0.09 + Math.sin(tSec * 19.3 + phase * 1.4) * 0.05;
+        const flickB = 0.92 + Math.cos(tSec * 14.2 + phase * 0.8) * 0.10;
+        const sizeFactor = Math.max(0.38, Math.min(1.05, 0.42 + (f.fuel / 100) * 0.63));
+
+        f.flameOuter.scale.set(
+          sizeFactor * (0.94 + (flickB - 0.92) * 0.6),
+          sizeFactor * flickA,
+          sizeFactor * (0.94 - (flickB - 0.92) * 0.4)
+        );
+        f.flameOuter.rotation.z = Math.sin(tSec * 6.4 + phase) * 0.075;
+        f.flameOuter.rotation.x = Math.cos(tSec * 5.2 + phase) * 0.055;
+
+        f.flameInner.scale.set(
+          sizeFactor * 0.96,
+          sizeFactor * (0.96 + (flickB - 0.92) * 1.25),
+          sizeFactor * 0.96
+        );
+        f.flameInner.rotation.z = Math.cos(tSec * 8.1 + phase) * 0.06;
+
+        if (f.emberBed) {
+          const emberPulse = 0.92 + Math.sin(tSec * 5.4 + phase) * 0.08;
+          f.emberBed.scale.setScalar(sizeFactor * emberPulse);
+        }
+
+        f.light.intensity = (2.5 + sizeFactor * 2.3) * flickA;
       } else {
         f.light.intensity = 0;
       }
@@ -513,11 +741,16 @@ export function createWorld(scene) {
       for (const puff of f.smokePuffs) {
         puff.visible = alive;
         if (!alive) continue;
-        puff.userData.phase = (puff.userData.phase + dt * 0.45) % 1;
+        puff.userData.phase = (puff.userData.phase + dt * 0.28) % 1;
         const p = puff.userData.phase;
-        puff.position.y = 0.9 + p * 1.9;
-        puff.position.x = Math.sin(p * 6 + f.z) * 0.14;
-        puff.scale.setScalar(0.55 + p * 1.1);
+        puff.position.y = 0.78 + p * 1.95;
+        puff.position.x = Math.sin(p * 4.5 + f.z) * 0.16 + p * 0.18;
+        puff.position.z = Math.cos(p * 3.8 + f.x) * 0.12;
+        const s = 0.42 + p * 0.95;
+        puff.scale.set(s, s * 0.88, 1);
+        if (puff.material) {
+          puff.material.opacity = Math.sin(p * Math.PI) * 0.24;
+        }
       }
     }
 
@@ -544,19 +777,38 @@ export function createWorld(scene) {
     }
   }
 
+  function getTreeTrunkRingParams(tree) {
+    if (tree && tree.envVariantKey && envModelsMgr && typeof envModelsMgr.getTrunkMetrics === 'function') {
+      return envModelsMgr.getTrunkMetrics(tree.envVariantKey);
+    }
+    return { radius: 0.28, barkY: 0.88, notchY: 1.24 };
+  }
+
   function addNotchToTree(tree) {
     if (tree.hasNotch) return;
     tree.hasNotch = true;
-    const ring = new THREE.Mesh(notchGeo, mats.woodNotch);
-    ring.position.y = 1.25;
-    tree.mesh.add(ring);
+    const m = getTreeTrunkRingParams(tree);
+    if (!tree.notchMesh) {
+      const ring = new THREE.Mesh(notchGeo, mats.woodNotch);
+      tree.mesh.add(ring);
+      tree.notchMesh = ring;
+    }
+    tree.notchMesh.scale.set(m.radius * 1.05, 1, m.radius * 1.05);
+    tree.notchMesh.position.y = m.notchY;
+    tree.mesh.visible = true;
     chunks.recordTreeMod(tree);
   }
 
   function stripTreeBark(tree) {
-    const patch = new THREE.Mesh(bareBarkGeo, mats.woodBare);
-    patch.position.y = 0.85;
-    tree.mesh.add(patch);
+    const m = getTreeTrunkRingParams(tree);
+    if (!tree.bareBarkMesh) {
+      const patch = new THREE.Mesh(bareBarkGeo, mats.woodBare);
+      tree.mesh.add(patch);
+      tree.bareBarkMesh = patch;
+    }
+    tree.bareBarkMesh.scale.set(m.radius * 1.04, 1, m.radius * 1.04);
+    tree.bareBarkMesh.position.y = m.barkY;
+    tree.mesh.visible = true;
     chunks.recordTreeMod(tree);
   }
 

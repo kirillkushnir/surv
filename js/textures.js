@@ -373,16 +373,23 @@ export function createWorldMaterials() {
       roughness: 0.82,
     }),
     woodBare: new THREE.MeshStandardMaterial({
-      color: 0xad8154,
+      color: 0xc99c6b,
       map: m.wood.map,
       normalMap: m.wood.normalMap,
-      roughness: 0.8,
+      roughness: 0.84,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     }),
     woodNotch: new THREE.MeshStandardMaterial({
-      color: 0xe8c98e,
-      emissive: 0x3b2a10,
+      color: 0xe6c88e,
+      emissive: 0x2a1d0a,
       map: m.wood.map,
-      roughness: 0.75,
+      normalMap: m.wood.normalMap,
+      roughness: 0.78,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     }),
 
     shelterPole: new THREE.MeshStandardMaterial({

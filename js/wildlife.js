@@ -33,7 +33,7 @@ const MATS = {
   snakeEye: new THREE.MeshBasicMaterial({ color: 0xe6b83c }),
   snakeHole: new THREE.MeshStandardMaterial({ color: 0x1a1c19, roughness: 1.0 }),
   snakeMound: new THREE.MeshStandardMaterial({ color: 0x524536, roughness: 0.94 }),
-  hitbox: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+  hitbox: new THREE.MeshBasicMaterial({ visible: false }),
 };
 
 const GEO_SEG = new THREE.SphereGeometry(0.08, 6, 5);

@@ -136,7 +136,10 @@ export function createGraphicsConfig({ renderer, scene, sunLight }) {
 
     document.body.classList.toggle('gfx-low', p.id === 'low');
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, p.pixelRatioCap));
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    const mobileCap = p.id === 'ultra' ? 1.5 : p.id === 'high' ? 1.25 : p.pixelRatioCap;
+    const effectiveCap = isMobile ? Math.min(1.5, mobileCap) : p.pixelRatioCap;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, effectiveCap));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
 
     const shadowsChanged = renderer.shadowMap.enabled !== p.shadows;

@@ -643,8 +643,33 @@ function createAtmosphereParticles(scene, renderer) {
   points.frustumCulled = false;
   scene.add(points);
 
-  const EMBER_MAX = 48;
+  function createSparkTexture(size = 64) {
+    if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const ctx = c.getContext('2d');
+      if (ctx) {
+        const half = size * 0.5;
+        const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+        grad.addColorStop(0.0, 'rgba(255, 252, 232, 1.0)');
+        grad.addColorStop(0.24, 'rgba(255, 214, 118, 0.92)');
+        grad.addColorStop(0.55, 'rgba(255, 120, 32, 0.38)');
+        grad.addColorStop(1.0, 'rgba(255, 70, 10, 0.0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, size, size);
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.needsUpdate = true;
+        return tex;
+      }
+    }
+    return null;
+  }
+
+  const EMBER_MAX = 56;
   const ePos = new Float32Array(EMBER_MAX * 3);
+  const eCol = new Float32Array(EMBER_MAX * 3);
   const eLife = new Float32Array(EMBER_MAX);
   const eVel = [];
   for (let i = 0; i < EMBER_MAX; i++) {
@@ -654,11 +679,16 @@ function createAtmosphereParticles(scene, renderer) {
   }
   const eGeo = new THREE.BufferGeometry();
   eGeo.setAttribute('position', new THREE.BufferAttribute(ePos, 3));
+  eGeo.setAttribute('color', new THREE.BufferAttribute(eCol, 3));
+  const sparkTex = createSparkTexture(64);
   const eMat = new THREE.PointsMaterial({
-    color: 0xffb347,
-    size: 0.14,
+    color: 0xffffff,
+    map: sparkTex,
+    size: 0.052,
+    sizeAttenuation: true,
+    vertexColors: true,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.95,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -669,24 +699,26 @@ function createAtmosphereParticles(scene, renderer) {
   let emberCursor = 0;
   let spawnCd = 0;
 
-  function updateEmbers(dt, campfires) {
+  function updateEmbers(dt, campfires, windStrength = 0.2) {
     spawnCd -= dt;
     if (spawnCd <= 0 && campfires.length) {
-      spawnCd = 0.08;
+      spawnCd = 0.075;
       for (const f of campfires) {
         if (f.fuel <= 0) continue;
         const i = emberCursor;
         emberCursor = (emberCursor + 1) % EMBER_MAX;
-        const y0 = getHeightAt(f.x, f.z) + 0.42;
-        ePos[i * 3] = f.x + (Math.random() - 0.5) * 0.32;
+        const y0 = getHeightAt(f.x, f.z) + 0.20 + Math.random() * 0.14;
+        const ang = Math.random() * Math.PI * 2;
+        const rad = Math.random() * 0.18;
+        ePos[i * 3] = f.x + Math.cos(ang) * rad;
         ePos[i * 3 + 1] = y0;
-        ePos[i * 3 + 2] = f.z + (Math.random() - 0.5) * 0.32;
+        ePos[i * 3 + 2] = f.z + Math.sin(ang) * rad;
         eLife[i] = 0.001;
         eVel[i] = {
-          vx: (Math.random() - 0.5) * 0.45,
-          vy: 1.15 + Math.random() * 1.1,
-          vz: (Math.random() - 0.5) * 0.45,
-          max: 0.9 + Math.random() * 0.9,
+          vx: (Math.random() - 0.5) * 0.28 + windStrength * 0.26,
+          vy: 0.85 + Math.random() * 0.95,
+          vz: (Math.random() - 0.5) * 0.28 + windStrength * 0.14,
+          max: 0.85 + Math.random() * 0.85,
         };
       }
     }
@@ -695,17 +727,32 @@ function createAtmosphereParticles(scene, renderer) {
     for (let i = 0; i < EMBER_MAX; i++) {
       if (eLife[i] <= 0) continue;
       eLife[i] += dt;
-      if (eLife[i] >= eVel[i].max) {
+      const ratio = eLife[i] / eVel[i].max;
+      if (ratio >= 1.0) {
         eLife[i] = 0;
         ePos[i * 3 + 1] = -999;
+        eCol[i * 3] = 0;
+        eCol[i * 3 + 1] = 0;
+        eCol[i * 3 + 2] = 0;
       } else {
-        ePos[i * 3] += (eVel[i].vx + Math.sin(eLife[i] * 7 + i) * 0.2) * dt;
-        ePos[i * 3 + 1] += eVel[i].vy * dt;
-        ePos[i * 3 + 2] += (eVel[i].vz + Math.cos(eLife[i] * 6 + i) * 0.2) * dt;
+        const flutter = 1.0 - ratio * 0.35;
+        ePos[i * 3] += (eVel[i].vx + Math.sin(eLife[i] * 8.5 + i * 1.7) * 0.16) * dt;
+        ePos[i * 3 + 1] += eVel[i].vy * flutter * dt;
+        ePos[i * 3 + 2] += (eVel[i].vz + Math.cos(eLife[i] * 7.2 + i * 1.3) * 0.16) * dt;
+        // Плавное затухание от бело-золотого к оранжево-красному и в 0 (в AdditiveBlending)
+        const fadeIn = Math.min(1, ratio * 6.0);
+        const fadeOut = Math.pow(1.0 - ratio, 1.45);
+        const lum = fadeIn * fadeOut;
+        eCol[i * 3] = 1.0 * lum;
+        eCol[i * 3 + 1] = (0.82 - ratio * 0.55) * lum;
+        eCol[i * 3 + 2] = (0.38 - ratio * 0.36) * lum;
       }
       dirty = true;
     }
-    if (dirty) eGeo.attributes.position.needsUpdate = true;
+    if (dirty) {
+      eGeo.attributes.position.needsUpdate = true;
+      eGeo.attributes.color.needsUpdate = true;
+    }
   }
 
   return { points, mat, embers, updateEmbers };
@@ -1238,7 +1285,7 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
       atmo.mat.uniforms.uTime.value = shared.uTime.value;
       atmo.mat.uniforms.uRain.value = rainIntensity;
       atmo.mat.uniforms.uCenter.value.set(playerX, playerY, playerZ);
-      atmo.updateEmbers(dt, campfires);
+      atmo.updateEmbers(dt, campfires, lastWindStrength);
     }
 
     rainLens.update(dt, rainIntensity, p.rainLens);

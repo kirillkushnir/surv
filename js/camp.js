@@ -32,7 +32,7 @@ const MATS = {
   hideDry: new THREE.MeshStandardMaterial({ color: 0xc29869, roughness: 0.82 }),
   readyRing: new THREE.MeshBasicMaterial({ color: 0xebd79b, side: THREE.DoubleSide }),
   waterRing: new THREE.MeshBasicMaterial({ color: 0x79d2e6, side: THREE.DoubleSide }),
-  hitbox: new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+  hitbox: new THREE.MeshBasicMaterial({ visible: false }),
 };
 
 const GEO = {
