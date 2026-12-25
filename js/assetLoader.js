@@ -16,11 +16,7 @@ export const MODEL_MANIFEST = {
   rock_limestone: { url: './assets/models/rock_limestone.glb', targetHeight: 0.72, yOffset: -0.06, rotY: 0 },
 
   // Персонаж загружается напрямую из ./assets/survivor.glb в js/playerModel.js
-
-  // Фауна (волк загружается напрямую из ./assets/Wolf.glb в js/wolfModel.js)
-  hare: { url: './assets/models/hare.glb', targetHeight: 0.45, yOffset: 0, rotY: 0 },
-  deer: { url: './assets/models/deer.glb', targetHeight: 1.65, yOffset: 0, rotY: 0 },
-  boar: { url: './assets/models/boar.glb', targetHeight: 0.88, yOffset: 0, rotY: 0 },
+  // Вся фауна (Wolf, Deer, Rabbit, Snake, Boar, Bear) загружается напрямую из ./assets/ в js/animalModels.js
 };
 
 function cloneSkinnedHierarchy(source) {

@@ -200,40 +200,41 @@ function createAnimalMesh(type, isAlpha = false) {
   const legs = [];
   let headPivot = null;
   let rearPivot = null;
+  const proceduralRoot = new THREE.Group();
 
   if (type === 'hare') {
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.24, 0.44), MATS.hareFur);
     body.position.y = 0.22;
     body.castShadow = true;
-    g.add(body);
+    proceduralRoot.add(body);
 
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.18, 0.22), MATS.hareFur);
     head.position.set(0, 0.34, 0.25);
     head.castShadow = true;
-    g.add(head);
+    proceduralRoot.add(head);
 
     for (const s of [-1, 1]) {
       const ear = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.24, 0.06), MATS.hareFur);
       ear.position.set(s * 0.06, 0.52, 0.2);
       ear.rotation.x = -0.22;
-      g.add(ear);
+      proceduralRoot.add(ear);
     }
 
     const tail = new THREE.Mesh(new THREE.SphereGeometry(0.07, 6, 5), MATS.hareTail);
     tail.position.set(0, 0.24, -0.25);
-    g.add(tail);
+    proceduralRoot.add(tail);
 
     for (const [lx, lz] of [[-0.1, 0.14], [0.1, 0.14], [-0.11, -0.14], [0.11, -0.14]]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.16, 0.09), MATS.hareFur);
       leg.position.set(lx, 0.08, lz);
-      g.add(leg);
+      proceduralRoot.add(leg);
       legs.push(leg);
     }
   } else if (type === 'deer') {
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.52, 1.18), MATS.deerFur);
     body.position.y = 0.92;
     body.castShadow = true;
-    g.add(body);
+    proceduralRoot.add(body);
 
     headPivot = new THREE.Group();
     headPivot.position.set(0, 1.08, 0.44);
@@ -261,24 +262,24 @@ function createAnimalMesh(type, isAlpha = false) {
       branch.rotation.x = 0.65;
       headPivot.add(branch);
     }
-    g.add(headPivot);
+    proceduralRoot.add(headPivot);
 
     const tail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.14), MATS.deerBelly);
     tail.position.set(0, 1.0, -0.62);
-    g.add(tail);
+    proceduralRoot.add(tail);
 
     for (const [lx, lz] of [[-0.2, 0.4], [0.2, 0.4], [-0.2, -0.4], [0.2, -0.4]]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.72, 0.11), MATS.deerFur);
       leg.position.set(lx, 0.36, lz);
       leg.castShadow = true;
-      g.add(leg);
+      proceduralRoot.add(leg);
       legs.push(leg);
     }
   } else if (type === 'boar') {
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.52, 1.02), MATS.boarFur);
     body.position.y = 0.54;
     body.castShadow = true;
-    g.add(body);
+    proceduralRoot.add(body);
 
     headPivot = new THREE.Group();
     headPivot.position.set(0, 0.56, 0.5);
@@ -303,13 +304,13 @@ function createAnimalMesh(type, isAlpha = false) {
       eye.position.set(s * 0.18, 0.1, 0.28);
       headPivot.add(eye);
     }
-    g.add(headPivot);
+    proceduralRoot.add(headPivot);
 
     for (const [lx, lz] of [[-0.22, 0.32], [0.22, 0.32], [-0.22, -0.32], [0.22, -0.32]]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.36, 0.12), MATS.boarFur);
       leg.position.set(lx, 0.18, lz);
       leg.castShadow = true;
-      g.add(leg);
+      proceduralRoot.add(leg);
       legs.push(leg);
     }
   } else if (type === 'bear') {
@@ -370,19 +371,18 @@ function createAnimalMesh(type, isAlpha = false) {
       torso.add(leg);
       legs.push(leg);
     }
-    g.add(rearPivot);
+    proceduralRoot.add(rearPivot);
   } else {
     const furMat = isAlpha ? MATS.alphaFur : MATS.wolfFur;
     const chestMat = isAlpha ? MATS.alphaMane : MATS.wolfLight;
     const eyeMat = isAlpha ? MATS.eyeAlpha : MATS.eyePred;
 
-    const visualRoot = new THREE.Group();
-    if (isAlpha) visualRoot.scale.setScalar(1.2);
+    if (isAlpha) proceduralRoot.scale.setScalar(1.2);
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.42, 0.98), furMat);
     body.position.y = 0.64;
     body.castShadow = true;
-    visualRoot.add(body);
+    proceduralRoot.add(body);
 
     const chest = new THREE.Mesh(
       new THREE.BoxGeometry(isAlpha ? 0.52 : 0.42, isAlpha ? 0.42 : 0.32, isAlpha ? 0.42 : 0.34),
@@ -390,7 +390,7 @@ function createAnimalMesh(type, isAlpha = false) {
     );
     chest.position.set(0, isAlpha ? 0.64 : 0.58, 0.34);
     chest.castShadow = true;
-    visualRoot.add(chest);
+    proceduralRoot.add(chest);
 
     headPivot = new THREE.Group();
     headPivot.position.set(0, 0.78, 0.48);
@@ -413,23 +413,24 @@ function createAnimalMesh(type, isAlpha = false) {
       eye.position.set(s * 0.1, 0.1, 0.3);
       headPivot.add(eye);
     }
-    visualRoot.add(headPivot);
+    proceduralRoot.add(headPivot);
 
     const tail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.12, 0.46), furMat);
     tail.position.set(0, 0.68, -0.66);
     tail.rotation.x = -0.45;
-    visualRoot.add(tail);
+    proceduralRoot.add(tail);
 
     for (const [lx, lz] of [[-0.16, 0.34], [0.16, 0.34], [-0.16, -0.34], [0.16, -0.34]]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.48, 0.1), furMat);
       leg.position.set(lx, 0.24, lz);
       leg.castShadow = true;
-      visualRoot.add(leg);
+      proceduralRoot.add(leg);
       legs.push(leg);
     }
-    g.add(visualRoot);
-    g.userData.proceduralRoot = visualRoot;
   }
+
+  g.add(proceduralRoot);
+  g.userData.proceduralRoot = proceduralRoot;
 
   const spec = ANIMAL_SPECS[type];
   const hitScale = isAlpha ? 1.2 : 1.0;
@@ -475,7 +476,7 @@ export function createFaunaSystem(ctx) {
     getSnakes,
     onHitSnake,
     tracking = null,
-    wolfModel = null,
+    animalModels = null,
   } = ctx;
 
   const rng = createRng(202690);
@@ -488,7 +489,7 @@ export function createFaunaSystem(ctx) {
   let predatorGraceTimer = 0;
   let packSeq = 1;
   let assetLoader = null;
-  let wolfModelMgr = wolfModel;
+  let animalModelsMgr = animalModels;
   let prevPlayerX = state.x;
   let prevPlayerZ = state.z;
 
@@ -502,36 +503,36 @@ export function createFaunaSystem(ctx) {
     return base;
   }
 
-  function attachWolfGlb(a) {
-    if (!a || a.animalType !== 'wolf' || a.wolfCtrl) return false;
-    if (!wolfModelMgr || !wolfModelMgr.isLoaded()) {
+  function attachAnimalGlb(a) {
+    if (!a || a.animCtrl) return false;
+    if (!animalModelsMgr || !animalModelsMgr.isLoaded(a.animalType)) {
       if (a.mesh && a.mesh.userData && a.mesh.userData.proceduralRoot) {
         a.mesh.userData.proceduralRoot.visible = true;
       }
       return false;
     }
-    const ctrl = wolfModelMgr.createInstance({ isAlpha: !!a.isAlpha });
+    const ctrl = animalModelsMgr.createInstance(a.animalType, { isAlpha: !!a.isAlpha });
     if (!ctrl) return false;
 
     if (a.mesh.userData.proceduralRoot) {
       a.mesh.userData.proceduralRoot.visible = false;
     }
     a.mesh.add(ctrl.root);
-    a.wolfCtrl = ctrl;
+    a.animCtrl = ctrl;
     a.hasGlbModel = true;
     return true;
   }
 
-  function applyWolfModel(mgr) {
-    if (mgr) wolfModelMgr = mgr;
-    if (!wolfModelMgr || !wolfModelMgr.isLoaded()) return;
+  function applyAnimalModels(mgr) {
+    if (mgr) animalModelsMgr = mgr;
+    if (!animalModelsMgr) return;
     for (let i = 0; i < animals.length; i++) {
-      if (animals[i].animalType === 'wolf') attachWolfGlb(animals[i]);
+      attachAnimalGlb(animals[i]);
     }
   }
 
   function swapAnimalToGlb(a) {
-    if (a.animalType === 'wolf' && (a.wolfCtrl || (wolfModelMgr && wolfModelMgr.isLoaded()))) return;
+    if (a.animCtrl || (animalModelsMgr && animalModelsMgr.isLoaded(a.animalType))) return;
     if (!assetLoader || !assetLoader.has(a.animalType) || a.hasGlbModel) return;
     const inst = assetLoader.instantiate(a.animalType);
     if (!inst) return;
@@ -683,9 +684,9 @@ export function createFaunaSystem(ctx) {
   function recycleAnimal(a) {
     const idx = animals.indexOf(a);
     if (idx !== -1) animals.splice(idx, 1);
-    if (a.wolfCtrl) {
-      a.wolfCtrl.dispose();
-      a.wolfCtrl = null;
+    if (a.animCtrl) {
+      a.animCtrl.dispose();
+      a.animCtrl = null;
       a.hasGlbModel = false;
     }
     world.removeInteractable(a);
@@ -730,6 +731,7 @@ export function createFaunaSystem(ctx) {
       data.trappedTimer = 0;
       data.spikeCd = 0;
       data.drinkTimer = 0;
+      data.grazeTimer = 0;
       data.wateredSlot = -1;
       data.trackDist = 0;
       data.warned = false;
@@ -739,7 +741,7 @@ export function createFaunaSystem(ctx) {
       data.mesh.position.set(pt.x, y, pt.z);
       data.mesh.rotation.y = angle;
       data.mesh.visible = true;
-      if (type === 'wolf') attachWolfGlb(data);
+      attachAnimalGlb(data);
     } else {
       const mesh = createAnimalMesh(type, isAlpha);
       mesh.position.set(pt.x, y, pt.z);
@@ -777,6 +779,7 @@ export function createFaunaSystem(ctx) {
         trappedTimer: 0,
         spikeCd: 0,
         drinkTimer: 0,
+        grazeTimer: 0,
         wateredSlot: -1,
         trackDist: 0,
         warned: false,
@@ -785,8 +788,7 @@ export function createFaunaSystem(ctx) {
         poisonPuffCd: 0,
       };
       mesh.userData.interactable = data;
-      if (type === 'wolf') attachWolfGlb(data);
-      else if (assetLoader) swapAnimalToGlb(data);
+      if (!attachAnimalGlb(data) && assetLoader) swapAnimalToGlb(data);
     }
 
     scene.add(data.mesh);
@@ -885,6 +887,7 @@ export function createFaunaSystem(ctx) {
     const py = getHeightAt(px, pz);
     const preyName = prey.name;
 
+    if (prey.animCtrl) prey.animCtrl.stopForDeath();
     recycleAnimal(prey);
     respawnQueue.push({ timer: 110 + rng() * 80 });
 
@@ -933,7 +936,7 @@ export function createFaunaSystem(ctx) {
     const az = a.z;
     const ay = getHeightAt(ax, az);
 
-    if (a.wolfCtrl) a.wolfCtrl.stopForDeath();
+    if (a.animCtrl) a.animCtrl.stopForDeath();
     recycleAnimal(a);
     playerAnim.spawnBurst(ax, ay + 0.45, az, 'dirt');
 
@@ -981,7 +984,7 @@ export function createFaunaSystem(ctx) {
   function captureAnimal(a) {
     if (!animals.includes(a)) return null;
     const spec = getAnimalStats(a);
-    if (a.wolfCtrl) a.wolfCtrl.stopForDeath();
+    if (a.animCtrl) a.animCtrl.stopForDeath();
     recycleAnimal(a);
     respawnQueue.push({ timer: 120 + rng() * 90 });
     return {
@@ -1425,6 +1428,7 @@ export function createFaunaSystem(ctx) {
       let isHowling = false;
       let isDrinking = false;
       let isRearing = false;
+      let isGrazing = false;
 
       const nearFire = a.hostile
         ? world.campfires.find((f) => f.fuel > 0 && Math.hypot(f.x - a.x, f.z - a.z) < 6.0) ||
@@ -1445,7 +1449,7 @@ export function createFaunaSystem(ctx) {
         targetAngle = Math.atan2(dxP, dzP);
         if (!playerSafe && distP <= spec.attackDist * 0.9 && a.attackCooldown <= 0) {
           a.attackCooldown = 1.8;
-          if (a.wolfCtrl) a.wolfCtrl.playAttack();
+          if (a.animCtrl) a.animCtrl.playAttack();
           damagePlayer(Math.round(spec.damage * 0.75), `${a.name} огрызается из капкана! Отойди и бей издали`);
         }
       } else if (a.howlTimer > 0) {
@@ -1461,6 +1465,7 @@ export function createFaunaSystem(ctx) {
         targetAngle = Math.atan2(-dxP, -dzP);
         speed = a.hp < a.maxHp * 0.65 ? spec.runSpeed * 0.82 : spec.runSpeed;
         a.drinkTimer = 0;
+        a.grazeTimer = 0;
       } else if (a.hostile) {
         const baseDetect = a.animalType === 'wolf' && isNight ? spec.detectDist * 1.3 : spec.detectDist;
         const satiatedMult = a.satiatedTimer > 0 ? 0.42 : 1.0;
@@ -1491,7 +1496,7 @@ export function createFaunaSystem(ctx) {
 
           if (huntTarget.dist <= 1.55 && a.huntAttackCd <= 0) {
             a.huntAttackCd = 1.15;
-            if (a.wolfCtrl) a.wolfCtrl.playAttack();
+            if (a.animCtrl) a.animCtrl.playAttack();
             prey.hp -= a.isAlpha ? 28 : 22;
             prey.fleeTimer = 5.5;
             if (tracking) {
@@ -1523,6 +1528,7 @@ export function createFaunaSystem(ctx) {
           if (!a.warned) {
             a.warned = true;
             a.roarTimer = 2.0;
+            if (a.animCtrl) a.animCtrl.playAttack();
             showToast('Глухой рёв бурого медведя! Медленно отступай и не подходи ближе');
           }
         } else if (
@@ -1577,7 +1583,7 @@ export function createFaunaSystem(ctx) {
             }
             if (distP <= spec.attackDist && a.attackCooldown <= 0) {
               a.attackCooldown = a.animalType === 'bear' ? 1.85 : a.isAlpha ? 1.45 : 1.65;
-              if (a.wolfCtrl) a.wolfCtrl.playAttack();
+              if (a.animCtrl) a.animCtrl.playAttack();
               const trauma =
                 a.animalType === 'bear'
                   ? { bleed: 46, injury: 38, reason: 'Тяжёлый удар медвежьей лапы — сильное кровотечение и ушиб!' }
@@ -1647,15 +1653,18 @@ export function createFaunaSystem(ctx) {
 
         if (nearPred) {
           a.drinkTimer = 0;
+          a.grazeTimer = 0;
           a.fleeTimer = 2.2;
           targetAngle = Math.atan2(a.x - nearPred.x, a.z - nearPred.z);
           speed = a.hp < a.maxHp * 0.7 ? spec.runSpeed * 0.82 : spec.runSpeed;
         } else if (!playerSafe && distP < spookDist) {
           a.drinkTimer = 0;
+          a.grazeTimer = 0;
           a.fleeTimer = 2.2;
           targetAngle = Math.atan2(-dxP, -dzP);
           speed = a.hp < a.maxHp * 0.7 ? spec.runSpeed * 0.82 : spec.runSpeed;
         } else if (waterSlot !== -1 && a.wateredSlot !== waterSlot) {
+          a.grazeTimer = 0;
           const pond = getNearestPondCenter ? getNearestPondCenter(a.x, a.z) : null;
           if (pond && Number.isFinite(pond.x) && Math.hypot(pond.x - a.x, pond.z - a.z) < 55) {
             if (getPondFactor(a.x, a.z) <= 11.6 || getHeightAt(a.x, a.z) <= WATER_LEVEL + 0.38) {
@@ -1672,6 +1681,12 @@ export function createFaunaSystem(ctx) {
           } else {
             a.wateredSlot = waterSlot;
           }
+        } else if (a.grazeTimer > 0) {
+          // Спокойная пастьба / осмотр (для оленя — чередование Graze и Idle, для зайца — Idle)
+          a.grazeTimer -= dt;
+          speed = 0;
+          isGrazing = a.animalType === 'deer' && a.grazeTimer > 1.2;
+          targetAngle = a.wanderAngle;
         } else {
           a.wanderTimer -= dt;
           if (a.wanderTimer <= 0) {
@@ -1679,6 +1694,11 @@ export function createFaunaSystem(ctx) {
             const distHome = Math.hypot(a.x - a.homeX, a.z - a.homeZ);
             a.wanderAngle =
               distHome > 20 ? Math.atan2(a.homeX - a.x, a.homeZ - a.z) : rng() * Math.PI * 2;
+            if (a.animalType === 'deer' && rng() < 0.45) {
+              a.grazeTimer = 3.2 + rng() * 2.8;
+            } else if (a.animalType === 'hare' && rng() < 0.35) {
+              a.grazeTimer = 1.6 + rng() * 2.0;
+            }
           }
           targetAngle = a.wanderAngle;
         }
@@ -1728,13 +1748,16 @@ export function createFaunaSystem(ctx) {
 
       const headPivot = a.mesh.userData.headPivot;
       if (headPivot) {
-        const targetPitch = isHowling ? -0.68 : isDrinking ? 0.58 : isRearing ? -0.22 : 0;
+        const targetPitch = isHowling ? -0.68 : isDrinking || isGrazing ? 0.58 : isRearing ? -0.22 : 0;
         headPivot.rotation.x += (targetPitch - headPivot.rotation.x) * Math.min(1, dt * 7);
       }
 
-      if (a.wolfCtrl) {
+      if (a.animCtrl) {
         if (a.hp > 0 && a.mesh.visible && distP <= 60) {
-          a.wolfCtrl.update(dt, {
+          const animState =
+            a.animalType === 'deer' && (isGrazing || isDrinking) ? 'Graze' : null;
+          a.animCtrl.update(dt, {
+            state: animState,
             speed,
             walkSpeed: spec.walkSpeed,
             runSpeed: spec.runSpeed,
@@ -1809,6 +1832,6 @@ export function createFaunaSystem(ctx) {
     captureAnimal,
     trapBigAnimal,
     applyGlbModels,
-    applyWolfModel,
+    applyAnimalModels,
   };
 }

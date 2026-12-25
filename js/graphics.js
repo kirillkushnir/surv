@@ -199,9 +199,10 @@ export async function runGraphicsPreload({
   visuals = null,
   assets = null,
   fauna = null,
+  wildlife = null,
   playerAnim = null,
   playerModel = null,
-  wolfModel = null,
+  animalModels = null,
 }) {
   const loader = document.getElementById('boot-loader');
   const statusEl = document.getElementById('boot-status');
@@ -220,15 +221,16 @@ export async function runGraphicsPreload({
   scene.environment = buildSkyEnvironment(renderer);
   scene.environmentIntensity = 0.52;
 
-  if (playerModel || wolfModel) {
+  if (playerModel || animalModels) {
     setProgress(54, 'Загрузка 3D-моделей персонажа и фауны...');
     await nextFrame();
     await Promise.all([
       playerModel ? playerModel.load() : Promise.resolve(false),
-      wolfModel ? wolfModel.preload() : Promise.resolve(false),
+      animalModels ? animalModels.preloadAll() : Promise.resolve([]),
     ]);
-    if (wolfModel && fauna && fauna.applyWolfModel) {
-      fauna.applyWolfModel(wolfModel);
+    if (animalModels) {
+      if (fauna && fauna.applyAnimalModels) fauna.applyAnimalModels(animalModels);
+      if (wildlife && wildlife.applyAnimalModels) wildlife.applyAnimalModels(animalModels);
     }
   }
 

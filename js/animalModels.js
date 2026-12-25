@@ -2,14 +2,63 @@ import * as THREE from 'three';
 import { GLTFLoader } from './lib/GLTFLoader.js';
 import * as SkeletonUtils from './lib/SkeletonUtils.js';
 
-export const WOLF_MODEL_CONFIG = {
-  // Строго относительный путь с заглавной W (критично для GitHub Pages и Capacitor)
-  url: './assets/Wolf.glb',
-  // Модель экспортирована из Blender с +Y Up и мордой вдоль +Z,
-  // что совпадает с направлением движения волков в js/fauna.js (rotY = atan2(dx, dz)).
-  // Если понадобится развернуть на 180°, достаточно поменять на Math.PI.
-  rotationY: 0,
-  alphaScale: 1.2,
+/**
+ * Единый конфиг 3D-моделей всей фауны.
+ * Все пути строго относительные (./assets/...) с точным регистром файлов
+ * для GitHub Pages и Capacitor.
+ *
+ * Все 6 моделей экспортированы из Blender (+Y Up, морда вдоль +Z),
+ * что совпадает с направлением движения в js/fauna.js и js/wildlife.js
+ * (rotY = Math.atan2(dx, dz)), поэтому базовая поправка rotY = 0.
+ * При необходимости подгонки масштаба, высоты или разворота — правятся поля здесь.
+ */
+export const ANIMAL_MODEL_CONFIG = {
+  wolf: {
+    url: './assets/Wolf.glb',
+    scale: 1.0,
+    alphaScale: 1.2,
+    yOffset: 0.0,
+    rotY: 0,
+    runThresholdOffset: 0.8,
+  },
+  deer: {
+    url: './assets/Deer.glb',
+    scale: 1.0,
+    yOffset: 0.02,
+    rotY: 0,
+    runThresholdOffset: 0.8,
+  },
+  hare: {
+    url: './assets/Rabbit.glb',
+    scale: 1.0,
+    yOffset: 0.0,
+    rotY: 0,
+    runThresholdOffset: 0.8,
+  },
+  snake: {
+    url: './assets/Snake.glb',
+    scale: 1.0,
+    yOffset: 0.01,
+    rotY: 0,
+    runThresholdOffset: 0.7,
+  },
+  boar: {
+    url: './assets/Boar.glb',
+    scale: 1.0,
+    yOffset: 0.025,
+    rotY: 0,
+    runThresholdOffset: 0.8,
+  },
+  bear: {
+    url: './assets/Bear.glb',
+    scale: 1.0,
+    yOffset: 0.015,
+    rotY: 0,
+    runThresholdOffset: 0.8,
+  },
+};
+
+export const ANIMAL_ANIM_DEFAULTS = {
   fadeDuration: 0.18,
   actionFadeDuration: 0.12,
   maxDelta: 0.05,
@@ -23,17 +72,16 @@ function findClipExactOrPattern(clips, exactName, fallbackRegex) {
   return null;
 }
 
-export function createWolfModelManager({
+export function createAnimalModelsManager({
   gfx = null,
-  modelUrl = WOLF_MODEL_CONFIG.url,
-  modelRotationY = WOLF_MODEL_CONFIG.rotationY,
+  config = ANIMAL_MODEL_CONFIG,
 } = {}) {
   const loader = new GLTFLoader();
 
-  let loadPromise = null;
-  let template = null; // { scene, animations }
-  let shadowsEnabled = gfx ? !!gfx.getPreset().shadows : true;
+  const loadPromises = new Map(); // species -> Promise<boolean>
+  const templates = new Map(); // species -> { scene, animations, cfg }
   const activeControllers = new Set();
+  let shadowsEnabled = gfx ? !!gfx.getPreset().shadows : true;
 
   function applyGraphicsPreset(preset) {
     shadowsEnabled = preset ? !!preset.shadows : true;
@@ -46,12 +94,14 @@ export function createWolfModelManager({
     gfx.onChange(applyGraphicsPreset);
   }
 
-  function preload() {
-    if (loadPromise) return loadPromise;
+  function preload(species) {
+    if (loadPromises.has(species)) return loadPromises.get(species);
+    const cfg = config[species];
+    if (!cfg || !cfg.url) return Promise.resolve(false);
 
-    loadPromise = new Promise((resolve) => {
+    const promise = new Promise((resolve) => {
       loader.load(
-        modelUrl,
+        cfg.url,
         (gltf) => {
           try {
             const sceneRoot = gltf.scene;
@@ -73,46 +123,68 @@ export function createWolfModelManager({
             });
 
             const animations = gltf.animations || [];
-            template = { scene: sceneRoot, animations };
+            templates.set(species, { scene: sceneRoot, animations, cfg });
 
             const clipNames = animations.map((c) => c.name);
             console.info(
-              `[WolfModel] ✓ Загружен ${modelUrl} (${meshCount} меш., анимации: [${clipNames.join(', ')}])`
+              `[AnimalModels] ✓ ${species} (${cfg.url}): ${meshCount} меш., анимации: [${clipNames.join(', ')}]`
             );
             resolve(true);
           } catch (err) {
             console.warn(
-              `[WolfModel] Ошибка инициализации ${modelUrl} — используется процедурная модель волка:`,
+              `[AnimalModels] Ошибка инициализации ${species} (${cfg.url}) — используется процедурная модель:`,
               err
             );
-            template = null;
+            templates.delete(species);
             resolve(false);
           }
         },
         undefined,
         (err) => {
           console.warn(
-            `[WolfModel] Не удалось загрузить ${modelUrl} — используется процедурная модель волка:`,
+            `[AnimalModels] Не удалось загрузить ${species} (${cfg.url}) — используется процедурная модель:`,
             err
           );
-          template = null;
+          templates.delete(species);
           resolve(false);
         }
       );
     });
 
-    return loadPromise;
+    loadPromises.set(species, promise);
+    return promise;
   }
 
-  function createInstance({ isAlpha = false } = {}) {
-    if (!template) return null;
+  async function preloadAll(speciesList = null) {
+    const keys = Array.isArray(speciesList) ? speciesList : Object.keys(config);
+    const results = await Promise.all(keys.map((k) => preload(k)));
+    const loaded = [];
+    for (let i = 0; i < keys.length; i++) {
+      if (results[i]) loaded.push(keys[i]);
+    }
+    return loaded;
+  }
 
-    // Клонируем строго через SkeletonUtils.clone для независимых скелетов каждого волка
-    const clonedScene = SkeletonUtils.clone(template.scene);
+  function isLoaded(species) {
+    return templates.has(species);
+  }
+
+  function createInstance(species, { isAlpha = false } = {}) {
+    const entry = templates.get(species);
+    if (!entry) return null;
+
+    const { scene: templateScene, animations: clips, cfg } = entry;
+
+    // Клонируем строго через SkeletonUtils.clone для независимых скелетов каждой особи
+    const clonedScene = SkeletonUtils.clone(templateScene);
     const root = new THREE.Group();
-    root.name = 'Wolf_ModelRoot';
-    if (modelRotationY) root.rotation.y = modelRotationY;
-    if (isAlpha) root.scale.setScalar(WOLF_MODEL_CONFIG.alphaScale);
+    root.name = `Animal_ModelRoot_${species}`;
+
+    const baseScale = cfg.scale || 1.0;
+    const finalScale = isAlpha && cfg.alphaScale ? baseScale * cfg.alphaScale : baseScale;
+    if (finalScale !== 1.0) root.scale.setScalar(finalScale);
+    if (cfg.yOffset) root.position.y = cfg.yOffset * finalScale;
+    if (cfg.rotY) root.rotation.y = cfg.rotY;
     root.add(clonedScene);
 
     const meshes = [];
@@ -125,21 +197,22 @@ export function createWolfModelManager({
     });
 
     const mixer = new THREE.AnimationMixer(clonedScene);
-    const clips = template.animations;
 
     const idleClip = findClipExactOrPattern(clips, 'Idle', /idle/i) || clips[0] || null;
-    const walkClip = findClipExactOrPattern(clips, 'Walk', /walk|trot/i) || idleClip;
-    const runClip = findClipExactOrPattern(clips, 'Run', /run|gallop/i) || walkClip;
-    const attackClip = findClipExactOrPattern(clips, 'Attack', /attack|bite|lunge/i);
+    const walkClip = findClipExactOrPattern(clips, 'Walk', /walk|trot|slither/i) || idleClip;
+    const runClip = findClipExactOrPattern(clips, 'Run', /run|gallop|hop/i) || walkClip;
+    const attackClip = findClipExactOrPattern(clips, 'Attack', /attack|bite|strike|lunge/i);
+    const grazeClip = findClipExactOrPattern(clips, 'Graze', /graze|eat|browse/i);
 
     const actions = {
       Idle: idleClip ? mixer.clipAction(idleClip) : null,
       Walk: walkClip ? mixer.clipAction(walkClip) : null,
       Run: runClip ? mixer.clipAction(runClip) : null,
       Attack: attackClip ? mixer.clipAction(attackClip) : null,
+      Graze: grazeClip ? mixer.clipAction(grazeClip) : null,
     };
 
-    for (const loopName of ['Idle', 'Walk', 'Run']) {
+    for (const loopName of ['Idle', 'Walk', 'Run', 'Graze']) {
       if (actions[loopName]) {
         actions[loopName].setLoop(THREE.LoopRepeat, Infinity);
         actions[loopName].clampWhenFinished = false;
@@ -158,6 +231,11 @@ export function createWolfModelManager({
     let dead = false;
     let disposed = false;
 
+    const fadeDur = cfg.fadeDuration || ANIMAL_ANIM_DEFAULTS.fadeDuration;
+    const actionFadeDur = cfg.actionFadeDuration || ANIMAL_ANIM_DEFAULTS.actionFadeDuration;
+    const maxDelta = cfg.maxDelta || ANIMAL_ANIM_DEFAULTS.maxDelta;
+    const runOffset = cfg.runThresholdOffset !== undefined ? cfg.runThresholdOffset : 0.8;
+
     function fadeOutOtherActions(keepA, keepB, duration) {
       const list = Object.values(actions);
       for (let i = 0; i < list.length; i++) {
@@ -169,9 +247,10 @@ export function createWolfModelManager({
       }
     }
 
-    function transitionTo(name, fadeDuration = WOLF_MODEL_CONFIG.fadeDuration) {
+    function transitionTo(name, duration = fadeDur) {
       if (dead || disposed) return;
-      const next = actions[name];
+      const resolvedName = actions[name] ? name : 'Idle';
+      const next = actions[resolvedName];
       if (!next) return;
       if (currentAction === next && next.isRunning()) return;
 
@@ -185,19 +264,19 @@ export function createWolfModelManager({
       next.play();
 
       if (prev && prev !== next) {
-        prev.crossFadeTo(next, fadeDuration, false);
+        prev.crossFadeTo(next, duration, false);
       }
-      fadeOutOtherActions(prev, next, fadeDuration);
+      fadeOutOtherActions(prev, next, duration);
 
       currentAction = next;
-      currentName = name;
+      currentName = resolvedName;
     }
 
     function onMixerFinished(event) {
       if (dead || disposed) return;
       if (event.action && event.action === oneShotAction) {
         oneShotAction = null;
-        transitionTo(locomotionName, WOLF_MODEL_CONFIG.fadeDuration);
+        transitionTo(locomotionName, fadeDur);
       }
     }
 
@@ -234,9 +313,9 @@ export function createWolfModelManager({
       next.play();
 
       if (prev && prev !== next) {
-        prev.crossFadeTo(next, WOLF_MODEL_CONFIG.actionFadeDuration, false);
+        prev.crossFadeTo(next, actionFadeDur, false);
       }
-      fadeOutOtherActions(prev, next, WOLF_MODEL_CONFIG.actionFadeDuration);
+      fadeOutOtherActions(prev, next, actionFadeDur);
 
       oneShotAction = next;
       currentAction = next;
@@ -244,40 +323,42 @@ export function createWolfModelManager({
       return true;
     }
 
-    function update(dt, { state = null, speed = 0, walkSpeed = 1.9, runSpeed = 5.1 } = {}) {
+    function update(dt, { state = null, speed = 0, walkSpeed = 1.6, runSpeed = 4.8 } = {}) {
       if (dead || disposed) return;
-      const safeDt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), WOLF_MODEL_CONFIG.maxDelta);
+      const safeDt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), maxDelta);
 
-      if (state === 'Idle' || state === 'Walk' || state === 'Run') {
+      if (state === 'Graze' && actions.Graze) {
+        locomotionName = 'Graze';
+      } else if (state === 'Idle' || state === 'Walk' || state === 'Run') {
         locomotionName = state;
       } else if (speed < 0.1) {
         locomotionName = 'Idle';
-      } else if (speed > walkSpeed + 0.8) {
+      } else if (speed > walkSpeed + runOffset) {
         locomotionName = 'Run';
       } else {
         locomotionName = 'Walk';
       }
 
       if (actions.Walk && walkSpeed > 0.01) {
-        actions.Walk.timeScale = THREE.MathUtils.clamp(speed / walkSpeed, 0.65, 1.4);
+        actions.Walk.timeScale = THREE.MathUtils.clamp(speed / walkSpeed, 0.65, 1.45);
       }
       if (actions.Run && runSpeed > 0.01) {
-        actions.Run.timeScale = THREE.MathUtils.clamp(speed / runSpeed, 0.85, 1.3);
+        actions.Run.timeScale = THREE.MathUtils.clamp(speed / runSpeed, 0.8, 1.35);
       }
 
       if (!oneShotAction && currentName !== locomotionName) {
-        transitionTo(locomotionName, WOLF_MODEL_CONFIG.fadeDuration);
+        transitionTo(locomotionName, fadeDur);
       }
 
       mixer.update(safeDt);
 
-      // Страховка, чтобы одноразовый Attack не залипал после паузы или скрытия вкладки
+      // Страховка на случай, если событие finished не сработало (сворачивание вкладки / пауза)
       if (oneShotAction) {
         const clip = oneShotAction.getClip();
         const finished = !oneShotAction.isRunning() || (clip && oneShotAction.time >= clip.duration - 0.001);
         if (finished) {
           oneShotAction = null;
-          transitionTo(locomotionName, WOLF_MODEL_CONFIG.fadeDuration);
+          transitionTo(locomotionName, fadeDur);
         }
       }
     }
@@ -302,6 +383,7 @@ export function createWolfModelManager({
     }
 
     const controller = {
+      species,
       root,
       clonedScene,
       mixer,
@@ -320,11 +402,22 @@ export function createWolfModelManager({
     return controller;
   }
 
+  function getActiveCount(species = null) {
+    if (!species) return activeControllers.size;
+    let n = 0;
+    for (const c of activeControllers) {
+      if (c.species === species) n++;
+    }
+    return n;
+  }
+
   return {
+    config,
     preload,
-    isLoaded: () => template !== null,
+    preloadAll,
+    isLoaded,
     createInstance,
     applyGraphicsPreset,
-    getActiveCount: () => activeControllers.size,
+    getActiveCount,
   };
 }

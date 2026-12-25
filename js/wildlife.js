@@ -79,6 +79,7 @@ export function createWildlifeSystem(ctx) {
     playerAnim,
     isClimbing,
     isSleeping,
+    animalModels = null,
   } = ctx;
 
   const rng = createRng(202685);
@@ -88,6 +89,7 @@ export function createWildlifeSystem(ctx) {
   const snakes = [];
   const snakeNests = [];
   const lootedNestCells = new Set();
+  let animalModelsMgr = animalModels;
 
   let nestScanTimer = 0.2;
   let snakeEcoTimer = 1.0;
@@ -188,18 +190,20 @@ export function createWildlifeSystem(ctx) {
   // === 2. ЗМЕИ И ЗМЕИНЫЕ ГНЁЗДА (РЕАЛИСТИЧНАЯ ЗАЩИТА БЕЗ СЛУЧАЙНОЙ АГРЕССИИ) ===
   function createSnakeMesh() {
     const group = new THREE.Group();
+    group.rotation.order = 'YXZ';
+    const proceduralRoot = new THREE.Group();
     const segs = [];
 
     const head = new THREE.Mesh(GEO_SEG, MATS.snakeBody);
     head.scale.set(1.15, 0.72, 1.45);
     head.position.set(0, 0.07, 0.28);
     head.castShadow = true;
-    group.add(head);
+    proceduralRoot.add(head);
 
     for (const side of [-1, 1]) {
       const eye = new THREE.Mesh(GEO_SNAKE_EYE, MATS.snakeEye);
       eye.position.set(side * 0.05, 0.1, 0.34);
-      group.add(eye);
+      proceduralRoot.add(eye);
     }
 
     for (let i = 0; i < 6; i++) {
@@ -208,27 +212,76 @@ export function createWildlifeSystem(ctx) {
       seg.scale.set(taper, taper * 0.72, taper * 1.25);
       seg.position.set(0, 0.06, 0.16 - i * 0.15);
       seg.castShadow = true;
-      group.add(seg);
+      proceduralRoot.add(seg);
       segs.push(seg);
     }
+
+    group.add(proceduralRoot);
 
     const hit = new THREE.Mesh(GEO_SNAKE_HIT, MATS.hitbox);
     hit.position.y = 0.22;
     group.add(hit);
 
     group.userData.segs = segs;
+    group.userData.proceduralRoot = proceduralRoot;
     return group;
+  }
+
+  function attachSnakeGlb(s) {
+    if (!s || s.animCtrl) return false;
+    if (!animalModelsMgr || !animalModelsMgr.isLoaded('snake')) {
+      if (s.mesh && s.mesh.userData && s.mesh.userData.proceduralRoot) {
+        s.mesh.userData.proceduralRoot.visible = true;
+      }
+      return false;
+    }
+    const ctrl = animalModelsMgr.createInstance('snake');
+    if (!ctrl) return false;
+
+    if (s.mesh.userData.proceduralRoot) {
+      s.mesh.userData.proceduralRoot.visible = false;
+    }
+    s.mesh.add(ctrl.root);
+    s.animCtrl = ctrl;
+    return true;
+  }
+
+  function applyAnimalModels(mgr) {
+    if (mgr) animalModelsMgr = mgr;
+    if (!animalModelsMgr || !animalModelsMgr.isLoaded('snake')) return;
+    for (let i = 0; i < snakes.length; i++) {
+      attachSnakeGlb(snakes[i]);
+    }
+  }
+
+  function alignSnakeToTerrain(s, smoothFactor = 1) {
+    const fwdX = Math.sin(s.rotY);
+    const fwdZ = Math.cos(s.rotY);
+    const rightX = Math.cos(s.rotY);
+    const rightZ = -Math.sin(s.rotY);
+
+    const yC = getHeightAt(s.x, s.z);
+    const yF = getHeightAt(s.x + fwdX * 0.55, s.z + fwdZ * 0.55);
+    const yB = getHeightAt(s.x - fwdX * 0.55, s.z - fwdZ * 0.55);
+    const yR = getHeightAt(s.x + rightX * 0.2, s.z + rightZ * 0.2);
+    const yL = getHeightAt(s.x - rightX * 0.2, s.z - rightZ * 0.2);
+
+    const targetPitch = THREE.MathUtils.clamp(-Math.atan2(yF - yB, 1.1), -0.6, 0.6);
+    const targetRoll = THREE.MathUtils.clamp(Math.atan2(yR - yL, 0.4), -0.45, 0.45);
+    const y = Math.max(yC, (yF + yB) * 0.5);
+
+    s.mesh.position.set(s.x, y, s.z);
+    s.mesh.rotation.y = s.rotY;
+    s.mesh.rotation.x += (targetPitch - s.mesh.rotation.x) * smoothFactor;
+    s.mesh.rotation.z += (targetRoll - s.mesh.rotation.z) * smoothFactor;
   }
 
   function spawnSnake(homeX, homeZ, nestRef = null) {
     const angle = rng() * Math.PI * 2;
     const x = homeX + Math.cos(angle) * 1.4;
     const z = homeZ + Math.sin(angle) * 1.4;
-    const y = getHeightAt(x, z);
 
     const mesh = createSnakeMesh();
-    mesh.position.set(x, y, z);
-    mesh.rotation.y = angle;
 
     const data = {
       id: `snake_${Date.now()}_${Math.floor(rng() * 10000)}`,
@@ -245,6 +298,7 @@ export function createWildlifeSystem(ctx) {
       biteCooldown: 0,
       provokedTimer: 0,
       fleeTimer: 0,
+      idleTimer: 0,
       warned: false,
       nestWarned: false,
       phase: rng() * Math.PI * 2,
@@ -252,7 +306,11 @@ export function createWildlifeSystem(ctx) {
       wanderTimer: 2 + rng() * 3,
       nestRef,
       radius: 0.4,
+      animCtrl: null,
     };
+
+    alignSnakeToTerrain(data, 1);
+    attachSnakeGlb(data);
 
     mesh.userData.interactable = data;
     scene.add(mesh);
@@ -307,6 +365,10 @@ export function createWildlifeSystem(ctx) {
 
   function despawnSnakeNest(nest) {
     if (nest.guardian) {
+      if (nest.guardian.animCtrl) {
+        nest.guardian.animCtrl.dispose();
+        nest.guardian.animCtrl = null;
+      }
       const sIdx = snakes.indexOf(nest.guardian);
       if (sIdx !== -1) snakes.splice(sIdx, 1);
       world.removeInteractable(nest.guardian);
@@ -369,6 +431,11 @@ export function createWildlifeSystem(ctx) {
   }
 
   function killSnake(snake, byBow = false) {
+    if (snake.animCtrl) {
+      snake.animCtrl.stopForDeath();
+      snake.animCtrl.dispose();
+      snake.animCtrl = null;
+    }
     const idx = snakes.indexOf(snake);
     if (idx !== -1) snakes.splice(idx, 1);
     if (snake.nestRef && snake.nestRef.guardian === snake) {
@@ -401,6 +468,7 @@ export function createWildlifeSystem(ctx) {
     } else {
       snake.provokedTimer = 12;
       snake.fleeTimer = 0;
+      snake.idleTimer = 0;
       showToast(`Гадюка ранена (${Math.ceil(snake.hp)} HP) — она защищается!`);
     }
   }
@@ -460,6 +528,7 @@ export function createWildlifeSystem(ctx) {
             snake.provokedTimer = 12;
             showToast('Гадюка ранена — добей её!');
             if (Math.random() < 0.35) {
+              if (snake.animCtrl) snake.animCtrl.playAttack();
               damagePlayer(10, 'Гадюка успела ужалить в ответ!', 10);
             }
           }
@@ -475,6 +544,7 @@ export function createWildlifeSystem(ctx) {
         playerAnim.play('chop');
         if (Math.random() < 0.6) {
           snake.provokedTimer = 10;
+          if (snake.animCtrl) snake.animCtrl.playAttack();
           damagePlayer(16, 'Гадюка ужалила тебя в ногу! Нужен нож, топор, копьё или лук', 14);
         } else {
           killSnake(snake, false);
@@ -510,6 +580,7 @@ export function createWildlifeSystem(ctx) {
               nest.guardian.provokedTimer = 16;
               nest.guardian.fleeTimer = 0;
               if (Math.random() < 0.72) {
+                if (nest.guardian.animCtrl) nest.guardian.animCtrl.playAttack();
                 damagePlayer(18, 'Гадюка бросилась защищать своё гнездо и ужалила тебя!', 15);
                 return;
               }
@@ -590,6 +661,7 @@ export function createWildlifeSystem(ctx) {
         Math.hypot(s.x - s.nestRef.x, s.z - s.nestRef.z) < 9;
 
       if (!playerSafe && distP < 5.2 && litTorch) {
+        s.idleTimer = 0;
         targetAngle = Math.atan2(-dxP, -dzP);
         speed = 2.6;
         if (!s.warned) {
@@ -597,19 +669,23 @@ export function createWildlifeSystem(ctx) {
           showToast('Гадюка испугалась огня факела и уползает!');
         }
       } else if (s.fleeTimer > 0) {
+        s.idleTimer = 0;
         targetAngle = Math.atan2(-dxP, -dzP);
         speed = 1.9;
       } else if (!playerSafe && distP < 1.25) {
         // Игрок случайно задел / наступил на змею — мгновенный защитный укус и отскок
+        s.idleTimer = 0;
         targetAngle = Math.atan2(dxP, dzP);
         speed = 0.6;
         if (s.biteCooldown <= 0) {
           s.biteCooldown = 3.5;
+          if (s.animCtrl) s.animCtrl.playAttack();
           damagePlayer(14, 'Ты задел лесную гадюку — она ужалила, защищаясь!', 12);
           if (s.provokedTimer <= 0) s.fleeTimer = 4.5;
         }
       } else if (!playerSafe && (s.provokedTimer > 0 || nestThreat) && distP < 9.5) {
         // Змея ранена или защищает своё гнездо
+        s.idleTimer = 0;
         targetAngle = Math.atan2(dxP, dzP);
         speed = 2.25;
         if (nestThreat && !s.nestWarned) {
@@ -618,12 +694,17 @@ export function createWildlifeSystem(ctx) {
         }
       } else if (!playerSafe && distP < 4.4) {
         // Обычная встреча: змея предупреждает шипением и уползает прочь, а не атакует
+        s.idleTimer = 0;
         targetAngle = Math.atan2(-dxP, -dzP);
         speed = 1.3;
         if (!s.warned) {
           s.warned = true;
           showToast('Слышно шипение — рядом гадюка. Обойди её, чтобы не задеть');
         }
+      } else if (s.idleTimer > 0) {
+        s.idleTimer -= dt;
+        speed = 0;
+        targetAngle = s.wanderAngle;
       } else {
         if (distP > 7.5) {
           s.warned = false;
@@ -637,29 +718,40 @@ export function createWildlifeSystem(ctx) {
             s.wanderAngle = Math.atan2(s.homeX - s.x, s.homeZ - s.z);
           } else {
             s.wanderAngle = rng() * Math.PI * 2;
+            if (rng() < 0.35) s.idleTimer = 2.0 + rng() * 2.2;
           }
         }
         targetAngle = s.wanderAngle;
       }
 
-      const nx = s.x + Math.sin(targetAngle) * speed * dt;
-      const nz = s.z + Math.cos(targetAngle) * speed * dt;
-      if (getPondFactor(nx, nz) > 8.6 && getHeightAt(nx, nz) > WATER_LEVEL + 0.04) {
-        s.x = nx;
-        s.z = nz;
-      } else {
-        s.wanderAngle += Math.PI * 0.7;
+      if (speed > 0.05) {
+        const nx = s.x + Math.sin(targetAngle) * speed * dt;
+        const nz = s.z + Math.cos(targetAngle) * speed * dt;
+        if (getPondFactor(nx, nz) > 8.6 && getHeightAt(nx, nz) > WATER_LEVEL + 0.04) {
+          s.x = nx;
+          s.z = nz;
+        } else {
+          s.wanderAngle += Math.PI * 0.7;
+        }
       }
 
       s.rotY = targetAngle;
-      const y = getHeightAt(s.x, s.z);
-      s.mesh.position.set(s.x, y, s.z);
-      s.mesh.rotation.y = s.rotY;
+      alignSnakeToTerrain(s, Math.min(1, dt * 10));
 
-      s.phase += dt * (4.5 + speed * 3.5);
-      const segs = s.mesh.userData.segs;
-      for (let i = 0; i < segs.length; i++) {
-        segs[i].position.x = Math.sin(s.phase - i * 0.85) * (0.055 + i * 0.012);
+      if (s.animCtrl) {
+        if (s.hp > 0 && s.mesh.visible) {
+          s.animCtrl.update(dt, {
+            speed,
+            walkSpeed: 0.9,
+            runSpeed: 2.25,
+          });
+        }
+      } else {
+        s.phase += dt * (4.5 + speed * 3.5);
+        const segs = s.mesh.userData.segs;
+        for (let i = 0; i < segs.length; i++) {
+          segs[i].position.x = Math.sin(s.phase - i * 0.85) * (0.055 + i * 0.012);
+        }
       }
     }
   }
@@ -676,5 +768,6 @@ export function createWildlifeSystem(ctx) {
     checkArrowHit,
     update,
     hitSnake,
+    applyAnimalModels,
   };
 }
