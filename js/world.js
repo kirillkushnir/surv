@@ -886,18 +886,27 @@ export function createWorld(scene) {
     // 2. Отсечение динамических нечанковых объектов (костры, шалаши, лут, фауна, ловушки)
     const vSq = viewDist * viewDist;
     const dSq = detailDist * detailDist;
+    const largeFaunaDist = Math.min(68, viewDist * 0.72);
+    const largeFaunaSq = largeFaunaDist * largeFaunaDist;
+    const smallFaunaDist = Math.min(38, detailDist * 0.85);
+    const smallFaunaSq = smallFaunaDist * smallFaunaDist;
     for (let i = 0; i < interactables.length; i++) {
       const it = interactables[i];
       if (!it.mesh || it.chunkKey) continue;
       const dx = it.x - px;
       const dz = it.z - pz;
       const distSq = dx * dx + dz * dz;
-      const isLarge =
-        it.kind === 'shelter' ||
-        it.kind === 'campfire' ||
-        it.kind === 'camp_struct' ||
-        it.kind === 'animal';
-      it.mesh.visible = distSq <= (isLarge ? vSq : dSq);
+      if (it.kind === 'animal') {
+        const sp = it.species || it.animalType || '';
+        const isSmall = sp === 'hare' || sp === 'snake' || sp === 'rabbit';
+        it.mesh.visible = distSq <= (isSmall ? smallFaunaSq : largeFaunaSq);
+      } else {
+        const isLarge =
+          it.kind === 'shelter' ||
+          it.kind === 'campfire' ||
+          it.kind === 'camp_struct';
+        it.mesh.visible = distSq <= (isLarge ? vSq : dSq);
+      }
     }
   }
 

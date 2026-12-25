@@ -28,7 +28,7 @@ export const ENV_CONFIG = {
     castShadow: true, // ствол отбрасывает тень; alpha-cutout листва без теней на мобильных
     receiveShadow: true,
     isFoliageAsset: true,
-    maxInstancesPerVariant: 280,
+    maxInstancesPerVariant: 320,
   },
   bush: {
     variants: [
@@ -43,7 +43,7 @@ export const ENV_CONFIG = {
     receiveShadow: false,
     castShadowHighOnly: true,
     isFoliageAsset: true,
-    maxInstancesPerVariant: 180,
+    maxInstancesPerVariant: 200,
   },
   rock: {
     variants: [
@@ -60,7 +60,7 @@ export const ENV_CONFIG = {
     castShadowHighOnly: true, // без shadow-pass на мобильных и low/medium
     receiveShadow: true,
     isFoliageAsset: false,
-    maxInstancesPerVariant: 200,
+    maxInstancesPerVariant: 220,
   },
   snag: {
     variants: [{ key: 'Snag', url: './assets/Snag.glb' }],
@@ -72,7 +72,7 @@ export const ENV_CONFIG = {
     castShadowHighOnly: true,
     receiveShadow: true,
     isFoliageAsset: false,
-    maxInstancesPerVariant: 140,
+    maxInstancesPerVariant: 160,
   },
   trunk: {
     variants: [{ key: 'Trunk', url: './assets/Trunk.glb' }],
@@ -84,7 +84,7 @@ export const ENV_CONFIG = {
     castShadowHighOnly: true,
     receiveShadow: true,
     isFoliageAsset: false,
-    maxInstancesPerVariant: 140,
+    maxInstancesPerVariant: 160,
   },
   campfire: {
     variants: [{ key: 'Campfire', url: './assets/Campfire.glb' }],
@@ -103,10 +103,19 @@ const WHITE_COLOR = new THREE.Color(0xffffff);
 const TMP_COLOR = new THREE.Color();
 
 function detectIsMobile() {
-  return (
-    typeof navigator !== 'undefined' &&
-    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '')
-  );
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod/i.test(ua)) return true;
+  // iPadOS в режиме десктопного Safari шлёт Macintosh, но имеет touch
+  if (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1) return true;
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    try {
+      if (window.matchMedia('(pointer: coarse)').matches) return true;
+    } catch {
+      // ignore
+    }
+  }
+  return false;
 }
 
 // Плагин для GLTFLoader: безопасно пропускает пустые слоты текстур без source (UDIM-артефакты Blender)
@@ -320,7 +329,45 @@ function extractNormalizedParts(gltfScene, category, cfg, rockFallbackMat) {
     part.geometry.computeBoundingSphere();
   }
 
-  return { parts: rawParts, trunkRadius };
+  let bushMetrics = null;
+  if (category === 'bush') {
+    const bBox = new THREE.Box3();
+    for (const part of rawParts) {
+      if (part.geometry.boundingBox) bBox.union(part.geometry.boundingBox);
+    }
+    const bSize = new THREE.Vector3();
+    bBox.getSize(bSize);
+    const minY = bBox.min.y;
+    const height = Math.max(0.4, bSize.y);
+    const yLo = minY + height * 0.35;
+    const yHi = minY + height * 0.85;
+    const rList = [];
+    for (const part of rawParts) {
+      const pos = part.geometry.attributes && part.geometry.attributes.position;
+      if (!pos) continue;
+      for (let i = 0; i < pos.count; i++) {
+        const py = pos.getY(i);
+        if (py >= yLo && py <= yHi) {
+          rList.push(Math.hypot(pos.getX(i), pos.getZ(i)));
+        }
+      }
+    }
+    rList.sort((a, b) => a - b);
+    const p80 = rList.length ? rList[Math.floor(rList.length * 0.8)] : Math.max(bSize.x, bSize.z) * 0.42;
+    const halfX = Math.max(0.25, bSize.x * 0.5);
+    const halfZ = Math.max(0.25, bSize.z * 0.5);
+    const scaleBias = Math.min(1.0, p80 / Math.max(halfX, halfZ));
+    bushMetrics = {
+      minY,
+      maxY: bBox.max.y,
+      height,
+      rx: halfX * scaleBias,
+      rz: halfZ * scaleBias,
+      crownR: p80,
+    };
+  }
+
+  return { parts: rawParts, trunkRadius, bushMetrics };
 }
 
 export function createEnvModelsManager({
@@ -339,7 +386,7 @@ export function createEnvModelsManager({
   if (scene) scene.add(instancedRoot);
 
   const loadPromises = new Map(); // url -> Promise<boolean>
-  const variantsByKey = new Map(); // variantKey -> { key, category, cfg, parts, trunkRadius, pool }
+  const variantsByKey = new Map(); // variantKey -> { key, category, cfg, parts, trunkRadius, bushMetrics, pool }
   const loadedKeysByCategory = new Map(); // category -> string[]
   const trackedClones = new Set(); // { root, category, cfg, parts }
 
@@ -353,11 +400,11 @@ export function createEnvModelsManager({
       return { cast: false, receive: false };
     }
 
-    // Листва с alphaTest не принимает тени и не отбрасывает их на мобильных / low / medium / high:
-    // это убирает тысячи alpha-test треугольников из shadow-pass каждый кадр.
+    // Даже на пресете «Ультра» не включаем castShadow/receiveShadow для alphaTest-листвы
+    // деревьев и кустов — shadow-pass рендерит только стволы, крупные камни, костры, персонажа и фауну.
     if (isFoliage) {
       return {
-        cast: !isMobile && presetId === 'ultra' && !!cfg.castShadow,
+        cast: false,
         receive: false,
       };
     }
@@ -443,7 +490,7 @@ export function createEnvModelsManager({
         variant.url,
         (gltf) => {
           try {
-            const { parts, trunkRadius } = extractNormalizedParts(gltf.scene, category, cfg, null);
+            const { parts, trunkRadius, bushMetrics } = extractNormalizedParts(gltf.scene, category, cfg, null);
             if (!parts.length) {
               console.warn(`[EnvModels] Модель ${variant.url} не содержит мешей — фоллбэк`);
               resolve(false);
@@ -457,6 +504,7 @@ export function createEnvModelsManager({
               cfg,
               parts,
               trunkRadius,
+              bushMetrics,
               pool: null,
             };
             variantsByKey.set(variant.key, entry);
@@ -464,10 +512,14 @@ export function createEnvModelsManager({
             if (!loadedKeysByCategory.has(category)) loadedKeysByCategory.set(category, []);
             loadedKeysByCategory.get(category).push(variant.key);
 
-            const trunkInfo =
-              category === 'tree' ? `, r_ствола=${trunkRadius.toFixed(3)}м` : '';
+            const extraInfo =
+              category === 'tree'
+                ? `, r_ствола=${trunkRadius.toFixed(3)}м`
+                : category === 'bush' && bushMetrics
+                  ? `, крона=(${bushMetrics.rx.toFixed(2)}×${bushMetrics.rz.toFixed(2)}×${bushMetrics.height.toFixed(2)}м)`
+                  : '';
             console.info(
-              `[EnvModels] ✓ ${variant.key} (${variant.url}): ${parts.length} саб-меш(а)${trunkInfo}`
+              `[EnvModels] ✓ ${variant.key} (${variant.url}): ${parts.length} саб-меш(а)${extraInfo}`
             );
             resolve(true);
           } catch (err) {
@@ -565,6 +617,19 @@ export function createEnvModelsManager({
       radius,
       barkY: 1.02,
       notchY: 1.24,
+    };
+  }
+
+  function getBushMetrics(variantKey) {
+    const entry = variantKey ? variantsByKey.get(variantKey) : null;
+    if (entry && entry.bushMetrics) return entry.bushMetrics;
+    return {
+      minY: -0.05,
+      maxY: 1.2,
+      height: 1.25,
+      rx: 0.68,
+      rz: 0.68,
+      crownR: 0.68,
     };
   }
 
@@ -716,6 +781,7 @@ export function createEnvModelsManager({
     hasCategory,
     hasVariant,
     getTrunkMetrics,
+    getBushMetrics,
     pickVariantKey,
     addInstance,
     setInstanceVisible,

@@ -195,6 +195,155 @@ export function createChunkManager({
     rockHitSphere: new THREE.SphereGeometry(0.95, 6, 5),
   };
 
+  // === ГЛОБАЛЬНЫЕ ПУЛЫ INSTANCEDMESH ДЛЯ ЯГОД, ГРИБОВ И ЛЕЧЕБНЫХ ТРАВ (минимум draw calls) ===
+  const smallPropsGroup = new THREE.Group();
+  smallPropsGroup.name = 'chunk_small_instanced_group';
+  scene.add(smallPropsGroup);
+
+  const buildBerryClusterGeo = () => {
+    // Компактная гроздь из 3 мелких лесных ягодок (радиус 0.023–0.027 м — в ~3.3× меньше старых шаров)
+    const specs = [
+      { x: 0.0, y: 0.0, z: 0.0, r: 0.027 },
+      { x: 0.026, y: -0.012, z: 0.014, r: 0.024 },
+      { x: -0.022, y: -0.015, z: 0.018, r: 0.023 },
+    ];
+    const geos = specs.map((sp) => {
+      const g = new THREE.IcosahedronGeometry(sp.r, 1);
+      g.translate(sp.x, sp.y, sp.z);
+      const nonIdx = g.index ? g.toNonIndexed() : g;
+      if (nonIdx !== g) g.dispose();
+      if (nonIdx.attributes.uv) nonIdx.deleteAttribute('uv');
+      return nonIdx;
+    });
+    const merged = mergeGeometries(geos, false);
+    for (const g of geos) g.dispose();
+    return merged;
+  };
+
+  const BERRY_COLORS = {
+    strawberry: 0xd92424,
+    wolfberry: 0x5c2985,
+  };
+  const WHITE_COL = new THREE.Color(0xffffff);
+  const POOL_TMP_COL = new THREE.Color();
+  const allSmallPools = [];
+
+  function createSmallInstancedPool(geometry, material, capacity, { useColor = false } = {}) {
+    const mesh = new THREE.InstancedMesh(geometry, material, capacity);
+    mesh.count = 0;
+    mesh.visible = false;
+    mesh.frustumCulled = false;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    if (useColor) {
+      for (let i = 0; i < capacity; i++) mesh.setColorAt(i, WHITE_COL);
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    }
+    smallPropsGroup.add(mesh);
+    const pool = { mesh, capacity, useColor, handles: [], visibleCount: 0, dirty: false };
+    allSmallPools.push(pool);
+    return pool;
+  }
+
+  function addSmallInstance(pool, matrix, colorHex = null) {
+    if (!pool || pool.handles.length >= pool.capacity) return null;
+    const h = {
+      pool,
+      listIndex: pool.handles.length,
+      matrix: matrix.clone(),
+      colorHex,
+      visible: true,
+      removed: false,
+    };
+    pool.handles.push(h);
+    pool.dirty = true;
+    return h;
+  }
+
+  function setSmallInstanceVisible(h, visible) {
+    if (!h || h.removed || h.visible === visible) return;
+    h.visible = visible;
+    h.pool.dirty = true;
+  }
+
+  function removeSmallInstance(h) {
+    if (!h || h.removed) return;
+    h.removed = true;
+    h.visible = false;
+    const pool = h.pool;
+    const idx = h.listIndex;
+    const lastIdx = pool.handles.length - 1;
+    if (idx >= 0 && idx <= lastIdx) {
+      if (idx !== lastIdx) {
+        const swapped = pool.handles[lastIdx];
+        pool.handles[idx] = swapped;
+        swapped.listIndex = idx;
+      }
+      pool.handles.pop();
+    }
+    h.listIndex = -1;
+    pool.dirty = true;
+  }
+
+  function flushSmallPools() {
+    for (let p = 0; p < allSmallPools.length; p++) {
+      const pool = allSmallPools[p];
+      if (!pool.dirty) continue;
+      const handles = pool.handles;
+      const im = pool.mesh;
+      let writeIdx = 0;
+      for (let i = 0; i < handles.length && writeIdx < pool.capacity; i++) {
+        const h = handles[i];
+        if (!h.visible) continue;
+        im.setMatrixAt(writeIdx, h.matrix);
+        if (pool.useColor) {
+          if (h.colorHex !== null) POOL_TMP_COL.setHex(h.colorHex);
+          else POOL_TMP_COL.copy(WHITE_COL);
+          im.setColorAt(writeIdx, POOL_TMP_COL);
+        }
+        writeIdx++;
+      }
+      pool.visibleCount = writeIdx;
+      im.count = writeIdx;
+      im.visible = writeIdx > 0;
+      if (writeIdx > 0) {
+        im.instanceMatrix.needsUpdate = true;
+        if (pool.useColor && im.instanceColor) im.instanceColor.needsUpdate = true;
+      }
+      pool.dirty = false;
+    }
+  }
+
+  const berryClusterMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.32,
+    metalness: 0.04,
+  });
+  const berryPool = createSmallInstancedPool(buildBerryClusterGeo(), berryClusterMat, 2600, {
+    useColor: true,
+  });
+  const mushPools = {
+    porcini: createSmallInstancedPool(shared.mushGeos.porcini, shared.matMushMerged, 360),
+    russula: createSmallInstancedPool(shared.mushGeos.russula, shared.matMushMerged, 360),
+    amanita: createSmallInstancedPool(shared.mushGeos.amanita, shared.matMushMerged, 360),
+  };
+  const herbPools = {
+    plantain: createSmallInstancedPool(shared.plantainGeo, shared.matHerbMerged, 360),
+    yarrow: createSmallInstancedPool(shared.yarrowGeo, shared.matHerbMerged, 360),
+  };
+
+  function syncBushBerryVisibility(item, inRange) {
+    if (!item || !item.berryHandles || !item.berryHandles.length) return;
+    const handles = item.berryHandles;
+    const left = Math.max(0, item.berriesLeft || 0);
+    const activeCount =
+      inRange && left > 0 ? Math.min(handles.length, Math.ceil((left / 3) * handles.length)) : 0;
+    for (let i = 0; i < handles.length; i++) {
+      setSmallInstanceVisible(handles[i], i < activeCount);
+    }
+  }
+
   // Палитра вершинного цвета земли по биомам и почвам
   const colBirchLoam = new THREE.Color(0x5c7844);
   const colTaigaMoss = new THREE.Color(0x3f593b);
@@ -436,8 +585,9 @@ export function createChunkManager({
 
       const y = getHeightAt(item.x, item.z);
       const bScale = item.bushScale || 1.0;
+      const bRotY = item.rotY || 0;
       dummyObj.position.set(item.x, y, item.z);
-      dummyObj.rotation.set(0, item.rotY || 0, 0);
+      dummyObj.rotation.set(0, bRotY, 0);
       dummyObj.scale.setScalar(bScale);
       dummyObj.updateMatrix();
 
@@ -445,10 +595,75 @@ export function createChunkManager({
       if (!handle) return false;
 
       if (item.proceduralLeaves) item.proceduralLeaves.visible = false;
-      if (item.berriesMesh) {
-        item.berriesMesh.scale.setScalar(1.35 * bScale);
-        item.berriesMesh.position.y = 0.22 * bScale;
+      if (item.berriesMesh) item.berriesMesh.visible = false;
+
+      // Размещаем 9 компактных гроздей мелких ягод (r≈0.025м) строго на внешней поверхности кроны Bush1/Bush2.glb
+      const bm = envModels.getBushMetrics ? envModels.getBushMetrics(variantKey) : null;
+      const minY = bm ? bm.minY : -0.05;
+      const height = bm ? bm.height : 1.25;
+      const rxBase = bm ? bm.rx : 0.68;
+      const rzBase = bm ? bm.rz : 0.68;
+      const colorHex = BERRY_COLORS[item.bushType] || BERRY_COLORS.strawberry;
+      const cosR = Math.cos(bRotY);
+      const sinR = Math.sin(bRotY);
+      const clusterCount = 9;
+      const berryHandles = [];
+
+      for (let k = 0; k < clusterCount; k++) {
+        const hSeed = hash2(Math.round(item.x * 31 + k * 17), Math.round(item.z * 37 - k * 13));
+        const rSeed = hash2(Math.round(item.x * 43 - k * 11), Math.round(item.z * 29 + k * 23));
+        // 35–85% высоты куста, распределено золотым углом вокруг кроны
+        const hFrac = 0.38 + (k / (clusterCount - 1)) * 0.42 + (hSeed - 0.5) * 0.05;
+        const clampedH = Math.max(0.35, Math.min(0.84, hFrac));
+        // Сужение профиля кроны к макушке, чтобы ни одна ягода не висела в воздухе
+        const topTaper = clampedH > 0.68 ? 1.0 - (clampedH - 0.68) * 1.15 : 0.88 + (clampedH - 0.35) * 0.36;
+        const rFrac = (0.65 + rSeed * 0.17) * topTaper;
+        const ang = bRotY + k * 2.39996 + seed * 6.28;
+
+        const lx = Math.cos(ang) * rxBase * rFrac * bScale;
+        const lz = Math.sin(ang) * rzBase * rFrac * bScale;
+        const wx = item.x + lx * cosR + lz * sinR;
+        const wz = item.z - lx * sinR + lz * cosR;
+        const wy = y + (minY + height * clampedH) * bScale;
+
+        const cScale = (0.9 + rSeed * 0.25) * Math.min(1.15, Math.max(0.88, bScale));
+        dummyObj.position.set(wx, wy, wz);
+        dummyObj.rotation.set(hSeed * 0.5, ang, rSeed * 0.5);
+        dummyObj.scale.setScalar(cScale);
+        dummyObj.updateMatrix();
+
+        const bh = addSmallInstance(berryPool, dummyObj.matrix, colorHex);
+        if (bh) {
+          berryHandles.push(bh);
+          if (chunk) chunk.smallHandles.push(bh);
+        }
       }
+
+      item.berryHandles = berryHandles;
+      item._inRange = true;
+      syncBushBerryVisibility(item, true);
+
+      // Прокси для совместимости с main.js (`for (const b of bush.berryMeshes) b.visible = false`)
+      let proxyVis = (item.berriesLeft || 0) > 0;
+      item.berryMeshes = [
+        {
+          get visible() {
+            return proxyVis;
+          },
+          set visible(v) {
+            proxyVis = !!v;
+            if (!proxyVis) {
+              for (let i = 0; i < berryHandles.length; i++) {
+                setSmallInstanceVisible(berryHandles[i], false);
+              }
+            } else {
+              syncBushBerryVisibility(item, item._inRange !== false);
+            }
+            flushSmallPools();
+          },
+        },
+      ];
+
       if (!item.hitProxy) {
         const hit = new THREE.Mesh(shared.bushHitSphere, shared.matHit);
         hit.position.y = 0.55 * bScale;
@@ -1294,7 +1509,7 @@ export function createChunkManager({
       dwCount++;
     }
 
-    // 5. Грибы (1 объединённый меш вместо 2)
+    // 5. Грибы (глобальный InstancedMesh-пул по видам => 0 отдельных Mesh на каждый гриб)
     const mushMeta = {
       porcini: { name: 'Белые грибы', item: 'Белый гриб', desc: 'Крепкий съедобный гриб (вкуснее на костре)' },
       russula: { name: 'Сыроежки', item: 'Сыроежка', desc: 'Сырыми могут скрутить живот — лучше пожарить' },
@@ -1317,9 +1532,22 @@ export function createChunkManager({
 
       const meta = mushMeta[mType];
       const y = getHeightAt(x, z);
+      const mRotY = rng() * Math.PI * 2;
       const group = new THREE.Group();
       group.position.set(x, y, z);
-      group.add(new THREE.Mesh(shared.mushGeos[mType] || shared.mushGeos.porcini, shared.matMushMerged));
+
+      const hit = new THREE.Mesh(shared.poiHitSphere, shared.matHit);
+      hit.scale.setScalar(0.5);
+      hit.position.y = 0.18;
+      group.add(hit);
+
+      dummyObj.position.set(x, y, z);
+      dummyObj.rotation.set(0, mRotY, 0);
+      dummyObj.scale.setScalar(1);
+      dummyObj.updateMatrix();
+      const smallHandle = addSmallInstance(mushPools[mType] || mushPools.porcini, dummyObj.matrix);
+      if (smallHandle) chunk.smallHandles.push(smallHandle);
+      else group.add(new THREE.Mesh(shared.mushGeos[mType] || shared.mushGeos.porcini, shared.matMushMerged));
 
       const data = {
         id,
@@ -1329,6 +1557,7 @@ export function createChunkManager({
         itemName: meta.item,
         desc: meta.desc,
         mesh: group,
+        smallHandle,
         x,
         z,
         radius: 0.35,
@@ -1340,7 +1569,7 @@ export function createChunkManager({
       chunk.interactables.push(data);
     }
 
-    // 6. Лечебные травы (Подорожник и Тысячелистник — 1 объединённый меш вместо 4–6)
+    // 6. Лечебные травы (Подорожник и Тысячелистник — глобальный InstancedMesh-пул)
     const herbTarget = centerBiome.id === 'birch_grove' || centerBiome.id === 'river_lake' ? 3 : 2;
     let herbIdx = 0;
     for (let i = 0; i < herbTarget * 3 && herbIdx < herbTarget; i++) {
@@ -1357,19 +1586,32 @@ export function createChunkManager({
       if (mods.removedIds.has(id)) continue;
 
       const y = getHeightAt(x, z);
+      const hRotY = rng() * Math.PI * 2;
       const group = new THREE.Group();
       group.position.set(x, y, z);
-
-      const herbMesh = new THREE.Mesh(
-        hType === 'plantain' ? shared.plantainGeo : shared.yarrowGeo,
-        shared.matHerbMerged
-      );
-      group.add(herbMesh);
 
       const hit = new THREE.Mesh(shared.poiHitSphere, shared.matHit);
       hit.scale.setScalar(0.5);
       hit.position.y = 0.2;
       group.add(hit);
+
+      dummyObj.position.set(x, y, z);
+      dummyObj.rotation.set(0, hRotY, 0);
+      dummyObj.scale.setScalar(1);
+      dummyObj.updateMatrix();
+      const smallHandle = addSmallInstance(
+        hType === 'plantain' ? herbPools.plantain : herbPools.yarrow,
+        dummyObj.matrix
+      );
+      if (smallHandle) chunk.smallHandles.push(smallHandle);
+      else {
+        group.add(
+          new THREE.Mesh(
+            hType === 'plantain' ? shared.plantainGeo : shared.yarrowGeo,
+            shared.matHerbMerged
+          )
+        );
+      }
 
       const isPl = hType === 'plantain';
       const data = {
@@ -1382,6 +1624,7 @@ export function createChunkManager({
           ? 'Снимает боль от ушибов и ослабляет кровотечение'
           : 'Сильная кровоостанавливающая трава (основа припарки)',
         mesh: group,
+        smallHandle,
         x,
         z,
         radius: 0.35,
@@ -1423,6 +1666,7 @@ export function createChunkManager({
       interactables: [],
       colliders: [],
       envHandles: [],
+      smallHandles: [],
       poiEnvEntries: [],
       ambientDeadwood: [],
     };
@@ -1430,6 +1674,7 @@ export function createChunkManager({
     populateChunk(chunk);
     applyChunkEnvProps(chunk);
     if (envModels) envModels.flush();
+    flushSmallPools();
     loadedChunks.set(key, chunk);
     return chunk;
   }
@@ -1450,6 +1695,14 @@ export function createChunkManager({
       }
       chunk.envHandles.length = 0;
       envModels.flush();
+    }
+
+    if (chunk.smallHandles && chunk.smallHandles.length) {
+      for (let i = 0; i < chunk.smallHandles.length; i++) {
+        removeSmallInstance(chunk.smallHandles[i]);
+      }
+      chunk.smallHandles.length = 0;
+      flushSmallPools();
     }
 
     for (const c of chunk.colliders) {
@@ -1487,7 +1740,8 @@ export function createChunkManager({
     const pcx = Math.max(MIN_CHUNK, Math.min(MAX_CHUNK, Math.floor(px / CHUNK_SIZE)));
     const pcz = Math.max(MIN_CHUNK, Math.min(MAX_CHUNK, Math.floor(pz / CHUNK_SIZE)));
 
-    const loadR = Math.max(2, Math.min(4, Math.ceil((viewDist + 16) / CHUNK_SIZE)));
+    // Максимум loadR = 3 (7×7 чанков = 280×280м) даже на «Ультра», чтобы не дублировать сотни объектов за туманом
+    const loadR = Math.max(2, Math.min(3, Math.ceil((viewDist + 12) / CHUNK_SIZE)));
     const unloadR = loadR + 1;
 
     // 1. Ставим недостающие чанки в очередь
@@ -1529,10 +1783,10 @@ export function createChunkManager({
     const dSq = detailDist * detailDist;
     const bushRockDist = detailDist * 0.82;
     const bushRockSq = bushRockDist * bushRockDist;
-    const smallDist = Math.min(26, detailDist * 0.65);
+    const smallDist = Math.min(28, detailDist * 0.65);
     const smallSq = smallDist * smallDist;
     const hitRangeSq = 22 * 22;
-    const chunkCullDist = viewDist + CHUNK_SIZE * 0.8;
+    const chunkCullDist = viewDist + CHUNK_SIZE * 0.55;
     const chunkCullSq = chunkCullDist * chunkCullDist;
 
     for (const chunk of loadedChunks.values()) {
@@ -1552,6 +1806,11 @@ export function createChunkManager({
         if (envModels && chunk.envHandles.length) {
           for (let i = 0; i < chunk.envHandles.length; i++) {
             envModels.setInstanceVisible(chunk.envHandles[i], false);
+          }
+        }
+        if (chunk.smallHandles && chunk.smallHandles.length) {
+          for (let i = 0; i < chunk.smallHandles.length; i++) {
+            setSmallInstanceVisible(chunk.smallHandles[i], false);
           }
         }
         continue;
@@ -1577,10 +1836,17 @@ export function createChunkManager({
 
         if (it.envHandle && envModels) {
           envModels.setInstanceVisible(it.envHandle, vis);
+          if (it.berryHandles && it.berryHandles.length) {
+            it._inRange = vis;
+            syncBushBerryVisibility(it, vis);
+          }
           // Держим hitbox-группу активной рядом с игроком (0 draw calls благодаря matHit.visible=false),
           // а деревья с зарубкой/снятой корой — видимыми до detailDist как ориентиры
           const showMarks = it.kind === 'tree' && (it.hasNotch || it.barkLeft < 2);
           it.mesh.visible = vis && (distSq <= hitRangeSq || (showMarks && distSq <= dSq));
+        } else if (it.smallHandle) {
+          setSmallInstanceVisible(it.smallHandle, vis);
+          it.mesh.visible = vis && distSq <= hitRangeSq;
         } else {
           it.mesh.visible = vis;
         }
@@ -1608,6 +1874,7 @@ export function createChunkManager({
     }
 
     if (envModels) envModels.flush();
+    flushSmallPools();
   }
 
   // === ЗАПИСЬ ИЗМЕНЕНИЙ ДЛЯ ПЕРСИСТЕНТНОСТИ И СЕЙВОВ ===
@@ -1635,6 +1902,18 @@ export function createChunkManager({
       envModels.removeInstance(item.envHandle);
       envModels.flush();
       item.envHandle = null;
+    }
+    if (item.smallHandle) {
+      removeSmallInstance(item.smallHandle);
+      item.smallHandle = null;
+      flushSmallPools();
+    }
+    if (item.berryHandles && item.berryHandles.length) {
+      for (let i = 0; i < item.berryHandles.length; i++) {
+        removeSmallInstance(item.berryHandles[i]);
+      }
+      item.berryHandles.length = 0;
+      flushSmallPools();
     }
     if (item.kind === 'poi_loot') mods.poiLooted.add(item.id);
     else if (item.kind === 'rock' || item.kind === 'mushroom' || item.kind === 'herb') mods.removedIds.add(item.id);
@@ -1675,6 +1954,10 @@ export function createChunkManager({
 
   function recordBushMod(bush) {
     if (!bush || bush.kind !== 'bush' || !bush.id) return;
+    if (bush.berryHandles && bush.berryHandles.length) {
+      syncBushBerryVisibility(bush, bush._inRange !== false);
+      flushSmallPools();
+    }
     const leaves = bush.leavesLeft === undefined ? 2 : bush.leavesLeft;
     if (bush.berriesLeft === 3 && leaves === 2) return;
     mods.bushMods.set(bush.id, {
@@ -1749,6 +2032,7 @@ export function createChunkManager({
       applyChunkEnvProps(ch);
     }
     envModels.flush();
+    flushSmallPools();
   }
 
   return {

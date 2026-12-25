@@ -2481,6 +2481,7 @@ function interactWithBush(bush) {
         if (bush.berriesLeft === 0) {
           for (const b of bush.berryMeshes) b.visible = false;
         }
+        world.recordBushMod(bush);
         showToast(`Собрано: ${bush.itemName}`);
       },
     });

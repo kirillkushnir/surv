@@ -69,18 +69,18 @@ export const GRAPHICS_PRESETS = {
   ultra: {
     id: 'ultra',
     label: 'Ультра',
-    desc: 'Максимум картинки (флагманы и ПК): тени 2048, дальность 130м, 100% травы',
+    desc: 'Максимум картинки (флагманы и ПК): тени 1536–2048, дальность 108м, плотная трава',
     pixelRatioCap: 1.75,
     shadows: true,
     shadowSize: 2048,
-    shadowRadius: 3.2,
-    viewDist: 130,
-    detailDist: 74,
+    shadowRadius: 3.0,
+    viewDist: 108,
+    detailDist: 62,
     shaderLevel: 2,
-    grassRatio: 1.0,
-    fernRatio: 1.0,
+    grassRatio: 0.92,
+    fernRatio: 0.95,
     flowerRatio: 1.0,
-    pebbleRatio: 1.0,
+    pebbleRatio: 0.95,
     waterQuality: 2,
     wind: true,
     particles: true,
@@ -89,8 +89,23 @@ export const GRAPHICS_PRESETS = {
   },
 };
 
+function detectIsMobile() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod/i.test(ua)) return true;
+  if (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1) return true;
+  if (typeof window !== 'undefined' && window.matchMedia) {
+    try {
+      if (window.matchMedia('(pointer: coarse)').matches) return true;
+    } catch {
+      // ignore
+    }
+  }
+  return false;
+}
+
 function detectDefaultPreset() {
-  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const isMobile = detectIsMobile();
   const cores = navigator.hardwareConcurrency || 4;
   if (!isMobile) return 'medium';
   return cores >= 6 ? 'medium' : 'low';
@@ -114,6 +129,7 @@ function loadConfig() {
 export function createGraphicsConfig({ renderer, scene, sunLight }) {
   const state = loadConfig();
   const listeners = [];
+  const isMobile = detectIsMobile();
 
   const fpsPill = document.getElementById('fps-pill');
   let fpsFrames = 0;
@@ -128,7 +144,18 @@ export function createGraphicsConfig({ renderer, scene, sunLight }) {
   }
 
   function getPreset() {
-    return GRAPHICS_PRESETS[state.preset] || GRAPHICS_PRESETS.medium;
+    const base = GRAPHICS_PRESETS[state.preset] || GRAPHICS_PRESETS.medium;
+    if (!isMobile || base.id !== 'ultra') return base;
+    // Мобильный профиль для Ультра: убирает просадку до 30 FPS на iPhone/Android при сохранении картинки
+    return {
+      ...base,
+      pixelRatioCap: 1.5,
+      shadowSize: 1536,
+      viewDist: 96,
+      detailDist: 54,
+      grassRatio: 0.78,
+      fernRatio: 0.82,
+    };
   }
 
   function apply() {
@@ -136,7 +163,6 @@ export function createGraphicsConfig({ renderer, scene, sunLight }) {
 
     document.body.classList.toggle('gfx-low', p.id === 'low');
 
-    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
     const mobileCap = p.id === 'ultra' ? 1.5 : p.id === 'high' ? 1.25 : p.pixelRatioCap;
     const effectiveCap = isMobile ? Math.min(1.5, mobileCap) : p.pixelRatioCap;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, effectiveCap));
@@ -144,11 +170,11 @@ export function createGraphicsConfig({ renderer, scene, sunLight }) {
 
     const shadowsChanged = renderer.shadowMap.enabled !== p.shadows;
     renderer.shadowMap.enabled = p.shadows;
-    renderer.shadowMap.type = p.id === 'medium' ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = p.id === 'medium' || isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
 
     sunLight.castShadow = p.shadows;
     if (p.shadows) {
-      const sCam = p.id === 'ultra' ? 28 : p.id === 'high' ? 24 : 20;
+      const sCam = p.id === 'ultra' ? (isMobile ? 22 : 26) : p.id === 'high' ? 22 : 20;
       sunLight.shadow.camera.left = -sCam;
       sunLight.shadow.camera.right = sCam;
       sunLight.shadow.camera.top = sCam;
@@ -156,8 +182,9 @@ export function createGraphicsConfig({ renderer, scene, sunLight }) {
       sunLight.shadow.camera.updateProjectionMatrix();
       sunLight.shadow.radius = p.shadowRadius;
 
-      if (sunLight.shadow.mapSize.width !== p.shadowSize) {
-        sunLight.shadow.mapSize.set(p.shadowSize, p.shadowSize);
+      const targetShadowSize = isMobile ? Math.min(1536, p.shadowSize) : p.shadowSize;
+      if (sunLight.shadow.mapSize.width !== targetShadowSize) {
+        sunLight.shadow.mapSize.set(targetShadowSize, targetShadowSize);
         if (sunLight.shadow.map) {
           sunLight.shadow.map.dispose();
           sunLight.shadow.map = null;
