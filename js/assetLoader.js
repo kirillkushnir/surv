@@ -15,8 +15,7 @@ export const MODEL_MANIFEST = {
   rock_granite: { url: './assets/models/rock_granite.glb', targetHeight: 0.78, yOffset: -0.06, rotY: 0 },
   rock_limestone: { url: './assets/models/rock_limestone.glb', targetHeight: 0.72, yOffset: -0.06, rotY: 0 },
 
-  // Персонаж (лицо должно смотреть вдоль +Z; если бежит спиной вперёд — поставь rotY: Math.PI)
-  player: { url: './assets/models/player.glb', targetHeight: 1.78, yOffset: 0, rotY: 0 },
+  // Персонаж загружается напрямую из ./assets/survivor.glb в js/playerModel.js
 
   // Фауна
   hare: { url: './assets/models/hare.glb', targetHeight: 0.45, yOffset: 0, rotY: 0 },

@@ -25,6 +25,7 @@ import {
 } from './packStash.js';
 import { createNavigationSystem } from './navigation.js';
 import { createPlayerAnimator } from './animations.js';
+import { createPlayerModel } from './playerModel.js';
 import { createClimbSystem } from './climbing.js';
 import { createWildlifeSystem } from './wildlife.js';
 import { createFaunaSystem } from './fauna.js';
@@ -308,10 +309,12 @@ const matFurCloak = new THREE.MeshStandardMaterial({ color: 0x6b4c34, roughness:
 
 const playerMesh = createPlayerMesh();
 scene.add(playerMesh);
+const playerModel = createPlayerModel({ playerMesh, gfx });
 const playerAnim = createPlayerAnimator({
   scene,
   playerMesh,
   world,
+  playerModel,
   onAction: (type) => audio.playSfx(type),
 });
 
@@ -668,27 +671,36 @@ function syncPlayerVisuals() {
 
 
   const ud = playerMesh.userData;
+  const glbLoaded = playerModel.isLoaded();
+  const wearingBackpack = !!(state.hasBackpack || state.hasBigBackpack);
+
   if (ud.furCloak) ud.furCloak.visible = !!state.hasFurCloak;
-  ud.beltMesh.visible = state.hasBelt;
-ud.pack.visible = state.hasBackpack && !state.hasBigBackpack;
-  ud.bigPack.visible = state.hasBigBackpack;
+  ud.beltMesh.visible = !glbLoaded && state.hasBelt;
+  ud.pack.visible = !glbLoaded && state.hasBackpack && !state.hasBigBackpack;
+  ud.bigPack.visible = !glbLoaded && state.hasBigBackpack;
   ud.frontPack.visible = state.hasFrontPack;
   ud.shelterRoll.visible = state.hasBigBackpack && (state.inventory['Сложенный шалаш'] || 0) > 0;
-    ud.slingStrap.visible = state.hasSling;
+  ud.slingStrap.visible = !glbLoaded && state.hasSling;
   ud.sticksL.visible = false;
   ud.sticksR.visible = false;
 
+  playerModel.setBackpackVisible(wearingBackpack);
+
   // Руки: инструмент ИЛИ реальная 3D-модель предмета в руке
-  ud.handSlotR.clear();
-  ud.handSlotL.clear();
   const infoR = getHandVisualState('R', state, getTotalResources);
   const infoL = getHandVisualState('L', state, getTotalResources);
+  const rightHandState = state.fishing
+    ? { occupied: true, kind: 'tool', tool: { toolType: 'rod' } }
+    : infoR;
 
-  if (state.fishing) {
-    ud.handSlotR.add(createToolMesh({ toolType: 'rod' }));
-  } else {
-    if (infoR.kind === 'tool') ud.handSlotR.add(createToolMesh(infoR.tool));
-    else if (infoR.occupied && infoR.itemName) ud.handSlotR.add(createResourceMesh(infoR.itemName));
+  playerModel.equipRightHand(rightHandState);
+  playerModel.equipLeftHand(infoL);
+
+  ud.handSlotR.clear();
+  ud.handSlotL.clear();
+  if (!glbLoaded) {
+    if (rightHandState.kind === 'tool') ud.handSlotR.add(createToolMesh(rightHandState.tool));
+    else if (rightHandState.occupied && rightHandState.itemName) ud.handSlotR.add(createResourceMesh(rightHandState.itemName));
 
     if (infoL.kind === 'tool') ud.handSlotL.add(createToolMesh(infoL.tool));
     else if (infoL.occupied && infoL.itemName) ud.handSlotL.add(createResourceMesh(infoL.itemName));
@@ -1109,7 +1121,7 @@ function updateActiveTorches(dt, now) {
 
   if (litTorches.length > 0) {
     const flicker = 0.88 + Math.sin(now * 0.022) * 0.14;
-    for (const slot of [playerMesh.userData.handSlotL, playerMesh.userData.handSlotR]) {
+    for (const slot of playerModel.getActiveHandSockets()) {
       slot.traverse((obj) => {
         if (obj.userData.torchPart === 'outer') obj.scale.set(1, flicker, 1);
         else if (obj.userData.torchPart === 'inner') obj.scale.set(1, 1.05 - (flicker - 0.88), 1);
@@ -3270,6 +3282,7 @@ if (menus.isMainMenu()) {
   }
 world.updateCampfires(dt, now);
     world.updateWater(dt);
+    playerModel.update(dt, { moving: false, sprinting: false });
     raft.update(dt, now, null);
     weather.update(dt, now, true);
 visuals.update(dt, {
@@ -3383,12 +3396,15 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
   if (climbing.isClimbing()) {
   if (moving && climbing.isPerched()) state.rotY = Math.atan2(moveX, moveZ);
   climbing.update(dt, now);
+  playerModel.update(dt, { moving: false, sprinting: false });
   camTargetY = playerMesh.position.y + 0.6;
   raft.update(dt, now, null);
 } else if (raft.isSailing()) {
   raft.update(dt, now, { moveX, moveZ, sprinting });
+  playerModel.update(dt, { moving: false, sprinting: false });
   camTargetY = playerMesh.position.y + 0.65;
 } else {
+    let speedRatio = 1;
     if (moving) {
       stepAudioTimer -= dt;
       if (stepAudioTimer <= 0) {
@@ -3400,7 +3416,9 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
       const sprintMult = sprinting ? 1.55 : 1;
       const curSoil = world.getSoilAt(state.x, state.z);
       const terrainMult = curSoil.subId === 'ford' ? 0.76 : curSoil.subId === 'bog' ? 0.72 : 1;
-      const step = state.speed * tiredFactor * packWeakMult * sprintMult * terrainMult * dt * survival.getMoveSpeedMult();
+      const moveMult = tiredFactor * packWeakMult * terrainMult * survival.getMoveSpeedMult();
+      speedRatio = moveMult;
+      const step = state.speed * moveMult * sprintMult * dt;
     if (hungryPackBlocked && needWarnCd <= 0) {
       needWarnCd = 9;
       showToast('Нет сил тащить рюкзак из-за голода — поешь или сними рюкзак');
@@ -3424,6 +3442,7 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
       rotY: state.rotY,
       moving,
       sprinting,
+      speedRatio,
       fishing: !!state.fishing,
       wetness: state.wetness,
     });
@@ -3566,7 +3585,8 @@ updateDayNight();
 updateBars();
 
 const assets = createAssetLoader();
-runGraphicsPreload({ renderer, scene, camera, world, visuals, assets, fauna, playerAnim }).then(() => {
+runGraphicsPreload({ renderer, scene, camera, world, visuals, assets, fauna, playerAnim, playerModel }).then(() => {
+  syncPlayerVisuals();
   lastTime = performance.now();
   requestAnimationFrame(animate);
 });

@@ -24,7 +24,7 @@ const ACTION_DURATIONS = {
 };
 
 
-export function createPlayerAnimator({ scene, playerMesh, world, onAction = null }) {
+export function createPlayerAnimator({ scene, playerMesh, world, playerModel = null, onAction = null }) {
   let walkPhase = 0;
   let active = null; // { type, elapsed, duration }
   const particles = [];
@@ -56,6 +56,7 @@ export function createPlayerAnimator({ scene, playerMesh, world, onAction = null
   }
 
   function attachGlbCharacter(assets) {
+    if (playerModel && playerModel.isLoaded()) return true;
     if (!assets || !assets.has('player')) return false;
     const inst = assets.instantiate('player');
     if (!inst) return false;
@@ -134,6 +135,12 @@ export function createPlayerAnimator({ scene, playerMesh, world, onAction = null
 
   function play(type) {
     const duration = ACTION_DURATIONS[type];
+    if (!duration && type !== 'attack' && type !== 'Attack' && type !== 'Gather') return;
+    if (playerModel && playerModel.isLoaded()) {
+      playerModel.playAction(type);
+      if (onAction) onAction(type);
+      return;
+    }
     if (!duration) return;
     active = { type, elapsed: 0, duration };
     if (onAction) onAction(type);
@@ -192,13 +199,21 @@ export function createPlayerAnimator({ scene, playerMesh, world, onAction = null
     }
   }
 
-  function update(dt, now, { x, z, rotY, moving, sprinting, fishing, wetness }) {
+  function update(dt, now, { x, z, rotY, moving, sprinting, speedRatio = 1, fishing, wetness }) {
     updateParticles(dt);
 
     const ud = playerMesh.userData;
     const baseY = world.getHeightAt(x, z);
 
-    // Если загружен реалистичный 3D-персонаж (.glb) — крутим скелетные анимации
+    // Если загружен реалистичный 3D-персонаж из js/playerModel.js — крутим его AnimationMixer
+    if (playerModel && playerModel.isLoaded()) {
+      playerMesh.position.set(x, baseY, z);
+      playerMesh.rotation.set(0, rotY, 0);
+      playerModel.update(dt, { moving, sprinting, speedRatio });
+      return;
+    }
+
+    // Фоллбэк для устаревшего glbRig из assetLoader
     if (glbRig) {
       playerMesh.position.set(x, baseY, z);
       playerMesh.rotation.set(0, rotY, 0);
