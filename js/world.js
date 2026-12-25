@@ -4,15 +4,18 @@ import { createPickupVisual } from './models.js';
 import { createWorldMaterials } from './textures.js';
 import {
   WORLD_SIZE,
+  HALF_WORLD,
   WATER_LEVEL,
   PONDS,
   BIG_LAKE,
   FORDS,
   POIS,
   getHeightAt,
+  getNormalAt,
   getSoilAt,
   getBiomeAt,
   getPondFactor,
+  getWaterFlowAt,
   getNearestPondCenter,
   isFordAt,
 } from './biomes.js';
@@ -216,6 +219,224 @@ export function createWorld(scene) {
 
   // Сразу прогружаем стартовую область 5×5 чанков (200×200 м вокруг старта)
   chunks.preloadAround(0, 0, 2);
+
+  // === ВНЕШНИЙ ФАРТУК ГОРИЗОНТА (береговой склон + вода на +200 м за краем карты) ===
+  function buildHorizonSkirt() {
+    const H = HALF_WORLD; // 320 м
+    const smoothstep = (e0, e1, x) => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    const ringPoint = (side, t, R) => {
+      if (side === 0) return { x: -R + 2 * R * t, z: -R }; // Север
+      if (side === 1) return { x: R, z: -R + 2 * R * t };  // Восток
+      if (side === 2) return { x: R - 2 * R * t, z: R };   // Юг
+      return { x: -R, z: R - 2 * R * t };                  // Запад
+    };
+
+    const sampleOuterY = (wx, wz, d) => {
+      if (d <= 0.001) return getHeightAt(wx, wz);
+      const sx = THREE.MathUtils.clamp(wx, -H, H);
+      const sz = THREE.MathUtils.clamp(wz, -H, H);
+      const seamY = getHeightAt(sx, sz);
+      const tShore = smoothstep(0, 42, d);
+      const targetShallow = Math.min(seamY, WATER_LEVEL - 1.45);
+      const midY = seamY + (targetShallow - seamY) * tShore;
+      const tDeep = smoothstep(42, 200, d);
+      return midY + (WATER_LEVEL - 2.4 - midY) * tDeep;
+    };
+
+    // 1. Внешний береговой склон (совпадает по шагу 2 м с краем чанков ±320, 1 draw call)
+    const tSegs = 320;
+    const tRings = [0, 14, 42, 200];
+    const tPerim = tSegs * 4;
+    const tVerts = tPerim * tRings.length;
+    const tPos = new Float32Array(tVerts * 3);
+    const tNorm = new Float32Array(tVerts * 3);
+    const tUv = new Float32Array(tVerts * 2);
+    const tCol = new Float32Array(tVerts * 3);
+    const tIdx = [];
+
+    const colBirchLoam = new THREE.Color(0x5c7844);
+    const colTaigaMoss = new THREE.Color(0x3f593b);
+    const colRocky = new THREE.Color(0x6e7269);
+    const colSwamp = new THREE.Color(0x4f5b3a);
+    const colClay = new THREE.Color(0x886244);
+    const colSand = new THREE.Color(0xbba676);
+    const colBed = new THREE.Color(0x3d5148);
+    const colFord = new THREE.Color(0x7d8075);
+    const tmpCol = new THREE.Color();
+    const tmpNorm = { x: 0, y: 1, z: 0 };
+
+    for (let r = 0; r < tRings.length; r++) {
+      const d = tRings[r];
+      const R = H + d;
+      for (let side = 0; side < 4; side++) {
+        for (let s = 0; s < tSegs; s++) {
+          const pIdx = side * tSegs + s;
+          const vIdx = r * tPerim + pIdx;
+          const pt = ringPoint(side, s / tSegs, R);
+          const wx = pt.x;
+          const wz = pt.z;
+          const y = sampleOuterY(wx, wz, d);
+
+          tPos[vIdx * 3] = wx;
+          tPos[vIdx * 3 + 1] = y;
+          tPos[vIdx * 3 + 2] = wz;
+          tUv[vIdx * 2] = wx * 0.025;
+          tUv[vIdx * 2 + 1] = wz * 0.025;
+
+          const sx = THREE.MathUtils.clamp(wx, -H, H);
+          const sz = THREE.MathUtils.clamp(wz, -H, H);
+          if (d <= 0.001) {
+            getNormalAt(wx, wz, tmpNorm);
+            tNorm[vIdx * 3] = tmpNorm.x;
+            tNorm[vIdx * 3 + 1] = tmpNorm.y;
+            tNorm[vIdx * 3 + 2] = tmpNorm.z;
+          } else {
+            tNorm[vIdx * 3] = 0;
+            tNorm[vIdx * 3 + 1] = 1;
+            tNorm[vIdx * 3 + 2] = 0;
+          }
+
+          const soil = getSoilAt(sx, sz);
+          const biome = getBiomeAt(sx, sz);
+          const w = biome.weights;
+          if (y < WATER_LEVEL - 0.18 || soil.id === 'water') {
+            tmpCol.copy(colBed);
+          } else if (y < WATER_LEVEL + 0.14 || soil.id === 'sand') {
+            tmpCol.copy(colSand);
+          } else if (soil.subId === 'ford') {
+            tmpCol.copy(colFord);
+          } else if (soil.id === 'clay' && biome.id !== 'swamp') {
+            tmpCol.copy(colClay);
+          } else if (soil.id === 'rocky') {
+            tmpCol.copy(colRocky);
+          } else {
+            tmpCol.setRGB(
+              colBirchLoam.r * w.birch_grove + colTaigaMoss.r * w.taiga + colRocky.r * w.rocky_hills + colSwamp.r * w.swamp,
+              colBirchLoam.g * w.birch_grove + colTaigaMoss.g * w.taiga + colRocky.g * w.rocky_hills + colSwamp.g * w.swamp,
+              colBirchLoam.b * w.birch_grove + colTaigaMoss.b * w.taiga + colRocky.b * w.rocky_hills + colSwamp.b * w.swamp
+            );
+          }
+          if (d > 0) {
+            tmpCol.lerp(colBed, smoothstep(8, 50, d));
+          }
+          const shade = 0.93 + Math.sin(wx * 0.45 + wz * 0.38) * 0.06;
+          tCol[vIdx * 3] = tmpCol.r * shade;
+          tCol[vIdx * 3 + 1] = tmpCol.g * shade;
+          tCol[vIdx * 3 + 2] = tmpCol.b * shade;
+        }
+      }
+    }
+
+    for (let r = 0; r < tRings.length - 1; r++) {
+      const rowA = r * tPerim;
+      const rowB = (r + 1) * tPerim;
+      for (let p = 0; p < tPerim; p++) {
+        const pNext = (p + 1) % tPerim;
+        const a = rowA + p;
+        const b = rowA + pNext;
+        const c = rowB + p;
+        const e = rowB + pNext;
+        tIdx.push(a, b, c, b, e, c);
+      }
+    }
+
+    const tGeo = new THREE.BufferGeometry();
+    tGeo.setAttribute('position', new THREE.BufferAttribute(tPos, 3));
+    tGeo.setAttribute('normal', new THREE.BufferAttribute(tNorm, 3));
+    tGeo.setAttribute('uv', new THREE.BufferAttribute(tUv, 2));
+    tGeo.setAttribute('color', new THREE.BufferAttribute(tCol, 3));
+    tGeo.setIndex(tIdx);
+    tGeo.computeBoundingSphere();
+
+    const terrainSkirt = new THREE.Mesh(tGeo, mats.ground);
+    terrainSkirt.name = 'horizon_terrain_skirt';
+    terrainSkirt.castShadow = false;
+    terrainSkirt.receiveShadow = false;
+    terrainSkirt.frustumCulled = false;
+    scene.add(terrainSkirt);
+
+    // 2. Внешний фартук воды (тот же шейдер воды с глубиной aDepth и затуханием течения, 1 draw call)
+    const wSegs = 80;
+    const wRings = [0, 12, 42, 200];
+    const wPerim = wSegs * 4;
+    const wVerts = wPerim * wRings.length;
+    const wPos = new Float32Array(wVerts * 3);
+    const wNorm = new Float32Array(wVerts * 3);
+    const wUv = new Float32Array(wVerts * 2);
+    const wDepth = new Float32Array(wVerts);
+    const wFlow = new Float32Array(wVerts * 2);
+    const wIdx = [];
+
+    for (let r = 0; r < wRings.length; r++) {
+      const d = wRings[r];
+      const R = H + d;
+      const flowFade = Math.max(0, 1 - d / 42);
+      for (let side = 0; side < 4; side++) {
+        for (let s = 0; s < wSegs; s++) {
+          const pIdx = side * wSegs + s;
+          const vIdx = r * wPerim + pIdx;
+          const pt = ringPoint(side, s / wSegs, R);
+          const wx = pt.x;
+          const wz = pt.z;
+          const groundY = sampleOuterY(wx, wz, d);
+
+          wPos[vIdx * 3] = wx;
+          wPos[vIdx * 3 + 1] = 0;
+          wPos[vIdx * 3 + 2] = wz;
+          wNorm[vIdx * 3] = 0;
+          wNorm[vIdx * 3 + 1] = 1;
+          wNorm[vIdx * 3 + 2] = 0;
+          wUv[vIdx * 2] = wx * 0.025;
+          wUv[vIdx * 2 + 1] = wz * 0.025;
+          wDepth[vIdx] = WATER_LEVEL - groundY;
+
+          const sx = THREE.MathUtils.clamp(wx, -H, H);
+          const sz = THREE.MathUtils.clamp(wz, -H, H);
+          const fl = getWaterFlowAt(sx, sz);
+          wFlow[vIdx * 2] = fl.vx * flowFade;
+          wFlow[vIdx * 2 + 1] = fl.vz * flowFade;
+        }
+      }
+    }
+
+    for (let r = 0; r < wRings.length - 1; r++) {
+      const rowA = r * wPerim;
+      const rowB = (r + 1) * wPerim;
+      for (let p = 0; p < wPerim; p++) {
+        const pNext = (p + 1) % wPerim;
+        const a = rowA + p;
+        const b = rowA + pNext;
+        const c = rowB + p;
+        const e = rowB + pNext;
+        wIdx.push(a, b, c, b, e, c);
+      }
+    }
+
+    const wGeo = new THREE.BufferGeometry();
+    wGeo.setAttribute('position', new THREE.BufferAttribute(wPos, 3));
+    wGeo.setAttribute('normal', new THREE.BufferAttribute(wNorm, 3));
+    wGeo.setAttribute('uv', new THREE.BufferAttribute(wUv, 2));
+    wGeo.setAttribute('aDepth', new THREE.BufferAttribute(wDepth, 1));
+    wGeo.setAttribute('aFlow', new THREE.BufferAttribute(wFlow, 2));
+    wGeo.setIndex(wIdx);
+    wGeo.computeBoundingSphere();
+
+    const waterSkirt = new THREE.Mesh(wGeo, mats.water);
+    waterSkirt.name = 'horizon_water_skirt';
+    waterSkirt.position.y = WATER_LEVEL;
+    waterSkirt.castShadow = false;
+    waterSkirt.receiveShadow = false;
+    waterSkirt.frustumCulled = false;
+    scene.add(waterSkirt);
+
+    return { terrainSkirt, waterSkirt };
+  }
+
+  const horizonSkirt = buildHorizonSkirt();
 
   const groundMesh = chunks.terrainGroup;
   const waterMesh = chunks.waterGroup;
@@ -877,6 +1098,9 @@ export function createWorld(scene) {
 
   function setWaterMaterial(mat) {
     chunks.setWaterMaterial(mat);
+    if (horizonSkirt && horizonSkirt.waterSkirt && mat) {
+      horizonSkirt.waterSkirt.material = mat;
+    }
   }
 
   function updateVisibility(px, pz, viewDist = 80, detailDist = 45) {

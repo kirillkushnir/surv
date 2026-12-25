@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from './utils/BufferGeometryUtils.js';
 import {
+  HALF_WORLD,
   CHUNK_SIZE,
   MIN_CHUNK,
   MAX_CHUNK,
@@ -1241,6 +1242,9 @@ export function createChunkManager({
       return false;
     };
 
+    const EDGE_LIMIT = HALF_WORLD - 4;
+    const inMapBounds = (x, z) => Math.abs(x) <= EDGE_LIMIT && Math.abs(z) <= EDGE_LIMIT;
+
     // 1. Точки интереса в этом чанке
     const chunkPois = getPoisInChunk(cx, cz);
     for (const poi of chunkPois) {
@@ -1259,6 +1263,7 @@ export function createChunkManager({
       const scale = 0.82 + rng() * 0.48;
       const rotY = rng() * Math.PI * 2;
 
+      if (!inMapBounds(x, z)) continue;
       if (Math.hypot(x, z) < 5.5) continue;
       if (getPondFactor(x, z) < 11.2) continue;
       if (getHeightAt(x, z) < WATER_LEVEL + 0.08) continue;
@@ -1358,6 +1363,7 @@ export function createChunkManager({
       const size = 0.34 + rng() * 0.30;
       const rx = rng(), ry = rng() * 3, rz = rng();
 
+      if (!inMapBounds(x, z)) continue;
       if (Math.hypot(x, z) < 3.5) continue;
       if (getPondFactor(x, z) < 8.3) continue;
       if (tooCloseLocal(x, z, 2.2)) continue;
@@ -1417,6 +1423,7 @@ export function createChunkManager({
       const bRotY = rng() * Math.PI * 2;
       const bScale = 0.85 + rng() * 0.35;
 
+      if (!inMapBounds(x, z)) continue;
       if (Math.hypot(x, z) < 4.5) continue;
       if (getPondFactor(x, z) < 10.2) continue;
       if (getHeightAt(x, z) < WATER_LEVEL + 0.05) continue;
@@ -1481,6 +1488,7 @@ export function createChunkManager({
     for (let i = 0; i < deadwoodTarget * 3 && dwCount < deadwoodTarget; i++) {
       const x = x0 + 3 + rng() * (CHUNK_SIZE - 6);
       const z = z0 + 3 + rng() * (CHUNK_SIZE - 6);
+      if (!inMapBounds(x, z)) continue;
       if (Math.hypot(x, z) < 7.0) continue;
       if (getPondFactor(x, z) < 10.8) continue;
       if (getHeightAt(x, z) < WATER_LEVEL + 0.1) continue;
@@ -1522,6 +1530,7 @@ export function createChunkManager({
       const z = z0 + 2 + rng() * (CHUNK_SIZE - 4);
       const mType = pickWeighted(getBiomeAt(x, z).mushWeights, rng());
 
+      if (!inMapBounds(x, z)) continue;
       if (Math.hypot(x, z) < 4.0) continue;
       if (getPondFactor(x, z) < 10.6) continue;
       if (getHeightAt(x, z) < WATER_LEVEL + 0.04) continue;
@@ -1577,6 +1586,7 @@ export function createChunkManager({
       const z = z0 + 2 + rng() * (CHUNK_SIZE - 4);
       const hType = rng() < 0.55 ? 'plantain' : 'yarrow';
 
+      if (!inMapBounds(x, z)) continue;
       if (Math.hypot(x, z) < 3.5) continue;
       if (getPondFactor(x, z) < 10.2) continue;
       if (getHeightAt(x, z) < WATER_LEVEL + 0.06) continue;

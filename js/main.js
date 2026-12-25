@@ -10,7 +10,7 @@ import {
   buildTool,
 } from './craft.js';
 import { getHandVisualState, updateHandsUI, openHandPicker } from './hands.js';
-import { createToolMesh, createResourceMesh } from './models.js';
+import { createToolMesh, createResourceMesh, createFrontPackMesh } from './models.js';
 import { createRadialCraftUI } from './radialCraft.js';
 import { createSleepSystem } from './sleep.js';
 import { createWeatherSystem } from './weather.js';
@@ -173,10 +173,9 @@ function createPlayerMesh() {
   pack.visible = false;
   group.add(pack);
 
-  // Нагрудный рюкзак (спереди)
-  const frontPack = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.34, 0.2), matPack);
-  frontPack.position.set(0, 1.02, 0.26);
-  frontPack.castShadow = true;
+  // Нагрудный рюкзак (спереди — компактный скруглённый подсумок в стиле survivor.glb)
+  const frontPack = createFrontPackMesh();
+  frontPack.position.set(0, 1.04, 0.21);
   frontPack.visible = false;
   group.add(frontPack);
 
@@ -3248,10 +3247,21 @@ function updateBars() {
   }
 }
 
+let lastPlayerEdgeToastAt = 0;
+
 function resolveMove(nx, nz) {
-  const limit = world.WORLD_SIZE / 2 - 4;
-  nx = THREE.MathUtils.clamp(nx, -limit, limit);
-  nz = THREE.MathUtils.clamp(nz, -limit, limit);
+  const limit = world.WORLD_SIZE / 2 - 22;
+  const clampedX = THREE.MathUtils.clamp(nx, -limit, limit);
+  const clampedZ = THREE.MathUtils.clamp(nz, -limit, limit);
+  if (clampedX !== nx || clampedZ !== nz) {
+    const nowMs = performance.now();
+    if (nowMs - lastPlayerEdgeToastAt > 4500) {
+      lastPlayerEdgeToastAt = nowMs;
+      showToast('Дальше — непроходимая глушь и туман, нужно повернуть назад');
+    }
+    nx = clampedX;
+    nz = clampedZ;
+  }
 
   if (getPondFactor(nx, nz) < 7.2) return false;
 
@@ -3409,7 +3419,8 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
   raft.update(dt, now, null);
 } else if (raft.isSailing()) {
   raft.update(dt, now, { moveX, moveZ, sprinting });
-  playerModel.update(dt, { moving: false, sprinting: false });
+  playerModel.update(dt, { moving: false, sprinting: false, raftState: raft.getMotionState() });
+  if (playerAnim.updateParticles) playerAnim.updateParticles(dt);
   camTargetY = playerMesh.position.y + 0.65;
 } else {
     let speedRatio = 1;

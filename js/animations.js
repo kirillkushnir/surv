@@ -146,7 +146,143 @@ export function createPlayerAnimator({ scene, playerMesh, world, playerModel = n
     if (onAction) onAction(type);
   }
 
+  // === ЕДИНЫЙ ПУЛ МЯГКИХ БРЫЗГ ВОДЫ (без 3D-кубиков, 1 draw call) ===
+  function createSoftDropletTexture(size = 64) {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    const half = size * 0.5;
+    const g = ctx.createRadialGradient(half, half, 0, half, half, half);
+    g.addColorStop(0.0, 'rgba(242, 252, 255, 0.95)');
+    g.addColorStop(0.42, 'rgba(182, 228, 242, 0.72)');
+    g.addColorStop(0.76, 'rgba(130, 198, 222, 0.24)');
+    g.addColorStop(1.0, 'rgba(120, 190, 215, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  const SPLASH_MAX = 48;
+  const sPos = new Float32Array(SPLASH_MAX * 3);
+  const sAlpha = new Float32Array(SPLASH_MAX);
+  const sSize = new Float32Array(SPLASH_MAX);
+  const sLife = new Float32Array(SPLASH_MAX);
+  const sVel = [];
+  for (let i = 0; i < SPLASH_MAX; i++) {
+    sPos[i * 3 + 1] = -999;
+    sAlpha[i] = 0;
+    sSize[i] = 0.08;
+    sLife[i] = 0;
+    sVel.push({ vx: 0, vy: 0, vz: 0, max: 0.5, baseSize: 0.12 });
+  }
+  const sGeo = new THREE.BufferGeometry();
+  sGeo.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+  sGeo.setAttribute('aAlpha', new THREE.BufferAttribute(sAlpha, 1));
+  sGeo.setAttribute('aSize', new THREE.BufferAttribute(sSize, 1));
+  const sTex = createSoftDropletTexture(64);
+  const sMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uMap: { value: sTex },
+    },
+    vertexShader: `
+      attribute float aAlpha;
+      attribute float aSize;
+      varying float vAlpha;
+      void main() {
+        vAlpha = aAlpha;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = clamp(aSize * (280.0 / max(1.5, -mv.z)), 2.0, 42.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      varying float vAlpha;
+      void main() {
+        if (vAlpha <= 0.01) discard;
+        vec4 tex = texture2D(uMap, gl_PointCoord);
+        float a = tex.a * vAlpha;
+        if (a <= 0.01) discard;
+        gl_FragColor = vec4(tex.rgb, a);
+      }
+    `,
+  });
+  const splashPoints = new THREE.Points(sGeo, sMat);
+  splashPoints.frustumCulled = false;
+  splashPoints.visible = false;
+  scene.add(splashPoints);
+  let splashCursor = 0;
+
+  function spawnWaterSplash(x, y, z, count = 10) {
+    for (let i = 0; i < count; i++) {
+      const idx = splashCursor;
+      splashCursor = (splashCursor + 1) % SPLASH_MAX;
+      const a = Math.random() * Math.PI * 2;
+      const spd = 0.45 + Math.random() * 1.15;
+      sPos[idx * 3] = x + (Math.random() - 0.5) * 0.24;
+      sPos[idx * 3 + 1] = y + 0.04 + Math.random() * 0.1;
+      sPos[idx * 3 + 2] = z + (Math.random() - 0.5) * 0.24;
+      sLife[idx] = 0.001;
+      const baseSize = 0.14 + Math.random() * 0.14;
+      sSize[idx] = baseSize;
+      sAlpha[idx] = 0.78;
+      sVel[idx] = {
+        vx: Math.cos(a) * spd,
+        vy: 1.15 + Math.random() * 1.25,
+        vz: Math.sin(a) * spd,
+        max: 0.42 + Math.random() * 0.26,
+        baseSize,
+      };
+    }
+    splashPoints.visible = true;
+    sGeo.attributes.position.needsUpdate = true;
+    sGeo.attributes.aAlpha.needsUpdate = true;
+    sGeo.attributes.aSize.needsUpdate = true;
+  }
+
+  function updateWaterSplashes(dt) {
+    let activeCount = 0;
+    let dirty = false;
+    for (let i = 0; i < SPLASH_MAX; i++) {
+      if (sLife[i] <= 0) continue;
+      dirty = true;
+      sLife[i] += dt;
+      const ratio = sLife[i] / sVel[i].max;
+      if (ratio >= 1) {
+        sLife[i] = 0;
+        sAlpha[i] = 0;
+        sPos[i * 3 + 1] = -999;
+      } else {
+        activeCount++;
+        sVel[i].vy -= 5.8 * dt;
+        sPos[i * 3] += sVel[i].vx * dt;
+        sPos[i * 3 + 1] += sVel[i].vy * dt;
+        sPos[i * 3 + 2] += sVel[i].vz * dt;
+        sSize[i] = sVel[i].baseSize * (1 + ratio * 0.65);
+        sAlpha[i] = (1 - ratio) * (1 - ratio) * 0.82;
+      }
+    }
+    splashPoints.visible = activeCount > 0;
+    if (dirty) {
+      sGeo.attributes.position.needsUpdate = true;
+      sGeo.attributes.aAlpha.needsUpdate = true;
+      sGeo.attributes.aSize.needsUpdate = true;
+    }
+  }
+
   function spawnBurst(x, y, z, kind = 'wood') {
+    if (kind === 'water') {
+      spawnWaterSplash(x, y, z, 10);
+      return;
+    }
     const mat = BURST_MATS[kind] || BURST_MATS.wood;
     const isSteam = kind === 'steam';
     const geo = isSteam ? BURST_GEO_PUFF : BURST_GEO_BOX;
@@ -179,6 +315,7 @@ export function createPlayerAnimator({ scene, playerMesh, world, playerModel = n
   }
 
   function updateParticles(dt) {
+    updateWaterSplashes(dt);
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
       p.life += dt;
@@ -348,5 +485,5 @@ export function createPlayerAnimator({ scene, playerMesh, world, playerModel = n
     }
   }
 
-  return { play, spawnBurst, update, attachGlbCharacter };
+  return { play, spawnBurst, update, updateParticles, attachGlbCharacter };
 }

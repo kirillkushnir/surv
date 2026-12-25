@@ -6,7 +6,7 @@ import {
   getBiomeAt,
   getPondFactor,
 } from './world.js';
-import { hash2 } from './biomes.js';
+import { hash2, HALF_WORLD } from './biomes.js';
 import { createSkyDome } from './sky.js';
 import { loadRealPbrTextures } from './pbrTextures.js';
 
@@ -906,9 +906,26 @@ function createSlidingDetailPool(scene, shared) {
     return hash2(cx * 31 + salt * 17, cz * 37 - salt * 23);
   }
 
+  const DETAIL_EDGE = HALF_WORLD - 3.5;
+
   function fillCell(cx, cz, slot) {
     const x0 = cx * CELL;
     const z0 = cz * CELL;
+
+    // Жёсткий клиппинг по границам карты: за пределами террейна (с запасом 3.5 м внутрь) ничего не спавним
+    if (
+      x0 + CELL < -DETAIL_EDGE ||
+      x0 > DETAIL_EDGE ||
+      z0 + CELL < -DETAIL_EDGE ||
+      z0 > DETAIL_EDGE
+    ) {
+      for (let k = 0; k < GRASS_PER; k++) grassMesh.setMatrixAt(k * TOTAL_CELLS + slot, zeroMat);
+      for (let k = 0; k < FERN_PER; k++) fernMesh.setMatrixAt(k * TOTAL_CELLS + slot, zeroMat);
+      for (let k = 0; k < FLOWER_PER; k++) flowerMesh.setMatrixAt(k * TOTAL_CELLS + slot, zeroMat);
+      for (let k = 0; k < PEBBLE_PER; k++) pebbleMesh.setMatrixAt(k * TOTAL_CELLS + slot, zeroMat);
+      return;
+    }
+
     const centerBiome = getBiomeAt(x0 + CELL * 0.5, z0 + CELL * 0.5);
     const bId = centerBiome.id;
 
@@ -922,6 +939,11 @@ function createSlidingDetailPool(scene, shared) {
 
       const x = x0 + r1 * CELL;
       const z = z0 + r2 * CELL;
+      if (Math.abs(x) > DETAIL_EDGE || Math.abs(z) > DETAIL_EDGE) {
+        grassMesh.setMatrixAt(idx, zeroMat);
+        grassMesh.setColorAt(idx, cBirchA);
+        continue;
+      }
       const y = getHeightAt(x, z);
       const wf = getPondFactor(x, z);
 
@@ -966,6 +988,11 @@ function createSlidingDetailPool(scene, shared) {
 
       const x = x0 + r1 * CELL;
       const z = z0 + r2 * CELL;
+      if (Math.abs(x) > DETAIL_EDGE || Math.abs(z) > DETAIL_EDGE) {
+        fernMesh.setMatrixAt(idx, zeroMat);
+        fernMesh.setColorAt(idx, cFern1);
+        continue;
+      }
       const y = getHeightAt(x, z);
       const wf = getPondFactor(x, z);
 
@@ -998,6 +1025,11 @@ function createSlidingDetailPool(scene, shared) {
 
       const x = x0 + r1 * CELL;
       const z = z0 + r2 * CELL;
+      if (Math.abs(x) > DETAIL_EDGE || Math.abs(z) > DETAIL_EDGE) {
+        flowerMesh.setMatrixAt(idx, zeroMat);
+        flowerMesh.setColorAt(idx, flowerPalette[0]);
+        continue;
+      }
       const y = getHeightAt(x, z);
       const wf = getPondFactor(x, z);
 
@@ -1024,6 +1056,11 @@ function createSlidingDetailPool(scene, shared) {
 
       const x = x0 + r1 * CELL;
       const z = z0 + r2 * CELL;
+      if (Math.abs(x) > DETAIL_EDGE || Math.abs(z) > DETAIL_EDGE) {
+        pebbleMesh.setMatrixAt(idx, zeroMat);
+        pebbleMesh.setColorAt(idx, col.setRGB(0.5, 0.5, 0.48));
+        continue;
+      }
       const y = getHeightAt(x, z);
       const wf = getPondFactor(x, z);
       const soil = getSoilAt(x, z);

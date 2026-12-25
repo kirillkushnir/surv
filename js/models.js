@@ -440,3 +440,162 @@ export function createPickupVisual(payload) {
   });
   return mesh;
 }
+
+function makeRoundedRectShape(w, h, r) {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const rad = Math.min(r, hw, hh);
+  const s = new THREE.Shape();
+  s.moveTo(-hw + rad, -hh);
+  s.lineTo(hw - rad, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + rad);
+  s.lineTo(hw, hh - rad);
+  s.quadraticCurveTo(hw, hh, hw - rad, hh);
+  s.lineTo(-hw + rad, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - rad);
+  s.lineTo(-hw, -hh + rad);
+  s.quadraticCurveTo(-hw, -hh, -hw + rad, -hh);
+  return s;
+}
+
+// Компактная нагрудная сумка-подсумок в стиле рюкзака survivor.glb (без «картонной коробки»)
+export function createFrontPackMesh() {
+  const g = new THREE.Group();
+  g.name = 'FrontChestPack';
+
+  const canvasMat = new THREE.MeshStandardMaterial({
+    color: 0x5c5d46,
+    roughness: 0.9,
+    metalness: 0.02,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0x4b3828,
+    roughness: 0.84,
+    metalness: 0.04,
+  });
+  const pocketMat = new THREE.MeshStandardMaterial({
+    color: 0x69674e,
+    roughness: 0.92,
+    metalness: 0.02,
+  });
+  const buckleMat = new THREE.MeshStandardMaterial({
+    color: 0x9b8458,
+    roughness: 0.48,
+    metalness: 0.55,
+  });
+
+  // 1. Основной сглаженный корпус (глубина ~0.115 м вместо 0.20 м, скруглённые грани)
+  const bodyGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(0.24, 0.19, 0.04), {
+    depth: 0.072,
+    bevelEnabled: true,
+    bevelThickness: 0.02,
+    bevelSize: 0.018,
+    bevelSegments: 3,
+    curveSegments: 6,
+  });
+  bodyGeo.center();
+  const body = new THREE.Mesh(bodyGeo, canvasMat);
+  body.castShadow = true;
+  body.receiveShadow = true;
+  g.add(body);
+
+  // 2. Закруглённый верхний клапан, нависающий на переднюю часть
+  const flapGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(0.245, 0.088, 0.026), {
+    depth: 0.016,
+    bevelEnabled: true,
+    bevelThickness: 0.01,
+    bevelSize: 0.008,
+    bevelSegments: 2,
+    curveSegments: 5,
+  });
+  flapGeo.center();
+  const flap = new THREE.Mesh(flapGeo, trimMat);
+  flap.position.set(0, 0.068, 0.048);
+  flap.rotation.x = 0.16;
+  flap.castShadow = true;
+  g.add(flap);
+
+  // 3. Два компактных передних накладных кармана-подсумка
+  const pocketGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(0.088, 0.086, 0.02), {
+    depth: 0.02,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.007,
+    bevelSegments: 2,
+    curveSegments: 4,
+  });
+  pocketGeo.center();
+  for (const sx of [-0.064, 0.064]) {
+    const pocket = new THREE.Mesh(pocketGeo, pocketMat);
+    pocket.position.set(sx, -0.028, 0.056);
+    pocket.castShadow = true;
+    g.add(pocket);
+  }
+
+  // 4. Два вертикальных кожаных ремешка с матовыми латунными пряжками
+  const strapGeo = new THREE.BoxGeometry(0.022, 0.17, 0.012);
+  const buckleGeo = new THREE.BoxGeometry(0.03, 0.022, 0.016);
+  for (const sx of [-0.064, 0.064]) {
+    const strap = new THREE.Mesh(strapGeo, trimMat);
+    strap.position.set(sx, 0.012, 0.064);
+    g.add(strap);
+
+    const buckle = new THREE.Mesh(buckleGeo, buckleMat);
+    buckle.position.set(sx, 0.022, 0.07);
+    g.add(buckle);
+  }
+
+  // 5. Плечевые лямки и боковые ремешки-крепления, уходящие назад на торс
+  const shoulderGeo = new THREE.BoxGeometry(0.032, 0.21, 0.014);
+  for (const sx of [-0.095, 0.095]) {
+    const sh = new THREE.Mesh(shoulderGeo, trimMat);
+    sh.position.set(sx, 0.145, -0.045);
+    sh.rotation.x = 0.62;
+    sh.rotation.z = sx > 0 ? -0.14 : 0.14;
+    g.add(sh);
+  }
+  const sideStrapGeo = new THREE.BoxGeometry(0.016, 0.026, 0.12);
+  for (const sx of [-0.138, 0.138]) {
+    const side = new THREE.Mesh(sideStrapGeo, trimMat);
+    side.position.set(sx, -0.02, -0.065);
+    side.rotation.y = sx > 0 ? -0.22 : 0.22;
+    g.add(side);
+  }
+
+  return g;
+}
+
+// Активное деревянное весло для анимации гребли в руках персонажа
+export function createRaftPaddleMesh() {
+  const g = new THREE.Group();
+  g.name = 'ActiveRaftPaddle';
+  const woodMat = new THREE.MeshStandardMaterial({
+    color: 0x856040,
+    roughness: 0.86,
+    flatShading: true,
+  });
+  const gripMat = new THREE.MeshStandardMaterial({
+    color: 0x5c4128,
+    roughness: 0.9,
+  });
+
+  // Древко вдоль локальной оси +Y (совпадает с Weapon_Socket)
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.028, 1.68, 6), woodMat);
+  shaft.position.y = 0.28;
+  shaft.castShadow = true;
+  g.add(shaft);
+
+  // Поперечная рукоять-упор сверху
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.14, 6), gripMat);
+  handle.rotation.z = Math.PI / 2;
+  handle.position.y = -0.56;
+  g.add(handle);
+
+  // Лопасть весла внизу (+Y, уходящая в воду)
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.52, 0.028), woodMat);
+  blade.position.y = 1.12;
+  blade.castShadow = true;
+  g.add(blade);
+
+  return g;
+}

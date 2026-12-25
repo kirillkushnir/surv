@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/GLTFLoader.js';
-import { createToolMesh, createResourceMesh } from './models.js';
+import { createToolMesh, createResourceMesh, createRaftPaddleMesh } from './models.js';
 
 export const PLAYER_MODEL_CONFIG = {
   url: './assets/survivor.glb',
@@ -164,6 +164,18 @@ export function createPlayerModel({
   let backpackNode = null;
   let weaponSocketR = null;
   let weaponSocketL = null;
+  let raftPaddleObj = null;
+  let raftPaddleActive = false;
+  let raftBlend = 0;
+  let raftRowBlend = 0;
+  const raftBones = {
+    spine: null,
+    chest: null,
+    upperArmR: null,
+    forearmR: null,
+    upperArmL: null,
+    forearmL: null,
+  };
   const modelMeshes = [];
   const attachedSlots = [];
 
@@ -187,6 +199,7 @@ export function createPlayerModel({
     }
     if (equippedRightObj) applyShadowsToSubtree(equippedRightObj, shadowsEnabled);
     if (equippedLeftObj) applyShadowsToSubtree(equippedLeftObj, shadowsEnabled);
+    if (raftPaddleObj) applyShadowsToSubtree(raftPaddleObj, shadowsEnabled);
   }
 
   if (gfx && typeof gfx.onChange === 'function') {
@@ -239,7 +252,8 @@ export function createPlayerModel({
     };
 
     if (chest) {
-      bindSlot(chest, ud.frontPack, [0, -0.14, 0.22], [0, 0, 0]);
+      // Компактная нагрудная сумка плотно прижата к груди и движется вместе с костью Chest
+      bindSlot(chest, ud.frontPack, [0, -0.05, 0.145], [0.06, 0, 0]);
       bindSlot(chest, ud.shelterRoll, [0, 0.34, -0.25], [0, 0, Math.PI / 2]);
       bindSlot(chest, ud.bowBackSlot, [0, -0.05, -0.23], [0, Math.PI / 2, -0.52]);
       bindSlot(chest, ud.shoulderSlotA, [-0.14, -0.1, -0.22], [0.15, 0, -0.45]);
@@ -282,6 +296,24 @@ export function createPlayerModel({
       weaponSocketL.position.set(0, 0.08, 0);
       weaponSocketL.rotation.set(Math.PI / 2, 0, 0);
       handL.add(weaponSocketL);
+    }
+
+    // Кэшируем кости торса и рук для процедурной гребли и балансировки на плоту
+    raftBones.spine = gltfScene.getObjectByName('Spine') || null;
+    raftBones.chest = gltfScene.getObjectByName('Chest') || null;
+    raftBones.upperArmR = gltfScene.getObjectByName('UpperArm_R') || null;
+    raftBones.forearmR = gltfScene.getObjectByName('Forearm_R') || null;
+    raftBones.upperArmL = gltfScene.getObjectByName('UpperArm_L') || null;
+    raftBones.forearmL = gltfScene.getObjectByName('Forearm_L') || null;
+
+    // Создаём активное весло в Weapon_Socket (показывается только во время плавания на плоту)
+    if (weaponSocketR) {
+      raftPaddleObj = createRaftPaddleMesh();
+      raftPaddleObj.position.set(0.02, -0.02, -0.02);
+      raftPaddleObj.rotation.set(1.12, 0.12, -0.22);
+      raftPaddleObj.visible = false;
+      applyShadowsToSubtree(raftPaddleObj, shadowsEnabled);
+      weaponSocketR.add(raftPaddleObj);
     }
   }
 
@@ -374,9 +406,10 @@ export function createPlayerModel({
       disposeTransientGeometries(prevObj);
     }
     if (socket) {
-      // На случай сторонних вложенных объектов гарантируем чистоту сокета
-      while (socket.children.length > 0) {
-        const ch = socket.children[socket.children.length - 1];
+      // На случай сторонних вложенных объектов гарантируем чистоту сокета (кроме активного весла плота)
+      for (let i = socket.children.length - 1; i >= 0; i--) {
+        const ch = socket.children[i];
+        if (ch === raftPaddleObj) continue;
         socket.remove(ch);
         if (ch !== prevObj) disposeTransientGeometries(ch);
       }
@@ -388,6 +421,14 @@ export function createPlayerModel({
       equippedLeftObj = null;
       equippedLeftKey = 'empty';
     }
+  }
+
+  function setRaftPaddleActive(active) {
+    const next = !!active;
+    if (raftPaddleActive === next) return;
+    raftPaddleActive = next;
+    if (raftPaddleObj) raftPaddleObj.visible = next;
+    if (equippedRightObj) equippedRightObj.visible = !next;
   }
 
   function equipHand(side, handState) {
@@ -420,6 +461,7 @@ export function createPlayerModel({
     else if (Array.isArray(tf.scale)) mesh.scale.set(tf.scale[0], tf.scale[1], tf.scale[2]);
 
     applyShadowsToSubtree(mesh, shadowsEnabled);
+    if (side === 'R' && raftPaddleActive) mesh.visible = false;
     socket.add(mesh);
 
     if (side === 'R') {
@@ -466,7 +508,99 @@ export function createPlayerModel({
     return true;
   }
 
-  function update(dt, { moving = false, sprinting = false, speedRatio = 1 } = {}) {
+  function applyRaftPoseOverlay(dt, raftState) {
+    const active = !!(raftState && raftState.sailing && !raftState.fishing);
+    const rowing = active && !!raftState.rowing;
+
+    setRaftPaddleActive(active);
+
+    const blendStep = Math.min(1, dt * 7.5);
+    raftBlend += ((active ? 1 : 0) - raftBlend) * blendStep;
+    raftRowBlend += ((rowing ? 1 : 0) - raftRowBlend) * blendStep;
+
+    if (raftBlend < 0.002) {
+      raftBlend = 0;
+      raftRowBlend = 0;
+      return;
+    }
+
+    const { spine, chest, upperArmR, forearmR, upperArmL, forearmL } = raftBones;
+    const roll = raftState ? raftState.roll || 0 : 0;
+    const pitch = raftState ? raftState.pitch || 0 : 0;
+    const phase = raftState ? raftState.rowPhase || 0 : 0;
+    const intensity = raftState && raftState.rowIntensity !== undefined ? raftState.rowIntensity : 1;
+
+    const idleW = raftBlend * (1 - raftRowBlend);
+    const rowW = raftBlend * raftRowBlend;
+    const amp = 0.72 + 0.28 * THREE.MathUtils.clamp(intensity, 0.3, 1.2);
+    const s = Math.sin(phase);
+    const c = Math.cos(phase);
+
+    // 1. Покой на плоту: мягкая балансировка корпуса и рук в противофазе качке волн
+    if (idleW > 0.001) {
+      if (spine) {
+        spine.rotation.z -= roll * 0.75 * idleW;
+        spine.rotation.x -= pitch * 0.5 * idleW;
+      }
+      if (chest) {
+        chest.rotation.z -= roll * 0.65 * idleW;
+        chest.rotation.x -= pitch * 0.55 * idleW;
+        chest.rotation.y -= 0.06 * idleW;
+      }
+      if (upperArmR) {
+        upperArmR.rotation.x -= (0.34 - pitch * 0.5) * idleW;
+        upperArmR.rotation.z -= (0.14 + roll * 0.6) * idleW;
+      }
+      if (forearmR) {
+        forearmR.rotation.x += 0.48 * idleW;
+      }
+      if (upperArmL) {
+        upperArmL.rotation.x -= (0.24 + pitch * 0.4) * idleW;
+        upperArmL.rotation.z += (0.12 - roll * 0.9) * idleW;
+      }
+      if (forearmL) {
+        forearmL.rotation.x += 0.34 * idleW;
+      }
+    }
+
+    // 2. Движение на плоту: ритмичная гребля веслом двумя руками с работой торса
+    if (rowW > 0.001) {
+      if (spine) {
+        spine.rotation.x += (0.08 + s * 0.10 * amp) * rowW;
+        spine.rotation.z -= roll * 0.45 * rowW;
+      }
+      if (chest) {
+        chest.rotation.x += (0.08 + s * 0.12 * amp) * rowW;
+        chest.rotation.y += (-0.12 + c * 0.18 * amp) * rowW;
+        chest.rotation.z -= roll * 0.35 * rowW;
+      }
+      if (upperArmR) {
+        upperArmR.rotation.x += (-0.50 - s * 0.42 * amp) * rowW;
+        upperArmR.rotation.z += (-0.22 - c * 0.16 * amp) * rowW;
+      }
+      if (forearmR) {
+        forearmR.rotation.x += (0.60 + c * 0.28 * amp) * rowW;
+      }
+      if (upperArmL) {
+        upperArmL.rotation.x += (-0.66 - s * 0.28 * amp) * rowW;
+        upperArmL.rotation.z += (-0.26 + c * 0.10 * amp) * rowW;
+      }
+      if (forearmL) {
+        forearmL.rotation.x += (0.82 - s * 0.20 * amp) * rowW;
+      }
+    }
+
+    // Лёгкий дополнительный доворот весла в кисти в фазе гребка
+    if (raftPaddleObj) {
+      raftPaddleObj.rotation.set(
+        1.12 + (c * 0.22 * amp) * rowW,
+        0.12 + (s * 0.18 * amp) * rowW,
+        -0.22 - (s * 0.14 * amp) * rowW
+      );
+    }
+  }
+
+  function update(dt, { moving = false, sprinting = false, speedRatio = 1, raftState = null } = {}) {
     if (!loaded || !mixer) return;
     const safeDt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), PLAYER_MODEL_CONFIG.maxDelta);
 
@@ -484,6 +618,9 @@ export function createPlayerModel({
     }
 
     mixer.update(safeDt);
+
+    // Процедурный слой гребли / балансировки поверх Idle (при сходе на берег чисто затухает в 0)
+    applyRaftPoseOverlay(safeDt, raftState);
 
     // Страховка на случай, если событие finished не сработало (например, после паузы/сворачивания)
     if (oneShotAction) {

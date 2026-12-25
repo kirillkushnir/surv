@@ -39,10 +39,15 @@ function injectRaftStyles() {
     .raft-hud-bar {
       position: fixed;
       left: 50%;
-      bottom: 84px;
+      bottom: calc(env(safe-area-inset-bottom, 14px) + 18px);
       transform: translateX(-50%);
       display: flex;
+      flex-direction: row;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: nowrap;
       gap: 8px;
+      max-width: calc(100vw - 24px);
       z-index: 26;
       pointer-events: auto;
     }
@@ -51,9 +56,9 @@ function injectRaftStyles() {
       padding: 8px 14px;
       border-radius: 999px;
       border: 1px solid rgba(182, 224, 152, 0.45);
-      background: rgba(24, 34, 28, 0.86);
+      background: rgba(24, 34, 28, 0.88);
       color: #edf5e8;
-      font: 600 12px/1.1 system-ui, -apple-system, sans-serif;
+      font: 600 12px/1.15 system-ui, -apple-system, sans-serif;
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
       cursor: pointer;
@@ -61,11 +66,35 @@ function injectRaftStyles() {
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
     }
     .raft-hud-btn.accent {
-      background: rgba(86, 134, 66, 0.9);
+      background: rgba(86, 134, 66, 0.92);
       border-color: rgba(169, 228, 128, 0.72);
       color: #f4faef;
     }
     .raft-hud-btn:active { transform: scale(0.96); }
+
+    /* Портретная ориентация и узкие телефоны (375–430px): поднимаем строго НАД джойстиком, «Бег» и слотами рук (включая доп. кнопки «Попить»/«Факел») */
+    @media (orientation: portrait), (max-width: 640px) {
+      .raft-hud-bar {
+        bottom: calc(env(safe-area-inset-bottom, 14px) + 230px);
+        gap: 8px;
+      }
+      .raft-hud-btn {
+        padding: 8px 12px;
+        font-size: 12px;
+      }
+    }
+
+    /* Альбомная ориентация: аккуратно по центру между джойстиком/«Бег» слева и правым блоком кнопок */
+    @media (orientation: landscape) {
+      .raft-hud-bar {
+        bottom: calc(env(safe-area-inset-bottom, 10px) + 18px);
+        gap: 8px;
+      }
+      .raft-hud-btn {
+        padding: 7px 13px;
+        font-size: 12px;
+      }
+    }
   `;
   document.head.appendChild(st);
 }
@@ -162,7 +191,286 @@ export function createRaftSystem(ctx) {
   const rafts = [];
   let activeRaft = null;
   let rowPhase = 0;
-  let splashTimer = 0;
+  let prevRowSin = 0;
+  let wakeTimer = 0;
+  let edgeWarnCd = 0;
+
+  const motionState = {
+    sailing: false,
+    rowing: false,
+    rowPhase: 0,
+    rowIntensity: 0,
+    roll: 0,
+    pitch: 0,
+    fishing: false,
+  };
+
+  // === МЯГКИЕ ПУЛЫ ПЕНЫ (КИЛЬВАТЕР) И БРЫЗГ ВЕСЛА (0 кубиков, макс. 2 draw calls) ===
+  function createFoamTexture(size = 128) {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    const half = size * 0.5;
+    const blobs = [
+      [0, 0, 0.44, 0.52],
+      [-0.16, 0.08, 0.28, 0.36],
+      [0.15, -0.1, 0.26, 0.34],
+      [0.08, 0.16, 0.22, 0.28],
+    ];
+    for (const [ox, oy, rad, a] of blobs) {
+      const bx = half + ox * size;
+      const by = half + oy * size;
+      const br = rad * size;
+      const g = ctx.createRadialGradient(bx, by, 1, bx, by, br);
+      g.addColorStop(0.0, `rgba(244, 252, 255, ${a})`);
+      g.addColorStop(0.55, `rgba(204, 234, 242, ${(a * 0.45).toFixed(3)})`);
+      g.addColorStop(1.0, 'rgba(180, 222, 236, 0.0)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function createDropletTexture(size = 64) {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    const half = size * 0.5;
+    const g = ctx.createRadialGradient(half, half, 0, half, half, half);
+    g.addColorStop(0.0, 'rgba(248, 254, 255, 0.96)');
+    g.addColorStop(0.42, 'rgba(196, 234, 246, 0.72)');
+    g.addColorStop(0.78, 'rgba(145, 206, 228, 0.24)');
+    g.addColorStop(1.0, 'rgba(130, 196, 220, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  // 1. Кильватерный след пены за кормой (1 InstancedMesh)
+  const WAKE_MAX = 40;
+  const wakeGeo = new THREE.PlaneGeometry(0.92, 0.92);
+  wakeGeo.rotateX(-Math.PI / 2);
+  const wakeAlphas = new Float32Array(WAKE_MAX);
+  const wakeAlphaAttr = new THREE.InstancedBufferAttribute(wakeAlphas, 1);
+  wakeGeo.setAttribute('aAlpha', wakeAlphaAttr);
+  const wakeFoamTex = createFoamTexture(128);
+  const wakeMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { uMap: { value: wakeFoamTex } },
+    vertexShader: `
+      attribute float aAlpha;
+      varying vec2 vUv;
+      varying float vAlpha;
+      void main() {
+        vUv = uv;
+        vAlpha = aAlpha;
+        vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      varying vec2 vUv;
+      varying float vAlpha;
+      void main() {
+        if (vAlpha <= 0.01) discard;
+        vec4 tex = texture2D(uMap, vUv);
+        float a = tex.a * vAlpha;
+        if (a <= 0.01) discard;
+        gl_FragColor = vec4(tex.rgb, a);
+      }
+    `,
+  });
+  const wakeMesh = new THREE.InstancedMesh(wakeGeo, wakeMat, WAKE_MAX);
+  wakeMesh.count = 0;
+  wakeMesh.visible = false;
+  wakeMesh.frustumCulled = false;
+  wakeMesh.renderOrder = 2;
+  wakeMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(wakeMesh);
+
+  const wakePool = [];
+  for (let i = 0; i < WAKE_MAX; i++) {
+    wakePool.push({ x: 0, z: 0, vx: 0, vz: 0, rot: 0, scale: 0.5, life: 0, max: 1.5 });
+  }
+  let wakeCursor = 0;
+  const wakeDummy = new THREE.Object3D();
+
+  function spawnWakePair(r, speedFactor) {
+    const fwdX = Math.sin(r.rotY);
+    const fwdZ = Math.cos(r.rotY);
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+    for (const side of [-1, 1]) {
+      const w = wakePool[wakeCursor];
+      wakeCursor = (wakeCursor + 1) % WAKE_MAX;
+      w.x = r.x - fwdX * 1.18 + rightX * side * 0.58 + (Math.random() - 0.5) * 0.14;
+      w.z = r.z - fwdZ * 1.18 + rightZ * side * 0.58 + (Math.random() - 0.5) * 0.14;
+      w.vx = (rightX * side * 0.42 - fwdX * 0.25) * speedFactor;
+      w.vz = (rightZ * side * 0.42 - fwdZ * 0.25) * speedFactor;
+      w.rot = Math.random() * Math.PI * 2;
+      w.scale = 0.42 + Math.random() * 0.16;
+      w.life = 0.001;
+      w.max = 1.35 + Math.random() * 0.45;
+    }
+  }
+
+  // 2. Мягкие мелкие брызги в точке входа весла в воду (1 Points)
+  const SPRAY_MAX = 48;
+  const spPos = new Float32Array(SPRAY_MAX * 3);
+  const spAlpha = new Float32Array(SPRAY_MAX);
+  const spSize = new Float32Array(SPRAY_MAX);
+  const spLife = new Float32Array(SPRAY_MAX);
+  const spVel = [];
+  for (let i = 0; i < SPRAY_MAX; i++) {
+    spPos[i * 3 + 1] = -999;
+    spVel.push({ vx: 0, vy: 0, vz: 0, max: 0.5, baseSize: 0.1 });
+  }
+  const spGeo = new THREE.BufferGeometry();
+  spGeo.setAttribute('position', new THREE.BufferAttribute(spPos, 3));
+  spGeo.setAttribute('aAlpha', new THREE.BufferAttribute(spAlpha, 1));
+  spGeo.setAttribute('aSize', new THREE.BufferAttribute(spSize, 1));
+  const spTex = createDropletTexture(64);
+  const spMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { uMap: { value: spTex } },
+    vertexShader: `
+      attribute float aAlpha;
+      attribute float aSize;
+      varying float vAlpha;
+      void main() {
+        vAlpha = aAlpha;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mv;
+        gl_PointSize = clamp(aSize * (270.0 / max(1.5, -mv.z)), 2.0, 34.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      varying float vAlpha;
+      void main() {
+        if (vAlpha <= 0.01) discard;
+        vec4 tex = texture2D(uMap, gl_PointCoord);
+        float a = tex.a * vAlpha;
+        if (a <= 0.01) discard;
+        gl_FragColor = vec4(tex.rgb, a);
+      }
+    `,
+  });
+  const sprayPoints = new THREE.Points(spGeo, spMat);
+  sprayPoints.frustumCulled = false;
+  sprayPoints.visible = false;
+  scene.add(sprayPoints);
+  let sprayCursor = 0;
+
+  function spawnPaddleSpray(x, z, r, count = 7) {
+    const fwdX = Math.sin(r.rotY);
+    const fwdZ = Math.cos(r.rotY);
+    for (let i = 0; i < count; i++) {
+      const idx = sprayCursor;
+      sprayCursor = (sprayCursor + 1) % SPRAY_MAX;
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 0.35 + Math.random() * 0.85;
+      spPos[idx * 3] = x + (Math.random() - 0.5) * 0.22;
+      spPos[idx * 3 + 1] = WATER_LEVEL + 0.04 + Math.random() * 0.08;
+      spPos[idx * 3 + 2] = z + (Math.random() - 0.5) * 0.22;
+      spLife[idx] = 0.001;
+      const baseSize = 0.1 + Math.random() * 0.12;
+      spSize[idx] = baseSize;
+      spAlpha[idx] = 0.78;
+      spVel[idx] = {
+        vx: Math.cos(ang) * spd - fwdX * 0.45,
+        vy: 0.95 + Math.random() * 1.05,
+        vz: Math.sin(ang) * spd - fwdZ * 0.45,
+        max: 0.36 + Math.random() * 0.22,
+        baseSize,
+      };
+    }
+    sprayPoints.visible = true;
+    spGeo.attributes.position.needsUpdate = true;
+    spGeo.attributes.aAlpha.needsUpdate = true;
+    spGeo.attributes.aSize.needsUpdate = true;
+  }
+
+  function updateWaterEffects(dt) {
+    // Обновляем кильватерную пену
+    let wakeWrite = 0;
+    let wakeDirty = false;
+    for (let i = 0; i < WAKE_MAX; i++) {
+      const w = wakePool[i];
+      if (w.life <= 0) continue;
+      wakeDirty = true;
+      w.life += dt;
+      const ratio = w.life / w.max;
+      if (ratio >= 1) {
+        w.life = 0;
+        continue;
+      }
+      w.x += w.vx * dt;
+      w.z += w.vz * dt;
+      const curScale = w.scale + ratio * 1.45;
+      wakeDummy.position.set(w.x, WATER_LEVEL + 0.025, w.z);
+      wakeDummy.rotation.set(0, w.rot, 0);
+      wakeDummy.scale.set(curScale, 1, curScale);
+      wakeDummy.updateMatrix();
+      wakeMesh.setMatrixAt(wakeWrite, wakeDummy.matrix);
+      const fadeIn = Math.min(1, ratio * 5.0);
+      const fadeOut = (1 - ratio) * (1 - ratio);
+      wakeAlphas[wakeWrite] = fadeIn * fadeOut * 0.56;
+      wakeWrite++;
+    }
+    wakeMesh.count = wakeWrite;
+    wakeMesh.visible = wakeWrite > 0;
+    if (wakeDirty && wakeWrite > 0) {
+      wakeMesh.instanceMatrix.needsUpdate = true;
+      wakeAlphaAttr.needsUpdate = true;
+    }
+
+    // Обновляем мягкие капли брызг
+    let sprayActive = 0;
+    let sprayDirty = false;
+    for (let i = 0; i < SPRAY_MAX; i++) {
+      if (spLife[i] <= 0) continue;
+      sprayDirty = true;
+      spLife[i] += dt;
+      const ratio = spLife[i] / spVel[i].max;
+      if (ratio >= 1) {
+        spLife[i] = 0;
+        spAlpha[i] = 0;
+        spPos[i * 3 + 1] = -999;
+      } else {
+        sprayActive++;
+        spVel[i].vy -= 5.2 * dt;
+        spPos[i * 3] += spVel[i].vx * dt;
+        spPos[i * 3 + 1] += spVel[i].vy * dt;
+        spPos[i * 3 + 2] += spVel[i].vz * dt;
+        spSize[i] = spVel[i].baseSize * (1 + ratio * 0.55);
+        spAlpha[i] = (1 - ratio) * (1 - ratio) * 0.8;
+      }
+    }
+    sprayPoints.visible = sprayActive > 0;
+    if (sprayDirty) {
+      spGeo.attributes.position.needsUpdate = true;
+      spGeo.attributes.aAlpha.needsUpdate = true;
+      spGeo.attributes.aSize.needsUpdate = true;
+    }
+  }
 
   // Компактная панель управления, появляющаяся только во время плавания
   const hudBar = document.createElement('div');
@@ -185,15 +493,16 @@ export function createRaftSystem(ctx) {
     hudBar.classList.toggle('hidden', !show);
   }
 
+  // Невидимый барьер края карты — на 22 м до конца геометрии (320 м), чтобы край полностью растворялся в тумане
+  const EDGE_LIMIT = world.WORLD_SIZE / 2 - 22;
+
   function isWaterPoint(x, z, margin = 0.04) {
-    const limit = world.WORLD_SIZE / 2 - 5;
-    if (Math.abs(x) > limit || Math.abs(z) > limit) return false;
+    if (Math.abs(x) > EDGE_LIMIT || Math.abs(z) > EDGE_LIMIT) return false;
     return getHeightAt(x, z) <= WATER_LEVEL + margin;
   }
 
   function isWalkableShore(x, z) {
-    const limit = world.WORLD_SIZE / 2 - 5;
-    if (Math.abs(x) > limit || Math.abs(z) > limit) return false;
+    if (Math.abs(x) > EDGE_LIMIT || Math.abs(z) > EDGE_LIMIT) return false;
     if (getPondFactor(x, z) < 7.5 || getHeightAt(x, z) < WATER_LEVEL + 0.04) return false;
     for (let i = 0; i < world.colliders.length; i++) {
       const c = world.colliders[i];
@@ -515,20 +824,26 @@ export function createRaftSystem(ctx) {
   // === ДВИЖЕНИЕ ПЛОТА И ПОКАЧИВАНИЕ НА ВОЛНАХ ===
   function update(dt, now, move = null) {
     syncHudBar();
+    updateWaterEffects(dt);
+    if (edgeWarnCd > 0) edgeWarnCd -= dt;
 
     const t = now * 0.001;
     let isRowing = false;
+    let rowIntensity = 0;
 
     if (activeRaft && move) {
       const r = activeRaft;
       const mag = Math.hypot(move.moveX, move.moveZ);
       if (mag > 0.05 && !state.fishing) {
         isRowing = true;
-        const speed = move.sprinting && state.stats.stamina > 8 ? 5.6 : 3.6;
+        const sprintingOnRaft = move.sprinting && state.stats.stamina > 8;
+        const speed = sprintingOnRaft ? 5.6 : 3.6;
+        rowIntensity = sprintingOnRaft ? 1.15 : THREE.MathUtils.clamp(mag, 0.45, 1.0);
         const step = speed * dt;
         const nx = r.x + move.moveX * step;
         const nz = r.z + move.moveZ * step;
 
+        const hitBoundary = Math.abs(nx) > EDGE_LIMIT || Math.abs(nz) > EDGE_LIMIT;
         let moved = false;
         if (isWaterPoint(nx, nz, 0.03)) {
           r.x = nx;
@@ -542,39 +857,67 @@ export function createRaftSystem(ctx) {
           moved = true;
         }
 
+        if (hitBoundary && !moved && edgeWarnCd <= 0) {
+          edgeWarnCd = 5.0;
+          showToast('Дальше сильное течение и непроходимые заросли — поверни назад');
+        }
+
         const targetAng = Math.atan2(move.moveX, move.moveZ);
         const twoPi = Math.PI * 2;
         const diff = ((((targetAng - r.rotY + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
         r.rotY += THREE.MathUtils.clamp(diff, -dt * 4.5, dt * 4.5);
 
+        const rowRate = (sprintingOnRaft ? 8.2 : 5.4) * (0.7 + 0.3 * Math.min(1, mag));
+        rowPhase += dt * rowRate;
+
         if (moved) {
-          const drain = move.sprinting ? 1.6 : 0.75;
+          const drain = sprintingOnRaft ? 1.6 : 0.75;
           state.stats.stamina = clamp(state.stats.stamina - dt * drain);
           gainSkill('fitness', dt * 0.03);
-          rowPhase += dt * (move.sprinting ? 8.5 : 5.5);
 
-          splashTimer -= dt;
-          if (splashTimer <= 0) {
-            splashTimer = move.sprinting ? 0.34 : 0.55;
-            playerAnim.spawnBurst(
-              r.x + Math.cos(r.rotY) * 0.75,
-              WATER_LEVEL + 0.08,
-              r.z - Math.sin(r.rotY) * 0.75,
-              'water'
-            );
+          // Мягкий расходящийся след пены (кильватер) за кормой
+          wakeTimer -= dt;
+          if (wakeTimer <= 0) {
+            wakeTimer = sprintingOnRaft ? 0.085 : 0.13;
+            spawnWakePair(r, sprintingOnRaft ? 1.25 : 0.9);
           }
+
+          // Мягкие капли брызг ровно в момент входа весла в воду на правом борту
+          const curSin = Math.sin(rowPhase);
+          if (prevRowSin <= 0.15 && curSin > 0.15) {
+            const fwdX = Math.sin(r.rotY);
+            const fwdZ = Math.cos(r.rotY);
+            const rightX = -fwdZ;
+            const rightZ = fwdX;
+            const oarX = r.x + rightX * 0.82 + fwdX * 0.25;
+            const oarZ = r.z + rightZ * 0.82 + fwdZ * 0.25;
+            spawnPaddleSpray(oarX, oarZ, r, sprintingOnRaft ? 10 : 7);
+          }
+          prevRowSin = curSin;
         }
       } else {
         state.stats.stamina = clamp(state.stats.stamina + dt * 3.0);
+        prevRowSin = Math.sin(rowPhase);
       }
 
       const bob = Math.sin(t * 2.1 + r.bobSeed) * 0.04;
+      const roll = Math.sin(t * 1.6 + r.bobSeed) * 0.035;
+      const pitch = Math.cos(t * 1.4 + r.bobSeed) * 0.025;
       state.x = r.x;
       state.z = r.z;
       state.rotY = r.rotY;
       playerMesh.position.set(r.x, WATER_LEVEL + 0.18 + bob, r.z);
-      playerMesh.rotation.y = r.rotY;
+      playerMesh.rotation.set(pitch * 0.45, r.rotY, roll * 0.55);
 
+      motionState.sailing = true;
+      motionState.rowing = isRowing;
+      motionState.rowPhase = rowPhase;
+      motionState.rowIntensity = rowIntensity;
+      motionState.roll = roll;
+      motionState.pitch = pitch;
+      motionState.fishing = !!state.fishing;
+
+      // Фоллбэк-анимация для процедурного меша (если survivor.glb не загружен)
       const ud = playerMesh.userData;
       if (ud && ud.legL && ud.legR) {
         ud.legL.rotation.x *= 0.8;
@@ -583,9 +926,16 @@ export function createRaftSystem(ctx) {
           ud.armR.rotation.x = isRowing ? -0.45 + Math.sin(rowPhase) * 0.45 : ud.armR.rotation.x * 0.85;
         }
       }
+    } else {
+      motionState.sailing = false;
+      motionState.rowing = false;
+      motionState.rowIntensity = 0;
+      motionState.roll = 0;
+      motionState.pitch = 0;
+      motionState.fishing = !!state.fishing;
     }
 
-    // Покачивание всех плотов на волнах и анимация весла
+    // Покачивание всех плотов на волнах и скрытие лежащего весла, когда персонаж держит его в руках
     for (let i = 0; i < rafts.length; i++) {
       const r = rafts[i];
       const bob = Math.sin(t * 2.1 + r.bobSeed) * 0.04;
@@ -596,10 +946,9 @@ export function createRaftSystem(ctx) {
 
       const paddle = r.mesh.userData.paddle;
       if (paddle) {
-        if (r === activeRaft && isRowing) {
-          paddle.rotation.x = Math.sin(rowPhase) * 0.45;
-          paddle.rotation.z = -0.35 + Math.cos(rowPhase) * 0.25;
-        } else {
+        const playerHoldingPaddle = r === activeRaft && !state.fishing;
+        paddle.visible = !playerHoldingPaddle;
+        if (!playerHoldingPaddle) {
           paddle.rotation.x *= 0.85;
           paddle.rotation.z *= 0.85;
         }
@@ -649,6 +998,7 @@ export function createRaftSystem(ctx) {
     rafts,
     isSailing: () => activeRaft !== null,
     getActiveRaft: () => activeRaft,
+    getMotionState: () => motionState,
     getPlacementSpot,
     validateSpot,
     createRaft,
