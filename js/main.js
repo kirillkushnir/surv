@@ -26,6 +26,7 @@ import {
 import { createNavigationSystem } from './navigation.js';
 import { createPlayerAnimator } from './animations.js';
 import { createPlayerModel } from './playerModel.js';
+import { createWolfModelManager } from './wolfModel.js';
 import { createClimbSystem } from './climbing.js';
 import { createWildlifeSystem } from './wildlife.js';
 import { createFaunaSystem } from './fauna.js';
@@ -1728,6 +1729,7 @@ const tracking = createTrackingSystem({
   getRainIntensity: () => weather.getRainIntensity(),
 });
 
+const wolfModel = createWolfModelManager({ gfx });
 const fauna = createFaunaSystem({
   scene,
   camera,
@@ -1750,6 +1752,7 @@ const fauna = createFaunaSystem({
   getSnakes: () => wildlife.snakes,
   onHitSnake: (s, dmg, opts) => wildlife.hitSnake(s, dmg, opts),
   tracking,
+  wolfModel,
   isSailing: () => typeof raft !== 'undefined' && raft.isSailing(),
 });
 
@@ -3585,7 +3588,7 @@ updateDayNight();
 updateBars();
 
 const assets = createAssetLoader();
-runGraphicsPreload({ renderer, scene, camera, world, visuals, assets, fauna, playerAnim, playerModel }).then(() => {
+runGraphicsPreload({ renderer, scene, camera, world, visuals, assets, fauna, playerAnim, playerModel, wolfModel }).then(() => {
   syncPlayerVisuals();
   lastTime = performance.now();
   requestAnimationFrame(animate);
