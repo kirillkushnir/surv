@@ -203,6 +203,7 @@ export async function runGraphicsPreload({
   playerAnim = null,
   playerModel = null,
   animalModels = null,
+  envModels = null,
 }) {
   const loader = document.getElementById('boot-loader');
   const statusEl = document.getElementById('boot-status');
@@ -216,30 +217,34 @@ export async function runGraphicsPreload({
   setProgress(20, 'Генерация PBR-текстур и рельефа...');
   await nextFrame();
 
-  setProgress(45, 'Сборка освещения и отражений неба...');
+  setProgress(42, 'Сборка освещения и отражений неба...');
   await nextFrame();
   scene.environment = buildSkyEnvironment(renderer);
   scene.environmentIntensity = 0.52;
 
-  if (playerModel || animalModels) {
-    setProgress(54, 'Загрузка 3D-моделей персонажа и фауны...');
+  if (playerModel || animalModels || envModels) {
+    setProgress(50, 'Загрузка 3D-моделей персонажа, фауны и леса...');
     await nextFrame();
     await Promise.all([
       playerModel ? playerModel.load() : Promise.resolve(false),
       animalModels ? animalModels.preloadAll() : Promise.resolve([]),
+      envModels
+        ? envModels.preloadAll((ratio) => {
+            setProgress(50 + Math.round(ratio * 22), 'Загрузка 3D-моделей окружения (.glb)...');
+          })
+        : Promise.resolve([]),
     ]);
     if (animalModels) {
       if (fauna && fauna.applyAnimalModels) fauna.applyAnimalModels(animalModels);
       if (wildlife && wildlife.applyAnimalModels) wildlife.applyAnimalModels(animalModels);
     }
+    if (envModels && world && world.applyEnvModels) {
+      world.applyEnvModels(envModels);
+    }
   }
 
   if (assets) {
-    setProgress(58, 'Загрузка 3D-моделей (.glb)...');
-    await nextFrame();
-    await assets.preloadAll((ratio) => {
-      setProgress(58 + Math.round(ratio * 14), 'Загрузка 3D-моделей (.glb)...');
-    });
+    await assets.preloadAll();
     world.applyGlbModels(assets);
     if (fauna && fauna.applyGlbModels) fauna.applyGlbModels(assets);
     if (playerAnim && playerAnim.attachGlbCharacter) playerAnim.attachGlbCharacter(assets);

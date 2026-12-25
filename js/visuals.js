@@ -184,7 +184,94 @@ function enhanceFoliageWind(mat, sharedUniforms, amp = 0.11) {
 }
 
 // === 3. ЖИВАЯ ШЕЙДЕРНАЯ ВОДА ДЛЯ ЧАНКОВ (река с течением, озеро, пруд, броды, болота) ===
+function createWaterNormalTexture(size = 256) {
+  // Бесшовная периодическая карта нормалей (только целые гармоники на [0, 2π] => 0 швов при тайлинге)
+  const waves = [
+    { kx: 1, ky: 2, amp: 0.24, ph: 0.4 },
+    { kx: -2, ky: 1, amp: 0.22, ph: 1.9 },
+    { kx: 3, ky: -2, amp: 0.16, ph: 3.1 },
+    { kx: -3, ky: -3, amp: 0.14, ph: 0.8 },
+    { kx: 5, ky: 2, amp: 0.11, ph: 2.4 },
+    { kx: -4, ky: 5, amp: 0.095, ph: 4.7 },
+    { kx: 7, ky: -4, amp: 0.07, ph: 1.2 },
+    { kx: -6, ky: -7, amp: 0.06, ph: 5.3 },
+    { kx: 9, ky: 5, amp: 0.045, ph: 2.9 },
+    { kx: -8, ky: 9, amp: 0.038, ph: 0.3 },
+    { kx: 13, ky: -7, amp: 0.024, ph: 3.8 },
+    { kx: -11, ky: -12, amp: 0.02, ph: 5.8 },
+  ];
+
+  const heights = new Float32Array(size * size);
+  const twoPi = Math.PI * 2;
+  for (let y = 0; y < size; y++) {
+    const ty = (y / size) * twoPi;
+    for (let x = 0; x < size; x++) {
+      const tx = (x / size) * twoPi;
+      let h = 0;
+      for (let i = 0; i < waves.length; i++) {
+        const w = waves[i];
+        h += Math.sin(tx * w.kx + ty * w.ky + w.ph) * w.amp;
+      }
+      heights[y * size + x] = h;
+    }
+  }
+
+  const strength = 2.6;
+  const mask = size - 1;
+  const rgba = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const ym = (y - 1) & mask;
+    const yp = (y + 1) & mask;
+    for (let x = 0; x < size; x++) {
+      const xm = (x - 1) & mask;
+      const xp = (x + 1) & mask;
+      const dx = (heights[y * size + xp] - heights[y * size + xm]) * strength;
+      const dy = (heights[yp * size + x] - heights[ym * size + x]) * strength;
+      let nx = -dx;
+      let ny = -dy;
+      let nz = 1.0;
+      const invLen = 1.0 / Math.hypot(nx, ny, nz);
+      nx *= invLen;
+      ny *= invLen;
+      nz *= invLen;
+
+      const idx = (y * size + x) * 4;
+      rgba[idx] = Math.max(0, Math.min(255, Math.round((nx * 0.5 + 0.5) * 255)));
+      rgba[idx + 1] = Math.max(0, Math.min(255, Math.round((ny * 0.5 + 0.5) * 255)));
+      rgba[idx + 2] = Math.max(0, Math.min(255, Math.round((nz * 0.5 + 0.5) * 255)));
+      rgba[idx + 3] = 255;
+    }
+  }
+
+  let tex;
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const img = ctx.createImageData(size, size);
+      img.data.set(rgba);
+      ctx.putImageData(img, 0, 0);
+      tex = new THREE.CanvasTexture(canvas);
+    }
+  }
+  if (!tex) {
+    tex = new THREE.DataTexture(rgba, size, size, THREE.RGBAFormat);
+  }
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = 4;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function createLivingWaterMaterial(sharedUniforms) {
+  const waterNormalTex = createWaterNormalTexture(256);
   return new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -199,6 +286,7 @@ function createLivingWaterMaterial(sharedUniforms) {
       uHorizonColor: sharedUniforms.uHorizonColor,
       uFogColor: sharedUniforms.uFogColor,
       uFogDensity: sharedUniforms.uFogDensity,
+      uWaterNormal: { value: waterNormalTex },
     },
     vertexShader: `
       attribute float aDepth;
@@ -227,6 +315,7 @@ function createLivingWaterMaterial(sharedUniforms) {
       uniform vec3 uHorizonColor;
       uniform vec3 uFogColor;
       uniform float uFogDensity;
+      uniform sampler2D uWaterNormal;
 
       varying vec3 vWorldPos;
       varying float vFogDepth;
@@ -239,38 +328,6 @@ function createLivingWaterMaterial(sharedUniforms) {
         return fract(p.x * p.y);
       }
 
-      float noise2(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x),
-          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
-
-      float waveHeight(vec2 p, vec2 flow, float t) {
-        vec2 fp = p - flow * t * 1.65;
-        float w = 0.0;
-        w += sin(fp.x * 1.35 + t * 1.45 + fp.y * 0.45) * 0.30;
-        w += cos(fp.y * 1.65 - t * 1.15 + fp.x * 0.60) * 0.26;
-        w += (noise2(fp * 1.4 + vec2(t * 0.45, -t * 0.32)) - 0.5) * 0.52;
-        if (uQuality > 0.5) {
-          w += (noise2(fp * 3.4 - vec2(t * 0.72, t * 0.55)) - 0.5) * 0.25;
-        }
-        if (uRain > 0.05 && uQuality > 0.5) {
-          vec2 cell = floor(p * 1.15);
-          vec2 local = fract(p * 1.15) - 0.5;
-          float rnd = hash21(cell);
-          float phase = fract(t * 0.95 + rnd * 6.28);
-          float dist = length(local);
-          float ring = sin((dist - phase * 0.45) * 34.0) * exp(-dist * 7.0) * (1.0 - phase);
-          w += ring * uRain * 0.42;
-        }
-        return w;
-      }
-
       void main() {
         float depth = vDepth;
         if (depth <= 0.004) discard;
@@ -278,56 +335,95 @@ function createLivingWaterMaterial(sharedUniforms) {
         vec2 xz = vWorldPos.xz;
         float flowSpeed = length(vFlow);
         float t = uTime;
-        float eps = 0.14;
-        float hC = waveHeight(xz, vFlow, t);
-        float hX = waveHeight(xz + vec2(eps, 0.0), vFlow, t);
-        float hZ = waveHeight(xz + vec2(0.0, eps), vFlow, t);
 
-        float normalStr = mix(0.24, 0.42, clamp(uQuality * 0.5, 0.0, 1.0)) * (1.0 + flowSpeed * 0.45);
-        vec3 N = normalize(vec3((hC - hX) * normalStr, 1.0, (hC - hZ) * normalStr));
+        // Два слоя бесшовной карты нормалей под разными углами, масштабами и скоростями
+        vec2 uv1 = (xz - vFlow * t * 1.45) * 0.145 + vec2(t * 0.026, t * 0.015);
+        mat2 rotCross = mat2(0.80, -0.60, 0.60, 0.80);
+        vec2 rXz = rotCross * xz;
+        vec2 rFlow = rotCross * vFlow;
+        vec2 uv2 = (rXz - rFlow * t * 0.95) * 0.245 + vec2(-t * 0.034, t * 0.022);
+
+        vec3 n1 = texture2D(uWaterNormal, uv1).xyz * 2.0 - 1.0;
+        vec3 n2 = texture2D(uWaterNormal, uv2).xyz * 2.0 - 1.0;
+        vec2 dN = n1.xy * 0.60 + n2.xy * 0.45;
+
+        // Мелкая высокочастотная рябь вблизи на High/Ultra (с затуханием вдали без мерцания)
+        if (uQuality > 1.5 && vFogDepth < 55.0) {
+          vec2 uv3 = (xz - vFlow * t * 1.9) * 0.52 + vec2(t * 0.048, -t * 0.039);
+          vec2 n3 = texture2D(uWaterNormal, uv3).xy * 2.0 - 1.0;
+          float closeFade = 1.0 - smoothstep(18.0, 55.0, vFogDepth);
+          dN += n3 * 0.22 * closeFade;
+        }
+
+        // Круги от капель дождя на воде
+        if (uRain > 0.05 && uQuality > 0.5 && vFogDepth < 42.0) {
+          vec2 cell = floor(xz * 1.15);
+          vec2 local = fract(xz * 1.15) - 0.5;
+          float rnd = hash21(cell);
+          float phase = fract(t * 0.95 + rnd * 6.28);
+          float dist = length(local) + 0.001;
+          float ring = cos((dist - phase * 0.44) * 32.0) * exp(-dist * 7.5) * (1.0 - phase);
+          dN += (local / dist) * ring * uRain * 0.32 * (1.0 - smoothstep(20.0, 42.0, vFogDepth));
+        }
+
+        // Мягкое затухание силы нормалей вдали и у самой кромки берега
+        float distDamp = 1.0 - 0.45 * smoothstep(25.0, 95.0, vFogDepth);
+        float shallowCalm = mix(0.45, 1.0, smoothstep(0.02, 0.25, depth));
+        float normalStr = mix(0.28, 0.44, clamp(uQuality * 0.5, 0.0, 1.0))
+          * (1.0 + flowSpeed * 0.35) * distDamp * shallowCalm;
+
+        vec3 N = normalize(vec3(dN.x * normalStr, 1.0, dN.y * normalStr));
         vec3 V = normalize(cameraPosition - vWorldPos);
         vec3 L = normalize(uSunDir);
 
-        vec3 shallowCol = vec3(0.20, 0.37, 0.32);
-        vec3 deepCol = vec3(0.03, 0.13, 0.19);
-        float depthFactor = smoothstep(0.04, 1.25, depth);
-        vec3 waterCol = mix(shallowCol, deepCol, depthFactor);
+        // Реалистичный цвет глубины (экспоненциальное поглощение света)
+        vec3 shallowCol = vec3(0.18, 0.39, 0.34);
+        vec3 midCol = vec3(0.06, 0.23, 0.26);
+        vec3 deepCol = vec3(0.02, 0.10, 0.16);
+        float absorb = 1.0 - exp(-depth * 1.65);
+        vec3 waterCol = mix(shallowCol, midCol, smoothstep(0.0, 0.55, absorb));
+        waterCol = mix(waterCol, deepCol, smoothstep(0.35, 1.0, absorb));
 
+        // Мягкая подводная каустика на мелководье без лишних шумов (из интерференции двух слоёв нормалей)
+        float sunUp = smoothstep(0.05, 0.45, L.y);
         if (uQuality > 0.5) {
-          vec2 cUv = xz - vFlow * t * 1.1;
-          float c1 = noise2(cUv * 2.3 + vec2(t * 0.52, t * 0.30));
-          float c2 = noise2(cUv * 3.5 - vec2(t * 0.40, -t * 0.58));
-          float caust = pow(clamp(1.0 - abs(c1 - c2) * 3.1, 0.0, 1.0), 3.0);
-          float sunUp = smoothstep(0.05, 0.45, L.y);
-          waterCol += uSunColor * caust * (1.0 - depthFactor) * 0.30 * sunUp;
+          float caust = pow(clamp(1.0 - abs(n1.x - n2.y) * 2.35, 0.0, 1.0), 3.0);
+          waterCol += uSunColor * caust * (1.0 - absorb) * 0.28 * sunUp;
         }
 
-        // Френель и отражение неба
+        // Френель (Шлик) + отражение градиента неба и тёплого ореола солнца
         float NdotV = clamp(dot(N, V), 0.0, 1.0);
-        float fresnel = 0.04 + 0.96 * pow(1.0 - NdotV, 4.0);
+        float fresnel = 0.02 + 0.98 * pow(1.0 - NdotV, 5.0);
         vec3 R = reflect(-V, N);
-        vec3 reflSky = mix(uHorizonColor, uSkyColor, clamp(R.y * 1.4, 0.0, 1.0));
-        vec3 col = mix(waterCol, reflSky, clamp(fresnel * 0.92, 0.08, 0.92));
+        vec3 reflSky = mix(uHorizonColor, uSkyColor, smoothstep(0.0, 0.65, max(R.y, 0.0)));
+        float sunVis = smoothstep(0.02, 0.25, L.y) * (1.0 - uRain * 0.68);
+        float skyGlow = pow(max(dot(R, L), 0.0), 14.0) * 0.26 * sunVis;
+        reflSky += uSunColor * skyGlow;
 
-        // Солнечная дорожка по волнам
+        float reflWeight = clamp(fresnel * 0.92, 0.05, 0.90) * mix(0.42, 1.0, smoothstep(0.02, 0.22, depth));
+        vec3 col = mix(waterCol, reflSky, reflWeight);
+
+        // Мягкий солнечный блик (широкий отблеск + чёткие искорки по гребням ряби)
         vec3 H = normalize(L + V);
-        float specPow = uQuality > 1.5 ? 160.0 : 80.0;
-        float spec = pow(max(dot(N, H), 0.0), specPow);
-        float sunVis = smoothstep(0.02, 0.25, L.y) * (1.0 - uRain * 0.7);
-        col += uSunColor * spec * 2.1 * sunVis;
+        float NdotH = max(dot(N, H), 0.0);
+        float specBroad = pow(NdotH, 36.0) * 0.24;
+        float specSharp = pow(NdotH, uQuality > 1.5 ? 180.0 : 96.0) * 1.95;
+        col += uSunColor * (specBroad + specSharp) * sunVis;
 
-        // Береговая пена + буруны на мелких речных бродах
-        float foamNoise = noise2((xz - vFlow * t * 1.4) * 2.2);
-        float foamWave = sin(depth * 22.0 - t * 2.4 + foamNoise * 4.5);
-        float foamLine = smoothstep(0.24, 0.02, depth) * smoothstep(0.15, 0.75, foamWave * 0.5 + 0.5);
-        float foamRim = smoothstep(0.075, 0.01, depth);
-        float fordRipple = flowSpeed * smoothstep(0.32, 0.06, depth) * smoothstep(0.45, 0.82, foamNoise) * 0.65;
-        float foam = clamp(foamLine * 0.52 + foamRim * 0.74 + fordRipple, 0.0, 0.92);
-        vec3 foamColor = mix(vec3(0.76, 0.84, 0.82), uHorizonColor * 1.12, 0.35);
+        // Аккуратная береговая пена и буруны на мелких речных перекатах
+        float rippleSignal = (n1.x + n2.y) * 0.5;
+        float foamWave = sin(depth * 22.0 - t * 2.2 + rippleSignal * 3.8);
+        float foamLine = smoothstep(0.22, 0.02, depth) * smoothstep(0.20, 0.80, foamWave * 0.5 + 0.5);
+        float foamRim = smoothstep(0.068, 0.008, depth);
+        float fordRipple = flowSpeed * smoothstep(0.32, 0.05, depth) * smoothstep(0.05, 0.42, abs(rippleSignal)) * 0.62;
+        float foam = clamp(foamLine * 0.45 + foamRim * 0.68 + fordRipple, 0.0, 0.88);
+        vec3 foamColor = mix(vec3(0.78, 0.86, 0.84), uHorizonColor * 1.12, 0.35);
         col = mix(col, foamColor, foam * (0.45 + 0.55 * smoothstep(0.0, 0.4, L.y + 0.25)));
 
-        float alpha = smoothstep(0.004, 0.14, depth) * mix(0.60, 0.94, depthFactor);
-        alpha = clamp(alpha + foam * 0.28, 0.0, 0.96);
+        // Плавная прозрачность у берега и плотность в глубине
+        float shoreFade = smoothstep(0.004, 0.16, depth);
+        float alpha = shoreFade * mix(0.48, 0.93, absorb);
+        alpha = clamp(alpha + fresnel * 0.18 * shoreFade + foam * 0.26, 0.0, 0.96);
 
         float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
         col = mix(col, uFogColor, clamp(fogFactor, 0.0, 1.0));

@@ -1,23 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/GLTFLoader.js';
 
-// Манифест 3D-моделей (кладём файлы в assets/models/)
-// Если скачанная модель смотрит спиной или боком — поправь rotY (Math.PI, Math.PI/2, -Math.PI/2)
-export const MODEL_MANIFEST = {
-  // Деревья
-  pine: { url: './assets/models/pine.glb', targetHeight: 6.8, isFoliage: true, yOffset: -0.08, rotY: 0 },
-  birch: { url: './assets/models/birch.glb', targetHeight: 6.2, isFoliage: true, yOffset: -0.08, rotY: 0 },
-  apple: { url: './assets/models/apple.glb', targetHeight: 5.0, isFoliage: true, yOffset: -0.08, rotY: 0 },
-
-  // Камни (можно положить один rock.glb — он автоматически окрасится под все 3 породы)
-  rock: { url: './assets/models/rock.glb', targetHeight: 0.72, yOffset: -0.06, rotY: 0 },
-  rock_flint: { url: './assets/models/rock_flint.glb', targetHeight: 0.65, yOffset: -0.06, rotY: 0 },
-  rock_granite: { url: './assets/models/rock_granite.glb', targetHeight: 0.78, yOffset: -0.06, rotY: 0 },
-  rock_limestone: { url: './assets/models/rock_limestone.glb', targetHeight: 0.72, yOffset: -0.06, rotY: 0 },
-
-  // Персонаж загружается напрямую из ./assets/survivor.glb в js/playerModel.js
-  // Вся фауна (Wolf, Deer, Rabbit, Snake, Boar, Bear) загружается напрямую из ./assets/ в js/animalModels.js
-};
+// Манифест дополнительных 3D-моделей из assets/models/ (при необходимости)
+// Основные модели загружаются напрямую из ./assets/:
+// - Персонаж: ./assets/survivor.glb (js/playerModel.js)
+// - Фауна (Wolf, Deer, Rabbit, Snake, Boar, Bear): js/animalModels.js
+// - Окружение (Tree1-4, Bush1-2, Rock1-4, Snag, Trunk, Campfire): js/envModels.js
+export const MODEL_MANIFEST = {};
 
 function cloneSkinnedHierarchy(source) {
   const sourceLookup = new Map();
@@ -163,6 +152,7 @@ export function createAssetLoader() {
 
   async function preloadAll(onProgress = null) {
     const entries = Object.entries(MODEL_MANIFEST);
+    if (!entries.length) return [];
     let done = 0;
     const loadedKeys = [];
 

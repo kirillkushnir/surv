@@ -206,6 +206,7 @@ export function createWorld(scene) {
   const pickups = [];
   const fallingTrees = [];
   const digSpots = [];
+  let envModelsMgr = null;
 
   // Чанковый менеджер (640×640, чанки 40×40)
   const chunks = createChunkManager({
@@ -234,6 +235,7 @@ export function createWorld(scene) {
       if (ccIdx !== -1) chunk.colliders.splice(ccIdx, 1);
     }
 
+    const variantKey = tree.envVariantKey || null;
     chunks.recordTreeFelled(tree);
 
     const y = getHeightAt(tree.x, tree.z);
@@ -266,6 +268,21 @@ export function createWorld(scene) {
 
     if (instant) {
       if (tree.mesh && tree.mesh.parent) tree.mesh.parent.remove(tree.mesh);
+    } else if (variantKey && envModelsMgr) {
+      if (tree.mesh && tree.mesh.parent) tree.mesh.parent.remove(tree.mesh);
+      const fallMesh = envModelsMgr.createClone(variantKey, { trackShadows: false });
+      if (fallMesh) {
+        fallMesh.position.set(tree.x, y, tree.z);
+        fallMesh.rotation.y = tree.rotY || 0;
+        fallMesh.scale.setScalar(tree.scale || 1);
+        scene.add(fallMesh);
+        fallingTrees.push({
+          mesh: fallMesh,
+          baseY: y,
+          timer: 0,
+          fallDir: Math.random() < 0.5 ? 1 : -1,
+        });
+      }
     } else if (tree.mesh) {
       // Переносим падающее дерево в корень сцены, чтобы анимация не оборвалась при выгрузке чанка
       if (tree.mesh.parent && tree.mesh.parent !== scene) {
@@ -392,18 +409,31 @@ export function createWorld(scene) {
     if (i2 !== -1) pickups.splice(i2, 1);
   }
 
+  function applyCampfireGlb(fireData) {
+    if (!fireData || fireData.hasGlbCampfire || !envModelsMgr || !envModelsMgr.hasVariant('Campfire')) {
+      return false;
+    }
+    const clone = envModelsMgr.createClone('Campfire');
+    if (!clone) return false;
+    if (fireData.proceduralBase) fireData.proceduralBase.visible = false;
+    fireData.mesh.add(clone);
+    fireData.hasGlbCampfire = true;
+    return true;
+  }
+
   // 3D-костёр
   function createCampfire(x, z) {
     const y = getHeightAt(x, z);
     const group = new THREE.Group();
     group.position.set(x, y, z);
 
+    const proceduralBase = new THREE.Group();
     for (let i = 0; i < 7; i++) {
       const a = (i / 7) * Math.PI * 2;
       const st = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 1), mats.rocks.granite);
       st.position.set(Math.cos(a) * 0.58, 0.1, Math.sin(a) * 0.58);
       st.castShadow = true;
-      group.add(st);
+      proceduralBase.add(st);
     }
 
     for (let i = 0; i < 3; i++) {
@@ -411,8 +441,9 @@ export function createWorld(scene) {
       log.position.y = 0.14;
       log.rotation.z = Math.PI / 2.4;
       log.rotation.y = (i / 3) * Math.PI;
-      group.add(log);
+      proceduralBase.add(log);
     }
+    group.add(proceduralBase);
 
     const flameOuter = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.85, 6), mats.flameOuter);
     flameOuter.position.y = 0.5;
@@ -440,6 +471,7 @@ export function createWorld(scene) {
       kind: 'campfire',
       name: 'Костёр',
       mesh: group,
+      proceduralBase,
       x,
       z,
       radius: 0.65,
@@ -450,6 +482,8 @@ export function createWorld(scene) {
       smokePuffs,
       light,
     };
+
+    applyCampfireGlb(data);
 
     group.userData.interactable = data;
     scene.add(group);
@@ -580,6 +614,15 @@ export function createWorld(scene) {
     chunks.setAssets(assets);
   }
 
+  function applyEnvModels(mgr) {
+    if (!mgr) return;
+    envModelsMgr = mgr;
+    chunks.setEnvModels(mgr);
+    for (let i = 0; i < campfires.length; i++) {
+      applyCampfireGlb(campfires[i]);
+    }
+  }
+
   function setWaterMaterial(mat) {
     chunks.setWaterMaterial(mat);
   }
@@ -639,6 +682,7 @@ export function createWorld(scene) {
     removeInteractable,
     isSpotClear,
     applyGlbModels,
+    applyEnvModels,
     setWaterMaterial,
     updateVisibility,
   };

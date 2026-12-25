@@ -27,6 +27,7 @@ import { createNavigationSystem } from './navigation.js';
 import { createPlayerAnimator } from './animations.js';
 import { createPlayerModel } from './playerModel.js';
 import { createAnimalModelsManager } from './animalModels.js';
+import { createEnvModelsManager } from './envModels.js';
 import { createClimbSystem } from './climbing.js';
 import { createWildlifeSystem } from './wildlife.js';
 import { createFaunaSystem } from './fauna.js';
@@ -3590,7 +3591,8 @@ updateDayNight();
 updateBars();
 
 const assets = createAssetLoader();
-runGraphicsPreload({ renderer, scene, camera, world, visuals, assets, fauna, wildlife, playerAnim, playerModel, animalModels }).then(() => {
+const envModels = createEnvModelsManager({ scene, gfx, worldMaterials: world.materials });
+runGraphicsPreload({ renderer, scene, camera, world, visuals, assets, fauna, wildlife, playerAnim, playerModel, animalModels, envModels }).then(() => {
   syncPlayerVisuals();
   lastTime = performance.now();
   requestAnimationFrame(animate);

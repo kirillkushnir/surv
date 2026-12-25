@@ -91,7 +91,9 @@ export function createChunkManager({
     herbBloom: new THREE.SphereGeometry(0.055, 5, 4),
     matHerbLeaf: new THREE.MeshStandardMaterial({ color: 0x458536, roughness: 0.78 }),
     matYarrowBloom: new THREE.MeshStandardMaterial({ color: 0xf2f0dc, roughness: 0.72 }),
-    
+    treeHitCyl: new THREE.CylinderGeometry(0.65, 0.78, 4.6, 6),
+    bushHitSphere: new THREE.SphereGeometry(0.75, 6, 5),
+    rockHitSphere: new THREE.SphereGeometry(0.95, 6, 5),
   };
 
   // Палитра вершинного цвета земли по биомам и почвам
@@ -105,9 +107,11 @@ export function createChunkManager({
   const colFord = new THREE.Color(0x7d8075);
   const tmpCol = new THREE.Color();
   const tmpNorm = { x: 0, y: 1, z: 0 };
+  const dummyObj = new THREE.Object3D();
 
   let waterMaterial = materials.water;
   let glbAssets = null;
+  let envModels = null;
 
   const loadedChunks = new Map(); // key -> Chunk
   const loadQueue = [];
@@ -253,8 +257,202 @@ export function createChunkManager({
     chunk.colliders.push(col);
   }
 
+  const TREE_VARIANT_PREFS = {
+    pine: ['Tree1', 'Tree4'],
+    birch: ['Tree2', 'Tree3'],
+    apple: ['Tree3', 'Tree2'],
+  };
+  const BUSH_VARIANT_PREFS = {
+    strawberry: ['Bush1', 'Bush2'],
+    wolfberry: ['Bush2', 'Bush1'],
+  };
+  const ROCK_VARIANT_PREFS = {
+    flint: ['Rock1', 'Rock4'],
+    granite: ['Rock2', 'Rock3'],
+    limestone: ['Rock3', 'Rock4'],
+  };
+  const ROCK_TINTS = {
+    flint: 0x8f97a3,
+    granite: 0xffffff,
+    limestone: 0xf2ead6,
+  };
+
+  function attachEnvToItem(item, chunk) {
+    if (!envModels || !item || item.envHandle) return false;
+
+    if (item.kind === 'tree' && envModels.hasCategory('tree')) {
+      const seed = hash2(Math.round(item.x * 13), Math.round(item.z * 17));
+      const variantKey = envModels.pickVariantKey('tree', TREE_VARIANT_PREFS[item.treeType], seed);
+      if (!variantKey) return false;
+
+      const y = getHeightAt(item.x, item.z);
+      dummyObj.position.set(item.x, y, item.z);
+      dummyObj.rotation.set(0, item.rotY || 0, 0);
+      dummyObj.scale.setScalar(item.scale || 1);
+      dummyObj.updateMatrix();
+
+      const handle = envModels.addInstance(variantKey, dummyObj.matrix);
+      if (!handle) return false;
+
+      if (item.proceduralRoot) item.proceduralRoot.visible = false;
+      if (!item.hitProxy) {
+        const hit = new THREE.Mesh(shared.treeHitCyl, shared.matHit);
+        hit.position.y = 2.3;
+        item.mesh.add(hit);
+        item.hitProxy = hit;
+      }
+      item.envHandle = handle;
+      item.envVariantKey = variantKey;
+      item.hasGlbModel = true;
+      if (chunk) chunk.envHandles.push(handle);
+      return true;
+    }
+
+    if (item.kind === 'bush' && envModels.hasCategory('bush')) {
+      const seed = hash2(Math.round(item.x * 19), Math.round(item.z * 23));
+      const variantKey = envModels.pickVariantKey('bush', BUSH_VARIANT_PREFS[item.bushType], seed);
+      if (!variantKey) return false;
+
+      const y = getHeightAt(item.x, item.z);
+      const bScale = item.bushScale || 1.0;
+      dummyObj.position.set(item.x, y, item.z);
+      dummyObj.rotation.set(0, item.rotY || 0, 0);
+      dummyObj.scale.setScalar(bScale);
+      dummyObj.updateMatrix();
+
+      const handle = envModels.addInstance(variantKey, dummyObj.matrix);
+      if (!handle) return false;
+
+      if (item.proceduralLeaves) item.proceduralLeaves.visible = false;
+      if (item.berriesMesh) {
+        item.berriesMesh.scale.setScalar(1.35 * bScale);
+        item.berriesMesh.position.y = 0.22 * bScale;
+      }
+      if (!item.hitProxy) {
+        const hit = new THREE.Mesh(shared.bushHitSphere, shared.matHit);
+        hit.position.y = 0.55 * bScale;
+        item.mesh.add(hit);
+        item.hitProxy = hit;
+      }
+      item.envHandle = handle;
+      item.envVariantKey = variantKey;
+      item.hasGlbModel = true;
+      if (chunk) chunk.envHandles.push(handle);
+      return true;
+    }
+
+    if (item.kind === 'rock' && envModels.hasCategory('rock')) {
+      const seed = hash2(Math.round(item.x * 29), Math.round(item.z * 31));
+      const variantKey = envModels.pickVariantKey('rock', ROCK_VARIANT_PREFS[item.rockType], seed);
+      if (!variantKey) return false;
+
+      const y = getHeightAt(item.x, item.z);
+      const sz = item.rockSize || 0.45;
+      // Нормированный камень (~1.35 м) * (0.62..1.55) => ~0.84..2.09 м
+      const rScale = 0.62 + Math.max(0, sz - 0.34) * 3.1;
+      dummyObj.position.set(item.x, y, item.z);
+      dummyObj.rotation.set(0, item.rotY || 0, 0);
+      dummyObj.scale.set(rScale * 1.05, rScale * 0.92, rScale);
+      dummyObj.updateMatrix();
+
+      const handle = envModels.addInstance(variantKey, dummyObj.matrix, {
+        tintHex: ROCK_TINTS[item.rockType] || 0xffffff,
+      });
+      if (!handle) return false;
+
+      if (item.proceduralMesh) item.proceduralMesh.visible = false;
+      if (!item.hitProxy) {
+        const hit = new THREE.Mesh(shared.rockHitSphere, shared.matHit);
+        hit.scale.setScalar(Math.max(0.65, rScale * 0.72));
+        hit.position.y = 0.45 * rScale;
+        item.mesh.add(hit);
+        item.hitProxy = hit;
+      }
+      item.envHandle = handle;
+      item.envVariantKey = variantKey;
+      item.hasGlbModel = true;
+      if (chunk) chunk.envHandles.push(handle);
+      return true;
+    }
+
+    return false;
+  }
+
+  function applyChunkEnvProps(chunk) {
+    if (!envModels || !chunk) return;
+
+    // 1. Поваленные брёвна и старые кострища в POI
+    for (let i = 0; i < chunk.poiEnvEntries.length; i++) {
+      const entry = chunk.poiEnvEntries[i];
+      if (entry.applied) continue;
+
+      if (entry.type === 'fallen_log' && envModels.hasVariant('Trunk')) {
+        dummyObj.position.set(entry.x, entry.y, entry.z);
+        // Trunk.glb вытянут вдоль локальной оси Z, а коллайдеры fallen_log идут вдоль локальной X
+        dummyObj.rotation.set(0, (entry.rotY || 0) + Math.PI / 2, 0);
+        dummyObj.scale.set(1.25, 1.25, 1.9);
+        dummyObj.updateMatrix();
+
+        const trunkHandle = envModels.addInstance('Trunk', dummyObj.matrix);
+        if (trunkHandle) {
+          entry.handles.push(trunkHandle);
+          chunk.envHandles.push(trunkHandle);
+          if (entry.proceduralGroup) entry.proceduralGroup.visible = false;
+
+          if (envModels.hasVariant('Snag')) {
+            const cos = Math.cos(entry.rotY || 0);
+            const sin = Math.sin(entry.rotY || 0);
+            const sx = entry.x + -3.7 * cos;
+            const sz = entry.z - -3.7 * sin;
+            dummyObj.position.set(sx, getHeightAt(sx, sz), sz);
+            dummyObj.rotation.set(0, entry.rotY || 0, 0);
+            dummyObj.scale.setScalar(0.75);
+            dummyObj.updateMatrix();
+            const snagHandle = envModels.addInstance('Snag', dummyObj.matrix);
+            if (snagHandle) {
+              entry.handles.push(snagHandle);
+              chunk.envHandles.push(snagHandle);
+            }
+          }
+          entry.applied = true;
+        }
+      } else if (entry.type === 'old_camp' && envModels.hasVariant('Campfire')) {
+        dummyObj.position.set(entry.x, entry.y, entry.z);
+        dummyObj.rotation.set(0, entry.rotY || 0, 0);
+        dummyObj.scale.setScalar(1.0);
+        dummyObj.updateMatrix();
+        const fireHandle = envModels.addInstance('Campfire', dummyObj.matrix);
+        if (fireHandle) {
+          entry.handles.push(fireHandle);
+          chunk.envHandles.push(fireHandle);
+          if (entry.proceduralGroup) entry.proceduralGroup.visible = false;
+          entry.applied = true;
+        }
+      }
+    }
+
+    // 2. Лесной валежник и коряги (Snag.glb / Trunk.glb)
+    for (let i = 0; i < chunk.ambientDeadwood.length; i++) {
+      const dw = chunk.ambientDeadwood[i];
+      if (dw.handle) continue;
+      const vKey = dw.kind === 'trunk' ? 'Trunk' : 'Snag';
+      if (!envModels.hasVariant(vKey)) continue;
+
+      dummyObj.position.set(dw.x, dw.y, dw.z);
+      dummyObj.rotation.set(0, dw.rotY, 0);
+      dummyObj.scale.setScalar(dw.scale);
+      dummyObj.updateMatrix();
+
+      const h = envModels.addInstance(vKey, dummyObj.matrix);
+      if (h) {
+        dw.handle = h;
+        chunk.envHandles.push(h);
+      }
+    }
+  }
+
   function applyGlbToItem(item) {
-    if (!glbAssets || item.hasGlbModel) return;
+    if (item.envHandle || !glbAssets || item.hasGlbModel) return;
 
     if (item.kind === 'tree' && glbAssets.has(item.treeType)) {
       const keepNest = item.birdNest ? item.birdNest.mesh : null;
@@ -496,6 +694,8 @@ export function createChunkManager({
 
     else if (poi.type === 'fallen_log') {
       const barkMat = materials.bark.pine;
+      const proceduralLog = new THREE.Group();
+      root.add(proceduralLog);
 
       // Ствол: толстым концом к пню (-X), тонким в землю (+X)
       const trunk = new THREE.Mesh(shared.poiLog, barkMat);
@@ -503,13 +703,13 @@ export function createChunkManager({
       trunk.position.set(0, 0.28, 0);
       trunk.castShadow = true;
       trunk.receiveShadow = true;
-      root.add(trunk);
+      proceduralLog.add(trunk);
 
       const baseCut = new THREE.Mesh(shared.stumpCap, materials.woodCut);
       baseCut.scale.set(1.55, 1, 1.55);
       baseCut.rotation.z = Math.PI / 2 - 0.026;
       baseCut.position.set(-3.1, 0.36, 0);
-      root.add(baseCut);
+      proceduralLog.add(baseCut);
 
       // Сломанный пень с корнями
       const stubX = -3.95;
@@ -519,13 +719,13 @@ export function createChunkManager({
       stub.rotation.z = 0.12;
       stub.castShadow = true;
       stub.receiveShadow = true;
-      root.add(stub);
+      proceduralLog.add(stub);
 
       const stubCap = new THREE.Mesh(shared.stumpCap, materials.woodCut);
       stubCap.scale.set(1.32, 1, 1.32);
       stubCap.position.set(stubX - 0.04, 0.63, 0.08);
       stubCap.rotation.z = 0.12;
-      root.add(stubCap);
+      proceduralLog.add(stubCap);
 
       for (let r = 0; r < 4; r++) {
         const a = (r / 4) * Math.PI * 2 + 0.35;
@@ -533,7 +733,7 @@ export function createChunkManager({
         rootCone.position.set(stubX + Math.cos(a) * 0.42, 0.12, 0.08 + Math.sin(a) * 0.42);
         rootCone.rotation.set(Math.sin(a) * 0.85, 0, -Math.cos(a) * 0.85);
         rootCone.castShadow = true;
-        root.add(rootCone);
+        proceduralLog.add(rootCone);
       }
 
       // Сучья вдоль ствола
@@ -549,8 +749,19 @@ export function createChunkManager({
         b.position.set(br.x, br.y, br.z);
         b.rotation.set(br.rx, 0, br.rz);
         b.castShadow = true;
-        root.add(b);
+        proceduralLog.add(b);
       }
+
+      chunk.poiEnvEntries.push({
+        type: 'fallen_log',
+        x: poi.x,
+        z: poi.z,
+        y,
+        rotY: poi.rotY || 0,
+        proceduralGroup: proceduralLog,
+        handles: [],
+        applied: false,
+      });
 
       // Собираемые белые грибы прямо на коре (исчезают после сбора и запоминаются в сейве)
       const mushId = `${poi.id}_mush`;
@@ -609,14 +820,26 @@ export function createChunkManager({
     }
 
     else if (poi.type === 'old_camp') {
-      // Старое кострище из камней
+      // Старое кострище из камней (заменяется на Campfire.glb при загрузке envModels)
+      const proceduralFirepit = new THREE.Group();
       for (let i = 0; i < 6; i++) {
         const a = (i / 6) * Math.PI * 2;
         const st = new THREE.Mesh(templates.rockGeo, materials.rocks.granite);
         st.scale.setScalar(0.18);
         st.position.set(Math.cos(a) * 0.62, 0.1, Math.sin(a) * 0.62);
-        root.add(st);
+        proceduralFirepit.add(st);
       }
+      root.add(proceduralFirepit);
+      chunk.poiEnvEntries.push({
+        type: 'old_camp',
+        x: poi.x,
+        z: poi.z,
+        y,
+        rotY: poi.rotY || 0,
+        proceduralGroup: proceduralFirepit,
+        handles: [],
+        applied: false,
+      });
       // Бревно-сиденье
       const seat = new THREE.Mesh(shared.poiLog, shared.matMossLog);
       seat.scale.set(0.42, 0.38, 0.42);
@@ -719,15 +942,17 @@ export function createChunkManager({
       group.scale.setScalar(scale);
       group.rotation.y = rotY;
 
+      const proceduralRoot = new THREE.Group();
       const trunk = new THREE.Mesh(templates.trunks[type], materials.bark[type]);
       trunk.castShadow = true;
       trunk.receiveShadow = true;
-      group.add(trunk);
+      proceduralRoot.add(trunk);
 
       const crown = new THREE.Mesh(templates.crowns[type], materials.foliage[type]);
       crown.castShadow = true;
       crown.receiveShadow = true;
-      group.add(crown);
+      proceduralRoot.add(crown);
+      group.add(proceduralRoot);
 
       if (type === 'apple') {
         group.add(new THREE.Mesh(templates.appleFruits, materials.appleFruit));
@@ -741,8 +966,10 @@ export function createChunkManager({
         treeType: type,
         trunkColor: type === 'birch' ? 0xd9d6cc : type === 'apple' ? 0x5c4332 : 0x543c2c,
         scale,
+        rotY,
         name: names[type],
         mesh: group,
+        proceduralRoot,
         trunkMesh: trunk,
         x,
         z,
@@ -776,7 +1003,7 @@ export function createChunkManager({
       const col = { x, z, radius: data.radius, ref: data };
       colliders.push(col);
       chunk.colliders.push(col);
-      applyGlbToItem(data);
+      if (!attachEnvToItem(data, chunk)) applyGlbToItem(data);
     }
 
     // 3. Камни
@@ -804,35 +1031,42 @@ export function createChunkManager({
       localCols.push({ x, z });
       const info = rockPalette[rType];
       const y = getHeightAt(x, z);
+      const group = new THREE.Group();
+      group.position.set(x, y, z);
+
       const mesh = new THREE.Mesh(templates.rockGeo, materials.rocks[rType]);
-      mesh.position.set(x, y + size * 0.45, z);
+      mesh.position.set(0, size * 0.45, 0);
       mesh.scale.set(size * 1.2, size * 0.72, size);
       mesh.rotation.set(rx, ry, rz);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
+      group.add(mesh);
 
       const data = {
         id,
         kind: 'rock',
         rockType: rType,
+        rockSize: size,
+        rotY: ry,
         name: info.name,
         desc: info.desc,
-        mesh,
+        mesh: group,
+        proceduralMesh: mesh,
         x,
         z,
         radius: size * 0.9,
         inspected: false,
         chunkKey: key,
       };
-      mesh.userData.interactable = data;
-      chunk.group.add(mesh);
+      group.userData.interactable = data;
+      chunk.group.add(group);
       interactables.push(data);
       chunk.interactables.push(data);
 
       const col = { x, z, radius: data.radius * 0.7, ref: data };
       colliders.push(col);
       chunk.colliders.push(col);
-      applyGlbToItem(data);
+      if (!attachEnvToItem(data, chunk)) applyGlbToItem(data);
     }
 
     // 4. Ягодные кусты
@@ -842,6 +1076,8 @@ export function createChunkManager({
       const x = x0 + 2 + rng() * (CHUNK_SIZE - 4);
       const z = z0 + 2 + rng() * (CHUNK_SIZE - 4);
       const bType = pickWeighted(getBiomeAt(x, z).bushWeights, rng());
+      const bRotY = rng() * Math.PI * 2;
+      const bScale = 0.85 + rng() * 0.35;
 
       if (Math.hypot(x, z) < 4.5) continue;
       if (getPondFactor(x, z) < 10.2) continue;
@@ -873,10 +1109,14 @@ export function createChunkManager({
         id,
         kind: 'bush',
         bushType: bType,
+        rotY: bRotY,
+        bushScale: bScale,
         name: isSafe ? 'Куст земляники' : 'Куст тёмных ягод',
         itemName: isSafe ? 'Земляника' : 'Волчья ягода',
         desc: isSafe ? 'Сладкие красные ягоды' : 'Терпкие фиолетовые ягоды — осторожнее',
         mesh: group,
+        proceduralLeaves: leaves,
+        berriesMesh: berries,
         berryMeshes: [berries],
         berriesLeft,
         leavesLeft: savedBush ? savedBush.leavesLeft : 2,
@@ -889,6 +1129,46 @@ export function createChunkManager({
       chunk.group.add(group);
       interactables.push(data);
       chunk.interactables.push(data);
+      attachEnvToItem(data, chunk);
+    }
+
+    // 4.5. Лесной валежник и коряги (Snag.glb / Trunk.glb, инстансинг без лишних draw calls)
+    const deadwoodTarget =
+      centerBiome.id === 'taiga' || centerBiome.id === 'swamp'
+        ? 3
+        : centerBiome.id === 'birch_grove'
+          ? 2
+          : 1;
+    let dwCount = 0;
+    for (let i = 0; i < deadwoodTarget * 3 && dwCount < deadwoodTarget; i++) {
+      const x = x0 + 3 + rng() * (CHUNK_SIZE - 6);
+      const z = z0 + 3 + rng() * (CHUNK_SIZE - 6);
+      if (Math.hypot(x, z) < 7.0) continue;
+      if (getPondFactor(x, z) < 10.8) continue;
+      if (getHeightAt(x, z) < WATER_LEVEL + 0.1) continue;
+      if (isNearPoi(x, z, 2.0)) continue;
+      if (tooCloseLocal(x, z, 3.2)) continue;
+
+      localCols.push({ x, z });
+      const kind = rng() < 0.55 ? 'trunk' : 'snag';
+      const dwScale = 0.85 + rng() * 0.3;
+      const dwRotY = rng() * Math.PI * 2;
+      const y = getHeightAt(x, z);
+
+      chunk.ambientDeadwood.push({
+        x,
+        z,
+        y,
+        rotY: dwRotY,
+        scale: dwScale,
+        kind,
+        handle: null,
+      });
+
+      const col = { x, z, radius: (kind === 'trunk' ? 0.62 : 0.5) * dwScale, ref: chunk.group };
+      colliders.push(col);
+      chunk.colliders.push(col);
+      dwCount++;
     }
 
     // 5. Грибы
@@ -1036,9 +1316,14 @@ export function createChunkManager({
       group,
       interactables: [],
       colliders: [],
+      envHandles: [],
+      poiEnvEntries: [],
+      ambientDeadwood: [],
     };
 
     populateChunk(chunk);
+    applyChunkEnvProps(chunk);
+    if (envModels) envModels.flush();
     loadedChunks.set(key, chunk);
     return chunk;
   }
@@ -1051,6 +1336,14 @@ export function createChunkManager({
 
       const idx = interactables.indexOf(item);
       if (idx !== -1) interactables.splice(idx, 1);
+    }
+
+    if (envModels && chunk.envHandles.length) {
+      for (let i = 0; i < chunk.envHandles.length; i++) {
+        envModels.removeInstance(chunk.envHandles[i]);
+      }
+      chunk.envHandles.length = 0;
+      envModels.flush();
     }
 
     for (const c of chunk.colliders) {
@@ -1128,6 +1421,7 @@ export function createChunkManager({
     // 3. Выгружаем дальние чанки и отсекаем объекты по дальности
     const vSq = viewDist * viewDist;
     const dSq = detailDist * detailDist;
+    const hitRangeSq = 22 * 22;
     const chunkCullDist = viewDist + CHUNK_SIZE * 0.8;
     const chunkCullSq = chunkCullDist * chunkCullDist;
 
@@ -1143,7 +1437,15 @@ export function createChunkManager({
       chunk.group.visible = chunkNear;
       chunk.terrainMesh.visible = chunkNear;
       if (chunk.waterMesh) chunk.waterMesh.visible = chunkNear;
-      if (!chunkNear) continue;
+
+      if (!chunkNear) {
+        if (envModels && chunk.envHandles.length) {
+          for (let i = 0; i < chunk.envHandles.length; i++) {
+            envModels.setInstanceVisible(chunk.envHandles[i], false);
+          }
+        }
+        continue;
+      }
 
       for (let i = 0; i < chunk.interactables.length; i++) {
         const it = chunk.interactables[i];
@@ -1152,14 +1454,49 @@ export function createChunkManager({
         const dz = it.z - pz;
         const distSq = dx * dx + dz * dz;
         const isLarge = it.kind === 'tree' || it.kind === 'poi_loot';
-        it.mesh.visible = distSq <= (isLarge ? vSq : dSq);
+        const vis = distSq <= (isLarge ? vSq : dSq);
+
+        if (it.envHandle && envModels) {
+          envModels.setInstanceVisible(it.envHandle, vis);
+          // Держим hitbox-группу активной только рядом с игроком (тапы, гнёзда, ягоды)
+          it.mesh.visible = vis && distSq <= hitRangeSq;
+        } else {
+          it.mesh.visible = vis;
+        }
+      }
+
+      if (envModels) {
+        for (let i = 0; i < chunk.ambientDeadwood.length; i++) {
+          const dw = chunk.ambientDeadwood[i];
+          if (!dw.handle) continue;
+          const dx = dw.x - px;
+          const dz = dw.z - pz;
+          envModels.setInstanceVisible(dw.handle, dx * dx + dz * dz <= dSq);
+        }
+        for (let i = 0; i < chunk.poiEnvEntries.length; i++) {
+          const pe = chunk.poiEnvEntries[i];
+          if (!pe.handles.length) continue;
+          const dx = pe.x - px;
+          const dz = pe.z - pz;
+          const vis = dx * dx + dz * dz <= vSq;
+          for (let k = 0; k < pe.handles.length; k++) {
+            envModels.setInstanceVisible(pe.handles[k], vis);
+          }
+        }
       }
     }
+
+    if (envModels) envModels.flush();
   }
 
   // === ЗАПИСЬ ИЗМЕНЕНИЙ ДЛЯ ПЕРСИСТЕНТНОСТИ И СЕЙВОВ ===
   function recordTreeFelled(tree) {
     if (!tree || !tree.id) return;
+    if (tree.envHandle && envModels) {
+      envModels.removeInstance(tree.envHandle);
+      envModels.flush();
+      tree.envHandle = null;
+    }
     mods.felledTrees.add(tree.id);
     mods.treeMods.delete(tree.id);
     if (tree.chunkKey) {
@@ -1173,8 +1510,13 @@ export function createChunkManager({
 
   function recordRemoved(item) {
     if (!item || !item.id) return;
+    if (item.envHandle && envModels) {
+      envModels.removeInstance(item.envHandle);
+      envModels.flush();
+      item.envHandle = null;
+    }
     if (item.kind === 'poi_loot') mods.poiLooted.add(item.id);
-else if (item.kind === 'rock' || item.kind === 'mushroom' || item.kind === 'herb') mods.removedIds.add(item.id);
+    else if (item.kind === 'rock' || item.kind === 'mushroom' || item.kind === 'herb') mods.removedIds.add(item.id);
     if (item.chunkKey) {
       const ch = loadedChunks.get(item.chunkKey);
       if (ch) {
@@ -1276,6 +1618,18 @@ else if (item.kind === 'rock' || item.kind === 'mushroom' || item.kind === 'herb
     }
   }
 
+  function setEnvModels(mgr) {
+    envModels = mgr;
+    if (!envModels) return;
+    for (const ch of loadedChunks.values()) {
+      for (let i = 0; i < ch.interactables.length; i++) {
+        attachEnvToItem(ch.interactables[i], ch);
+      }
+      applyChunkEnvProps(ch);
+    }
+    envModels.flush();
+  }
+
   return {
     terrainGroup,
     waterGroup,
@@ -1284,6 +1638,7 @@ else if (item.kind === 'rock' || item.kind === 'mushroom' || item.kind === 'herb
     update,
     setWaterMaterial,
     setAssets,
+    setEnvModels,
     recordTreeFelled,
     recordRemoved,
     recordTreeMod,

@@ -23,8 +23,8 @@ export const ANIMAL_MODEL_CONFIG = {
   },
   deer: {
     url: './assets/Deer.glb',
-    scale: 1.0,
-    yOffset: 0.02,
+    scale: 1.12,
+    yOffset: 0.0,
     rotY: 0,
     runThresholdOffset: 0.8,
   },
@@ -77,6 +77,20 @@ export function createAnimalModelsManager({
   config = ANIMAL_MODEL_CONFIG,
 } = {}) {
   const loader = new GLTFLoader();
+  // Защита от пустых слотов текстур (например, после UDIM-экспорта из Blender)
+  loader.register((parser) => ({
+    name: 'WILD_safe_empty_texture',
+    loadTexture(textureIndex) {
+      const texDef = parser.json && parser.json.textures && parser.json.textures[textureIndex];
+      if (!texDef) return Promise.resolve(null);
+      const exts = texDef.extensions || {};
+      const hasExtSource = Object.values(exts).some((e) => e && e.source !== undefined);
+      if (texDef.source === undefined && !hasExtSource) {
+        return Promise.resolve(null);
+      }
+      return null;
+    },
+  }));
 
   const loadPromises = new Map(); // species -> Promise<boolean>
   const templates = new Map(); // species -> { scene, animations, cfg }
