@@ -3251,16 +3251,25 @@ let lastPlayerEdgeToastAt = 0;
 
 function resolveMove(nx, nz) {
   const limit = world.WORLD_SIZE / 2 - 22;
-  const clampedX = THREE.MathUtils.clamp(nx, -limit, limit);
-  const clampedZ = THREE.MathUtils.clamp(nz, -limit, limit);
-  if (clampedX !== nx || clampedZ !== nz) {
+  let blocked = false;
+  if (Math.abs(nx) > limit) {
+    if (Math.abs(nx) >= Math.abs(state.x)) {
+      nx = Math.abs(state.x) <= limit ? Math.sign(nx) * limit : state.x;
+      blocked = true;
+    }
+  }
+  if (Math.abs(nz) > limit) {
+    if (Math.abs(nz) >= Math.abs(state.z)) {
+      nz = Math.abs(state.z) <= limit ? Math.sign(nz) * limit : state.z;
+      blocked = true;
+    }
+  }
+  if (blocked) {
     const nowMs = performance.now();
     if (nowMs - lastPlayerEdgeToastAt > 4500) {
       lastPlayerEdgeToastAt = nowMs;
-      showToast('Дальше — непроходимая глушь и туман, нужно повернуть назад');
+      showToast('Дальше — непроходимая глушь и туман, поверни к центру');
     }
-    nx = clampedX;
-    nz = clampedZ;
   }
 
   if (getPondFactor(nx, nz) < 7.2) return false;

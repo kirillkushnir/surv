@@ -23,7 +23,7 @@ export const ENV_CONFIG = {
     normalizeAxis: 'height',
     targetSize: 8.6, // с разбросом scale чанка (0.82..1.28) даёт ~7–11 м
     scale: 1.0,
-    yOffset: -0.06,
+    yOffset: -0.28, // в паре с min-высотой по пятну 0.48 м даёт гарантированное заглубление -0.40..-0.55 м на склонах
     trunkRadius: 0.13, // фоллбэк-радиус ствола, уточняется замером геометрии при загрузке
     castShadow: true, // ствол отбрасывает тень; alpha-cutout листва без теней на мобильных
     receiveShadow: true,
@@ -38,7 +38,7 @@ export const ENV_CONFIG = {
     normalizeAxis: 'height',
     targetSize: 1.25, // с разбросом даёт ~1.0–1.6 м
     scale: 1.0,
-    yOffset: -0.05,
+    yOffset: -0.15,
     castShadow: false,
     receiveShadow: false,
     castShadowHighOnly: true,
@@ -55,7 +55,7 @@ export const ENV_CONFIG = {
     normalizeAxis: 'maxXZ',
     targetSize: 1.35, // с разбросом даёт ~0.8–2.2 м
     scale: 1.0,
-    yOffset: -0.08,
+    yOffset: -0.2,
     castShadow: true,
     castShadowHighOnly: true, // без shadow-pass на мобильных и low/medium
     receiveShadow: true,
@@ -67,7 +67,7 @@ export const ENV_CONFIG = {
     normalizeAxis: 'maxDim',
     targetSize: 2.4, // ~2.0–3.5 м
     scale: 1.0,
-    yOffset: -0.06,
+    yOffset: -0.18,
     castShadow: true,
     castShadowHighOnly: true,
     receiveShadow: true,
@@ -79,7 +79,7 @@ export const ENV_CONFIG = {
     normalizeAxis: 'maxDim',
     targetSize: 3.0, // ~2.0–3.5 м
     scale: 1.0,
-    yOffset: -0.08,
+    yOffset: -0.22,
     castShadow: true,
     castShadowHighOnly: true,
     receiveShadow: true,
@@ -91,7 +91,7 @@ export const ENV_CONFIG = {
     normalizeAxis: 'maxXZ',
     targetSize: 1.18, // ~1.1 м в диаметре (совпадает с кольцом камней и коллайдером)
     scale: 1.0,
-    yOffset: -0.02,
+    yOffset: -0.06,
     castShadow: true,
     receiveShadow: true,
     isFoliageAsset: false,

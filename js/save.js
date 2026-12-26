@@ -200,9 +200,13 @@ export function createSaveSystem(ctx) {
     if (!data) return false;
 
     const s = data.state;
-    const limit = world.WORLD_SIZE / 2 - 4;
-    state.x = Math.max(-limit, Math.min(limit, s.x ?? 0));
-    state.z = Math.max(-limit, Math.min(limit, s.z ?? 0));
+    const edgeLimit = world.WORLD_SIZE / 2 - 22;
+    const safeLimit = edgeLimit - 4;
+    const rawX = s.x ?? 0;
+    const rawZ = s.z ?? 0;
+    const wasOutOfBounds = Math.abs(rawX) > edgeLimit - 1 || Math.abs(rawZ) > edgeLimit - 1;
+    state.x = wasOutOfBounds ? Math.max(-safeLimit, Math.min(safeLimit, rawX)) : rawX;
+    state.z = wasOutOfBounds ? Math.max(-safeLimit, Math.min(safeLimit, rawZ)) : rawZ;
     state.rotY = s.rotY ?? 0;
     state.day = s.day ?? 1;
     state.timeMinutes = s.timeMinutes ?? 8 * 60;
@@ -271,9 +275,26 @@ export function createSaveSystem(ctx) {
     if (raft) raft.restore(w.rafts || null);
 
     if (!raft || !raft.isSailing()) {
+      if (wasOutOfBounds && world.getPondFactor && world.getPondFactor(state.x, state.z) < 7.5) {
+        let found = false;
+        for (let rad = 2; rad <= 44 && !found; rad += 2.5) {
+          for (let i = 0; i < 16; i++) {
+            const ang = (i / 16) * Math.PI * 2;
+            const tx = state.x + Math.cos(ang) * rad;
+            const tz = state.z + Math.sin(ang) * rad;
+            if (Math.abs(tx) > safeLimit || Math.abs(tz) > safeLimit) continue;
+            if (world.getPondFactor(tx, tz) >= 8.0) {
+              state.x = tx;
+              state.z = tz;
+              found = true;
+              break;
+            }
+          }
+        }
+      }
       const py = world.getHeightAt(state.x, state.z);
       playerMesh.position.set(state.x, py, state.z);
-      playerMesh.rotation.y = state.rotY;
+      playerMesh.rotation.set(0, state.rotY, 0);
     }
 
     updateInventoryBadge();

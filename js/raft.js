@@ -48,10 +48,11 @@ function injectRaftStyles() {
       flex-wrap: nowrap;
       gap: 8px;
       max-width: calc(100vw - 24px);
-      z-index: 26;
+      z-index: 14;
       pointer-events: auto;
     }
-    .raft-hud-bar.hidden { display: none !important; }
+    .raft-hud-bar.hidden,
+    body.in-main-menu .raft-hud-bar { display: none !important; }
     .raft-hud-btn {
       padding: 8px 14px;
       border-radius: 999px;
@@ -143,7 +144,7 @@ function buildRaftMesh() {
   crate.add(cLid);
   g.add(crate);
 
-  // Весло на правом борту (анимируется при гребле)
+  // Весло, лежащее на левом борту (видно, когда игрок не плывёт или рыбачит)
   const paddle = new THREE.Group();
   paddle.position.set(0.74, 0.24, 0.18);
   const shaft = new THREE.Mesh(GEO.paddleShaft, MATS.paddle);
@@ -154,11 +155,32 @@ function buildRaftMesh() {
   paddle.add(blade);
   g.add(paddle);
 
+  // Активное весло для гребли в локальных координатах плота (справа перед игроком, лопастью вниз в воду)
+  const oarPivot = new THREE.Group();
+  oarPivot.position.set(-0.34, 1.04, 0.28);
+  oarPivot.rotation.set(0, 0, -0.52);
+  const oarShaft = new THREE.Mesh(GEO.paddleShaft, MATS.paddle);
+  oarShaft.position.set(0, -0.45, 0);
+  oarShaft.castShadow = true;
+  oarPivot.add(oarShaft);
+  const oarGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.14, 6), MATS.crateTrim);
+  oarGrip.rotation.z = Math.PI / 2;
+  oarGrip.position.set(0, 0.41, 0);
+  oarPivot.add(oarGrip);
+  const oarBlade = new THREE.Mesh(GEO.paddleBlade, MATS.paddle);
+  oarBlade.rotation.x = Math.PI / 2;
+  oarBlade.position.set(0, -1.26, 0);
+  oarBlade.castShadow = true;
+  oarPivot.add(oarBlade);
+  oarPivot.visible = false;
+  g.add(oarPivot);
+
   const hit = new THREE.Mesh(GEO.hit, MATS.hitbox);
   hit.position.y = 0.32;
   g.add(hit);
 
   g.userData.paddle = paddle;
+  g.userData.oarPivot = oarPivot;
   return g;
 }
 
@@ -488,25 +510,81 @@ export function createRaftSystem(ctx) {
     if (activeRaft) interactWithRaft(activeRaft);
   };
 
+  function hasOpenOverlay() {
+    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return false;
+    if (document.body && document.body.classList && document.body.classList.contains('in-main-menu')) {
+      return true;
+    }
+    return !!document.querySelector(
+      '.radial-overlay:not(.hidden), .menu-overlay:not(.hidden), #sleep-overlay:not(.hidden)'
+    );
+  }
+
   function syncHudBar() {
-    const show = !!activeRaft && !(isSleeping && isSleeping());
+    const show = !!activeRaft && !(isSleeping && isSleeping()) && !hasOpenOverlay();
     hudBar.classList.toggle('hidden', !show);
   }
 
   // Невидимый барьер края карты — на 22 м до конца геометрии (320 м), чтобы край полностью растворялся в тумане
   const EDGE_LIMIT = world.WORLD_SIZE / 2 - 22;
+  const HARD_EDGE = world.WORLD_SIZE / 2 - 3;
 
   function isWaterPoint(x, z, margin = 0.04) {
-    if (Math.abs(x) > EDGE_LIMIT || Math.abs(z) > EDGE_LIMIT) return false;
+    if (Math.abs(x) > HARD_EDGE || Math.abs(z) > HARD_EDGE) return false;
     return getHeightAt(x, z) <= WATER_LEVEL + margin;
   }
 
-  function isWalkableShore(x, z) {
-    if (Math.abs(x) > EDGE_LIMIT || Math.abs(z) > EDGE_LIMIT) return false;
-    if (getPondFactor(x, z) < 7.5 || getHeightAt(x, z) < WATER_LEVEL + 0.04) return false;
+  // Раздельный кламп по одной оси: никогда не блокирует движение в сторону центра карты,
+  // даже если плот оказался за барьером (например, из старого сохранения)
+  function clampStepAxis(cur, next) {
+    if (Math.abs(next) <= EDGE_LIMIT) return { val: next, blocked: false };
+    if (Math.abs(next) < Math.abs(cur)) return { val: next, blocked: false };
+    if (Math.abs(cur) <= EDGE_LIMIT) {
+      return { val: Math.sign(next) * EDGE_LIMIT, blocked: true };
+    }
+    return { val: cur, blocked: true };
+  }
+
+  // Авто-спасение плота, оказавшегося за границей карты (в т.ч. при загрузке старых сохранений)
+  function rescueWaterPoint(x, z) {
+    const safeLimit = EDGE_LIMIT - 4;
+    if (
+      Math.abs(x) <= EDGE_LIMIT - 1 &&
+      Math.abs(z) <= EDGE_LIMIT - 1 &&
+      getHeightAt(x, z) <= WATER_LEVEL + 0.05
+    ) {
+      return { x, z, rescued: false };
+    }
+    const bx = THREE.MathUtils.clamp(x, -safeLimit, safeLimit);
+    const bz = THREE.MathUtils.clamp(z, -safeLimit, safeLimit);
+    if (getHeightAt(bx, bz) <= WATER_LEVEL - 0.06) {
+      return { x: bx, z: bz, rescued: true };
+    }
+    for (let rad = 2; rad <= 56; rad += 2.5) {
+      let best = null;
+      let bestDepth = -Infinity;
+      for (let i = 0; i < 16; i++) {
+        const ang = (i / 16) * Math.PI * 2;
+        const tx = bx + Math.cos(ang) * rad;
+        const tz = bz + Math.sin(ang) * rad;
+        if (Math.abs(tx) > safeLimit || Math.abs(tz) > safeLimit) continue;
+        const depth = WATER_LEVEL - getHeightAt(tx, tz);
+        if (depth >= 0.06 && depth > bestDepth) {
+          bestDepth = depth;
+          best = { x: tx, z: tz, rescued: true };
+        }
+      }
+      if (best) return best;
+    }
+    return { x: bx, z: bz, rescued: true };
+  }
+
+  function isWalkableShore(x, z, edgeCap = EDGE_LIMIT) {
+    if (Math.abs(x) > edgeCap || Math.abs(z) > edgeCap) return false;
+    if (getPondFactor(x, z) < 7.35 || getHeightAt(x, z) < WATER_LEVEL + 0.02) return false;
     for (let i = 0; i < world.colliders.length; i++) {
       const c = world.colliders[i];
-      if (Math.hypot(x - c.x, z - c.z) < c.radius + 0.45) return false;
+      if (Math.hypot(x - c.x, z - c.z) < c.radius + 0.42) return false;
     }
     return true;
   }
@@ -529,7 +607,7 @@ export function createRaftSystem(ctx) {
       for (let d = 2.0; d <= 5.6; d += 0.6) {
         const wx = state.x + Math.sin(ang) * d;
         const wz = state.z + Math.cos(ang) * d;
-        if (getHeightAt(wx, wz) < WATER_LEVEL - 0.06) {
+        if (Math.abs(wx) <= EDGE_LIMIT && Math.abs(wz) <= EDGE_LIMIT && getHeightAt(wx, wz) < WATER_LEVEL - 0.06) {
           const overlaps = rafts.some((r) => Math.hypot(r.x - wx, r.z - wz) < 2.6);
           if (!overlaps) {
             return { ok: true, x: wx, z: wz, rotY: ang };
@@ -589,24 +667,26 @@ export function createRaftSystem(ctx) {
   }
 
   function findDisembarkPoint(raft) {
-    const radii = [1.8, 2.5, 3.3, 4.1];
-    let best = null;
-    let bestScore = Infinity;
+    const radii = [1.6, 2.3, 3.0, 3.8, 4.6, 5.5, 6.4, 7.2];
+    const caps = [EDGE_LIMIT, HARD_EDGE];
 
-    for (const r of radii) {
-      for (let i = 0; i < 16; i++) {
-        const ang = raft.rotY + (i / 16) * Math.PI * 2;
-        const tx = raft.x + Math.sin(ang) * r;
-        const tz = raft.z + Math.cos(ang) * r;
-        if (!isWalkableShore(tx, tz)) continue;
-        // Небольшой приоритет направлению взгляда игрока
-        const score = r + Math.abs(Math.atan2(Math.sin(ang - state.rotY), Math.cos(ang - state.rotY))) * 0.35;
-        if (score < bestScore) {
-          bestScore = score;
-          best = { x: tx, z: tz };
+    for (const cap of caps) {
+      let best = null;
+      let bestScore = Infinity;
+      for (const r of radii) {
+        for (let i = 0; i < 20; i++) {
+          const ang = raft.rotY + (i / 20) * Math.PI * 2;
+          const tx = raft.x + Math.sin(ang) * r;
+          const tz = raft.z + Math.cos(ang) * r;
+          if (!isWalkableShore(tx, tz, cap)) continue;
+          const score = r + Math.abs(Math.atan2(Math.sin(ang - state.rotY), Math.cos(ang - state.rotY))) * 0.3;
+          if (score < bestScore) {
+            bestScore = score;
+            best = { x: tx, z: tz };
+          }
         }
+        if (best) return best;
       }
-      if (best) return best;
     }
     return null;
   }
@@ -636,6 +716,7 @@ export function createRaftSystem(ctx) {
     state.z = pt.z;
     const py = getHeightAt(pt.x, pt.z);
     playerMesh.position.set(pt.x, py, pt.z);
+    playerMesh.rotation.set(0, state.rotY, 0);
     syncHudBar();
     showToast('Ты пристал к берегу и сошёл с плота');
     return true;
@@ -821,6 +902,8 @@ export function createRaftSystem(ctx) {
     openActionMenu(raft.name, sub, actions);
   }
 
+  let rowVisualBlend = 0;
+
   // === ДВИЖЕНИЕ ПЛОТА И ПОКАЧИВАНИЕ НА ВОЛНАХ ===
   function update(dt, now, move = null) {
     syncHudBar();
@@ -840,26 +923,33 @@ export function createRaftSystem(ctx) {
         const speed = sprintingOnRaft ? 5.6 : 3.6;
         rowIntensity = sprintingOnRaft ? 1.15 : THREE.MathUtils.clamp(mag, 0.45, 1.0);
         const step = speed * dt;
-        const nx = r.x + move.moveX * step;
-        const nz = r.z + move.moveZ * step;
+        const rawNx = r.x + move.moveX * step;
+        const rawNz = r.z + move.moveZ * step;
 
-        const hitBoundary = Math.abs(nx) > EDGE_LIMIT || Math.abs(nz) > EDGE_LIMIT;
+        const cx = clampStepAxis(r.x, rawNx);
+        const cz = clampStepAxis(r.z, rawNz);
+        const nx = cx.val;
+        const nz = cz.val;
+        const blockedByEdge = cx.blocked || cz.blocked;
+
+        const prevX = r.x;
+        const prevZ = r.z;
         let moved = false;
         if (isWaterPoint(nx, nz, 0.03)) {
           r.x = nx;
           r.z = nz;
-          moved = true;
-        } else if (isWaterPoint(nx, r.z, 0.03)) {
+          moved = Math.hypot(r.x - prevX, r.z - prevZ) > 1e-4;
+        } else if (Math.abs(nx - prevX) > 1e-4 && isWaterPoint(nx, r.z, 0.03)) {
           r.x = nx;
           moved = true;
-        } else if (isWaterPoint(r.x, nz, 0.03)) {
+        } else if (Math.abs(nz - prevZ) > 1e-4 && isWaterPoint(r.x, nz, 0.03)) {
           r.z = nz;
           moved = true;
         }
 
-        if (hitBoundary && !moved && edgeWarnCd <= 0) {
+        if (blockedByEdge && edgeWarnCd <= 0) {
           edgeWarnCd = 5.0;
-          showToast('Дальше сильное течение и непроходимые заросли — поверни назад');
+          showToast('Дальше сильное течение — поверни обратно к центру');
         }
 
         const targetAng = Math.atan2(move.moveX, move.moveZ);
@@ -867,7 +957,7 @@ export function createRaftSystem(ctx) {
         const diff = ((((targetAng - r.rotY + Math.PI) % twoPi) + twoPi) % twoPi) - Math.PI;
         r.rotY += THREE.MathUtils.clamp(diff, -dt * 4.5, dt * 4.5);
 
-        const rowRate = (sprintingOnRaft ? 8.2 : 5.4) * (0.7 + 0.3 * Math.min(1, mag));
+        const rowRate = (sprintingOnRaft ? 7.6 : 5.0) * (0.7 + 0.3 * Math.min(1, mag));
         rowPhase += dt * rowRate;
 
         if (moved) {
@@ -882,15 +972,15 @@ export function createRaftSystem(ctx) {
             spawnWakePair(r, sprintingOnRaft ? 1.25 : 0.9);
           }
 
-          // Мягкие капли брызг ровно в момент входа весла в воду на правом борту
+          // Мягкие капли брызг ровно в момент погружения лопасти весла справа от борта
           const curSin = Math.sin(rowPhase);
           if (prevRowSin <= 0.15 && curSin > 0.15) {
             const fwdX = Math.sin(r.rotY);
             const fwdZ = Math.cos(r.rotY);
             const rightX = -fwdZ;
             const rightZ = fwdX;
-            const oarX = r.x + rightX * 0.82 + fwdX * 0.25;
-            const oarZ = r.z + rightZ * 0.82 + fwdZ * 0.25;
+            const oarX = r.x + rightX * 0.96 + fwdX * 0.32;
+            const oarZ = r.z + rightZ * 0.96 + fwdZ * 0.32;
             spawnPaddleSpray(oarX, oarZ, r, sprintingOnRaft ? 10 : 7);
           }
           prevRowSin = curSin;
@@ -900,14 +990,20 @@ export function createRaftSystem(ctx) {
         prevRowSin = Math.sin(rowPhase);
       }
 
+      rowVisualBlend += ((isRowing ? 1 : 0) - rowVisualBlend) * Math.min(1, dt * 7);
+
       const bob = Math.sin(t * 2.1 + r.bobSeed) * 0.04;
       const roll = Math.sin(t * 1.6 + r.bobSeed) * 0.035;
       const pitch = Math.cos(t * 1.4 + r.bobSeed) * 0.025;
+      // Очень мягкое, безопасное покачивание самого персонажа (±3–4°) без перегиба костей
+      const rowTiltX = Math.sin(rowPhase) * 0.048 * rowVisualBlend;
+      const rowYaw = Math.cos(rowPhase) * 0.055 * rowVisualBlend;
+
       state.x = r.x;
       state.z = r.z;
       state.rotY = r.rotY;
       playerMesh.position.set(r.x, WATER_LEVEL + 0.18 + bob, r.z);
-      playerMesh.rotation.set(pitch * 0.45, r.rotY, roll * 0.55);
+      playerMesh.rotation.set(pitch * 0.4 + rowTiltX, r.rotY + rowYaw, roll * 0.45);
 
       motionState.sailing = true;
       motionState.rowing = isRowing;
@@ -923,10 +1019,11 @@ export function createRaftSystem(ctx) {
         ud.legL.rotation.x *= 0.8;
         ud.legR.rotation.x *= 0.8;
         if (ud.armR && !state.fishing) {
-          ud.armR.rotation.x = isRowing ? -0.45 + Math.sin(rowPhase) * 0.45 : ud.armR.rotation.x * 0.85;
+          ud.armR.rotation.x = isRowing ? -0.35 + Math.sin(rowPhase) * 0.28 : ud.armR.rotation.x * 0.85;
         }
       }
     } else {
+      rowVisualBlend += (0 - rowVisualBlend) * Math.min(1, dt * 8);
       motionState.sailing = false;
       motionState.rowing = false;
       motionState.rowIntensity = 0;
@@ -935,7 +1032,7 @@ export function createRaftSystem(ctx) {
       motionState.fishing = !!state.fishing;
     }
 
-    // Покачивание всех плотов на волнах и скрытие лежащего весла, когда персонаж держит его в руках
+    // Покачивание плотов на волнах и плавный цикл гребка активного весла в воде
     for (let i = 0; i < rafts.length; i++) {
       const r = rafts[i];
       const bob = Math.sin(t * 2.1 + r.bobSeed) * 0.04;
@@ -945,12 +1042,24 @@ export function createRaftSystem(ctx) {
       r.mesh.rotation.x = Math.cos(t * 1.4 + r.bobSeed) * 0.025;
 
       const paddle = r.mesh.userData.paddle;
+      const oarPivot = r.mesh.userData.oarPivot;
+      const playerOnRaftWithOar = r === activeRaft && !state.fishing;
+
       if (paddle) {
-        const playerHoldingPaddle = r === activeRaft && !state.fishing;
-        paddle.visible = !playerHoldingPaddle;
-        if (!playerHoldingPaddle) {
-          paddle.rotation.x *= 0.85;
-          paddle.rotation.z *= 0.85;
+        paddle.visible = !playerOnRaftWithOar;
+      }
+      if (oarPivot) {
+        oarPivot.visible = playerOnRaftWithOar;
+        if (playerOnRaftWithOar) {
+          // Эллиптический цикл гребка:
+          // cos(phase) > 0: лопасть впереди (+Z) → опускается в воду → протяжка назад (-Z) → подъём и возврат вперёд
+          const s = Math.sin(rowPhase);
+          const c = Math.cos(rowPhase);
+          const sweepX = -c * 0.42 * rowVisualBlend;
+          const dipY = -s * 0.14 * rowVisualBlend + (1 - rowVisualBlend) * 0.08;
+          const outwardZ = -0.52 - s * 0.07 * rowVisualBlend;
+          oarPivot.position.set(-0.34, 1.04 + dipY, 0.28 + c * 0.08 * rowVisualBlend);
+          oarPivot.rotation.set(sweepX, 0, outwardZ);
         }
       }
     }
@@ -980,7 +1089,8 @@ export function createRaftSystem(ctx) {
     if (!payload) return;
     const list = Array.isArray(payload) ? payload : payload.list || [];
     for (const item of list) {
-      createRaft(item.x, item.z, item.rotY || 0, item);
+      const safe = rescueWaterPoint(item.x, item.z);
+      createRaft(safe.x, safe.z, item.rotY || 0, item);
     }
     const idx = !Array.isArray(payload) ? payload.activeIndex : -1;
     if (idx >= 0 && rafts[idx]) {
@@ -989,7 +1099,7 @@ export function createRaftSystem(ctx) {
       state.z = activeRaft.z;
       state.rotY = activeRaft.rotY;
       playerMesh.position.set(activeRaft.x, WATER_LEVEL + 0.18, activeRaft.z);
-      playerMesh.rotation.y = activeRaft.rotY;
+      playerMesh.rotation.set(0, activeRaft.rotY, 0);
     }
     syncHudBar();
   }

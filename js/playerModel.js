@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/GLTFLoader.js';
-import { createToolMesh, createResourceMesh, createRaftPaddleMesh } from './models.js';
+import { createToolMesh, createResourceMesh } from './models.js';
 
 export const PLAYER_MODEL_CONFIG = {
   url: './assets/survivor.glb',
@@ -305,16 +305,6 @@ export function createPlayerModel({
     raftBones.forearmR = gltfScene.getObjectByName('Forearm_R') || null;
     raftBones.upperArmL = gltfScene.getObjectByName('UpperArm_L') || null;
     raftBones.forearmL = gltfScene.getObjectByName('Forearm_L') || null;
-
-    // Создаём активное весло в Weapon_Socket (показывается только во время плавания на плоту)
-    if (weaponSocketR) {
-      raftPaddleObj = createRaftPaddleMesh();
-      raftPaddleObj.position.set(0.02, -0.02, -0.02);
-      raftPaddleObj.rotation.set(1.12, 0.12, -0.22);
-      raftPaddleObj.visible = false;
-      applyShadowsToSubtree(raftPaddleObj, shadowsEnabled);
-      weaponSocketR.add(raftPaddleObj);
-    }
   }
 
   function fadeOutOtherActions(keepA, keepB, duration) {
@@ -509,95 +499,10 @@ export function createPlayerModel({
   }
 
   function applyRaftPoseOverlay(dt, raftState) {
+    // На плоту сохраняем чистый вертикальный Idle из AnimationMixer без перезаписывания локальных углов костей.
+    // Скрываем предмет в правой руке, пока персонаж активно гребёт (если не рыбачит).
     const active = !!(raftState && raftState.sailing && !raftState.fishing);
-    const rowing = active && !!raftState.rowing;
-
     setRaftPaddleActive(active);
-
-    const blendStep = Math.min(1, dt * 7.5);
-    raftBlend += ((active ? 1 : 0) - raftBlend) * blendStep;
-    raftRowBlend += ((rowing ? 1 : 0) - raftRowBlend) * blendStep;
-
-    if (raftBlend < 0.002) {
-      raftBlend = 0;
-      raftRowBlend = 0;
-      return;
-    }
-
-    const { spine, chest, upperArmR, forearmR, upperArmL, forearmL } = raftBones;
-    const roll = raftState ? raftState.roll || 0 : 0;
-    const pitch = raftState ? raftState.pitch || 0 : 0;
-    const phase = raftState ? raftState.rowPhase || 0 : 0;
-    const intensity = raftState && raftState.rowIntensity !== undefined ? raftState.rowIntensity : 1;
-
-    const idleW = raftBlend * (1 - raftRowBlend);
-    const rowW = raftBlend * raftRowBlend;
-    const amp = 0.72 + 0.28 * THREE.MathUtils.clamp(intensity, 0.3, 1.2);
-    const s = Math.sin(phase);
-    const c = Math.cos(phase);
-
-    // 1. Покой на плоту: мягкая балансировка корпуса и рук в противофазе качке волн
-    if (idleW > 0.001) {
-      if (spine) {
-        spine.rotation.z -= roll * 0.75 * idleW;
-        spine.rotation.x -= pitch * 0.5 * idleW;
-      }
-      if (chest) {
-        chest.rotation.z -= roll * 0.65 * idleW;
-        chest.rotation.x -= pitch * 0.55 * idleW;
-        chest.rotation.y -= 0.06 * idleW;
-      }
-      if (upperArmR) {
-        upperArmR.rotation.x -= (0.34 - pitch * 0.5) * idleW;
-        upperArmR.rotation.z -= (0.14 + roll * 0.6) * idleW;
-      }
-      if (forearmR) {
-        forearmR.rotation.x += 0.48 * idleW;
-      }
-      if (upperArmL) {
-        upperArmL.rotation.x -= (0.24 + pitch * 0.4) * idleW;
-        upperArmL.rotation.z += (0.12 - roll * 0.9) * idleW;
-      }
-      if (forearmL) {
-        forearmL.rotation.x += 0.34 * idleW;
-      }
-    }
-
-    // 2. Движение на плоту: ритмичная гребля веслом двумя руками с работой торса
-    if (rowW > 0.001) {
-      if (spine) {
-        spine.rotation.x += (0.08 + s * 0.10 * amp) * rowW;
-        spine.rotation.z -= roll * 0.45 * rowW;
-      }
-      if (chest) {
-        chest.rotation.x += (0.08 + s * 0.12 * amp) * rowW;
-        chest.rotation.y += (-0.12 + c * 0.18 * amp) * rowW;
-        chest.rotation.z -= roll * 0.35 * rowW;
-      }
-      if (upperArmR) {
-        upperArmR.rotation.x += (-0.50 - s * 0.42 * amp) * rowW;
-        upperArmR.rotation.z += (-0.22 - c * 0.16 * amp) * rowW;
-      }
-      if (forearmR) {
-        forearmR.rotation.x += (0.60 + c * 0.28 * amp) * rowW;
-      }
-      if (upperArmL) {
-        upperArmL.rotation.x += (-0.66 - s * 0.28 * amp) * rowW;
-        upperArmL.rotation.z += (-0.26 + c * 0.10 * amp) * rowW;
-      }
-      if (forearmL) {
-        forearmL.rotation.x += (0.82 - s * 0.20 * amp) * rowW;
-      }
-    }
-
-    // Лёгкий дополнительный доворот весла в кисти в фазе гребка
-    if (raftPaddleObj) {
-      raftPaddleObj.rotation.set(
-        1.12 + (c * 0.22 * amp) * rowW,
-        0.12 + (s * 0.18 * amp) * rowW,
-        -0.22 - (s * 0.14 * amp) * rowW
-      );
-    }
   }
 
   function update(dt, { moving = false, sprinting = false, speedRatio = 1, raftState = null } = {}) {

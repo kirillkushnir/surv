@@ -547,6 +547,17 @@ export function createChunkManager({
     }
   }
 
+  // Минимальная высота рельефа под пятном объекта (центр + 4 точки вокруг) — исключает зазоры на склонах
+  function getGroundBaseY(x, z, r = 0.45) {
+    return Math.min(
+      getHeightAt(x, z),
+      getHeightAt(x + r, z),
+      getHeightAt(x - r, z),
+      getHeightAt(x, z + r),
+      getHeightAt(x, z - r)
+    );
+  }
+
   function attachEnvToItem(item, chunk) {
     if (!envModels || !item || item.envHandle) return false;
 
@@ -555,10 +566,12 @@ export function createChunkManager({
       const variantKey = envModels.pickVariantKey('tree', TREE_VARIANT_PREFS[item.treeType], seed);
       if (!variantKey) return false;
 
-      const y = getHeightAt(item.x, item.z);
+      const tScale = item.scale || 1;
+      const y = getGroundBaseY(item.x, item.z, 0.48 * tScale);
+      if (item.mesh) item.mesh.position.y = y;
       dummyObj.position.set(item.x, y, item.z);
       dummyObj.rotation.set(0, item.rotY || 0, 0);
-      dummyObj.scale.setScalar(item.scale || 1);
+      dummyObj.scale.setScalar(tScale);
       dummyObj.updateMatrix();
 
       const handle = envModels.addInstance(variantKey, dummyObj.matrix);
@@ -584,9 +597,10 @@ export function createChunkManager({
       const variantKey = envModels.pickVariantKey('bush', BUSH_VARIANT_PREFS[item.bushType], seed);
       if (!variantKey) return false;
 
-      const y = getHeightAt(item.x, item.z);
       const bScale = item.bushScale || 1.0;
+      const y = getGroundBaseY(item.x, item.z, 0.45 * bScale);
       const bRotY = item.rotY || 0;
+      if (item.mesh) item.mesh.position.y = y;
       dummyObj.position.set(item.x, y, item.z);
       dummyObj.rotation.set(0, bRotY, 0);
       dummyObj.scale.setScalar(bScale);
@@ -600,7 +614,7 @@ export function createChunkManager({
 
       // Размещаем 9 компактных гроздей мелких ягод (r≈0.025м) строго на внешней поверхности кроны Bush1/Bush2.glb
       const bm = envModels.getBushMetrics ? envModels.getBushMetrics(variantKey) : null;
-      const minY = bm ? bm.minY : -0.05;
+      const minY = bm ? bm.minY : -0.15;
       const height = bm ? bm.height : 1.25;
       const rxBase = bm ? bm.rx : 0.68;
       const rzBase = bm ? bm.rz : 0.68;
@@ -683,10 +697,11 @@ export function createChunkManager({
       const variantKey = envModels.pickVariantKey('rock', ROCK_VARIANT_PREFS[item.rockType], seed);
       if (!variantKey) return false;
 
-      const y = getHeightAt(item.x, item.z);
       const sz = item.rockSize || 0.45;
       // Нормированный камень (~1.35 м) * (0.62..1.55) => ~0.84..2.09 м
       const rScale = 0.62 + Math.max(0, sz - 0.34) * 3.1;
+      const y = getGroundBaseY(item.x, item.z, 0.55 * rScale);
+      if (item.mesh) item.mesh.position.y = y;
       dummyObj.position.set(item.x, y, item.z);
       dummyObj.rotation.set(0, item.rotY || 0, 0);
       dummyObj.scale.set(rScale * 1.05, rScale * 0.92, rScale);
@@ -724,7 +739,8 @@ export function createChunkManager({
       if (entry.applied) continue;
 
       if (entry.type === 'fallen_log' && envModels.hasVariant('Trunk')) {
-        dummyObj.position.set(entry.x, entry.y, entry.z);
+        const logY = getGroundBaseY(entry.x, entry.z, 0.9);
+        dummyObj.position.set(entry.x, logY, entry.z);
         // Trunk.glb вытянут вдоль локальной оси Z, а коллайдеры fallen_log идут вдоль локальной X
         dummyObj.rotation.set(0, (entry.rotY || 0) + Math.PI / 2, 0);
         dummyObj.scale.set(1.25, 1.25, 1.9);
@@ -741,7 +757,7 @@ export function createChunkManager({
             const sin = Math.sin(entry.rotY || 0);
             const sx = entry.x + -3.7 * cos;
             const sz = entry.z - -3.7 * sin;
-            dummyObj.position.set(sx, getHeightAt(sx, sz), sz);
+            dummyObj.position.set(sx, getGroundBaseY(sx, sz, 0.55), sz);
             dummyObj.rotation.set(0, entry.rotY || 0, 0);
             dummyObj.scale.setScalar(0.75);
             dummyObj.updateMatrix();
@@ -754,7 +770,8 @@ export function createChunkManager({
           entry.applied = true;
         }
       } else if (entry.type === 'old_camp' && envModels.hasVariant('Campfire')) {
-        dummyObj.position.set(entry.x, entry.y, entry.z);
+        const campY = getGroundBaseY(entry.x, entry.z, 0.5);
+        dummyObj.position.set(entry.x, campY, entry.z);
         dummyObj.rotation.set(0, entry.rotY || 0, 0);
         dummyObj.scale.setScalar(1.0);
         dummyObj.updateMatrix();
@@ -775,7 +792,8 @@ export function createChunkManager({
       const vKey = dw.kind === 'trunk' ? 'Trunk' : 'Snag';
       if (!envModels.hasVariant(vKey)) continue;
 
-      dummyObj.position.set(dw.x, dw.y, dw.z);
+      const dwY = getGroundBaseY(dw.x, dw.z, (dw.kind === 'trunk' ? 0.75 : 0.6) * (dw.scale || 1));
+      dummyObj.position.set(dw.x, dwY, dw.z);
       dummyObj.rotation.set(0, dw.rotY, 0);
       dummyObj.scale.setScalar(dw.scale);
       dummyObj.updateMatrix();
