@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import {
   WATER_LEVEL,
+  ANIMAL_HALF_LIMIT,
+  clampToAnimalBounds,
+  steerAwayFromWorldEdge,
   getHeightAt,
   getPondFactor,
   getNearestPondCenter,
@@ -646,7 +649,7 @@ export function createFaunaSystem(ctx) {
   }
 
   function isValidSpawnSpot(x, z, avoidFire = false, minAnimalGap = 7.5, minOriginDist = 16) {
-    const limit = world.WORLD_SIZE / 2 - 14;
+    const limit = ANIMAL_HALF_LIMIT - 4;
     if (Math.abs(x) > limit || Math.abs(z) > limit) return false;
     if (Math.hypot(x, z) < minOriginDist) return false;
     if (getPondFactor(x, z) < 10.4) return false;
@@ -1238,6 +1241,22 @@ export function createFaunaSystem(ctx) {
     openActionMenu(a.name, sub, actions);
   }
 
+  function probeArrowHit(ax, ay, az) {
+    for (let i = 0; i < animals.length; i++) {
+      const a = animals[i];
+      if (a.hp <= 0) continue;
+      const spec = getAnimalStats(a);
+      const scale = a.isAlpha ? 1.2 : 1.0;
+      const groundY = getHeightAt(a.x, a.z);
+      const horiz = Math.hypot(ax - a.x, az - a.z);
+      const vert = Math.abs(ay - (groundY + spec.hitHeight * 0.6 * scale));
+      if (horiz < spec.hitRadius * scale + 0.35 && vert < spec.hitHeight * 0.85 * scale + 0.35) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function checkArrowHit(ax, ay, az, { damage = 32, isPoisoned = false } = {}) {
     for (const a of animals) {
       const spec = getAnimalStats(a);
@@ -1258,8 +1277,23 @@ export function createFaunaSystem(ctx) {
     return false;
   }
 
+  function clampAllToBounds() {
+    const safeLimit = ANIMAL_HALF_LIMIT - 4;
+    for (let i = 0; i < animals.length; i++) {
+      const a = animals[i];
+      if (Math.abs(a.x) > ANIMAL_HALF_LIMIT || Math.abs(a.z) > ANIMAL_HALF_LIMIT) {
+        a.x = THREE.MathUtils.clamp(a.x, -safeLimit, safeLimit);
+        a.z = THREE.MathUtils.clamp(a.z, -safeLimit, safeLimit);
+        a.homeX = THREE.MathUtils.clamp(a.homeX, -safeLimit, safeLimit);
+        a.homeZ = THREE.MathUtils.clamp(a.homeZ, -safeLimit, safeLimit);
+        const y = getHeightAt(a.x, a.z);
+        if (a.mesh) a.mesh.position.set(a.x, y, a.z);
+      }
+    }
+  }
+
   function moveAnimal(a, angle, speed, dt) {
-    const limit = world.WORLD_SIZE / 2 - 8;
+    const limit = ANIMAL_HALF_LIMIT;
     const nx = THREE.MathUtils.clamp(a.x + Math.sin(angle) * speed * dt, -limit, limit);
     const nz = THREE.MathUtils.clamp(a.z + Math.cos(angle) * speed * dt, -limit, limit);
 
@@ -1704,7 +1738,13 @@ export function createFaunaSystem(ctx) {
         }
       }
 
+      // Никогда не убегать сквозь границу мира: ближе 16 м к барьеру разворачиваемся вдоль границы или внутрь карты
       if (speed > 0.05) {
+        const steered = steerAwayFromWorldEdge(a.x, a.z, targetAngle, 16);
+        if (steered !== targetAngle) {
+          targetAngle = steered;
+          a.wanderAngle = steered;
+        }
         const moved = moveAnimal(a, targetAngle, speed, dt);
         if (!moved) {
           if (!moveAnimal(a, targetAngle + 0.9, speed * 0.8, dt)) {
@@ -1732,6 +1772,11 @@ export function createFaunaSystem(ctx) {
           }
         }
       }
+
+      // Жёсткий кламп всех живых животных строго внутри доступной зоны (PLAYABLE_HALF_LIMIT - 9 м)
+      const clampedPos = clampToAnimalBounds(a.x, a.z);
+      a.x = clampedPos.x;
+      a.z = clampedPos.z;
 
       const turnSpeed = speed > spec.walkSpeed + 0.8 ? 9.0 : 5.2;
       a.rotY = turnAngle(a.rotY, targetAngle, dt * turnSpeed);
@@ -1828,6 +1873,8 @@ export function createFaunaSystem(ctx) {
     animals,
     interactWithAnimal,
     checkArrowHit,
+    probeArrowHit,
+    clampAllToBounds,
     update,
     captureAnimal,
     trapBigAnimal,

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getItemPbrMaps } from './textures.js';
+import { createFlameEffect } from './fireEffect.js';
 
 const PBR = getItemPbrMaps();
 
@@ -61,59 +62,147 @@ const MATS = {
 };
 
 let cachedOrganicMeatMat = null;
+let cachedSteakGeo = null;
+
+/**
+ * Узнаваемый приплюснутый асимметричный кусок мяса на кости (стейк/окорок) с плоской UV-развёрткой
+ * (никаких спиральных колец и сферического «закручивания» на полюсе).
+ */
+export function createOrganicSteakGeometry() {
+  if (cachedSteakGeo) return cachedSteakGeo;
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.115, -0.025);
+  shape.bezierCurveTo(-0.132, 0.042, -0.072, 0.088, 0.005, 0.078);
+  shape.bezierCurveTo(0.068, 0.070, 0.128, 0.052, 0.132, 0.004);
+  shape.bezierCurveTo(0.136, -0.044, 0.085, -0.084, 0.012, -0.076);
+  shape.bezierCurveTo(-0.045, -0.070, -0.098, -0.080, -0.115, -0.025);
+
+  const g = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.028,
+    bevelEnabled: true,
+    bevelThickness: 0.011,
+    bevelSize: 0.011,
+    bevelSegments: 2,
+    curveSegments: 10,
+  });
+  // Укладываем стейк плашмя по горизонтали (верхняя грань смотрит в +Y)
+  g.rotateX(-Math.PI / 2);
+  g.computeBoundingBox();
+  const bb = g.boundingBox;
+  const minX = bb.min.x;
+  const spanX = Math.max(0.001, bb.max.x - bb.min.x);
+  const minZ = bb.min.z;
+  const spanZ = Math.max(0.001, bb.max.z - bb.min.z);
+  const midY = (bb.min.y + bb.max.y) * 0.5;
+  g.translate(0, -midY, 0);
+
+  // Ровные плоские UV сверху-вниз [0..1] под текстуру стейка (красная мякоть + жировая кайма + белая косточка)
+  const pos = g.attributes.position;
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i++) {
+    uvs[i * 2] = (pos.getX(i) - minX) / spanX;
+    uvs[i * 2 + 1] = (pos.getZ(i) - minZ) / spanZ;
+  }
+  g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  g.computeVertexNormals();
+  cachedSteakGeo = g;
+  return cachedSteakGeo;
+}
+
 export function getOrganicMeatMaterial() {
   if (cachedOrganicMeatMat) return cachedOrganicMeatMat;
   if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
-    const s = 128;
+    const s = 256;
     const c = document.createElement('canvas');
     c.width = s;
     c.height = s;
     const ctx = c.getContext('2d');
     if (ctx) {
-      const grad = ctx.createRadialGradient(s * 0.48, s * 0.48, 6, s * 0.5, s * 0.5, s * 0.52);
-      grad.addColorStop(0.0, '#7c2520');
-      grad.addColorStop(0.55, '#681e1a');
-      grad.addColorStop(1.0, '#4d1815');
-      ctx.fillStyle = grad;
+      // Светлая тонкая кайма жира по самому внешнему краю стейка
+      ctx.fillStyle = '#efe5d4';
       ctx.fillRect(0, 0, s, s);
 
-      // Органические волокна и белые жировые прожилки
-      ctx.strokeStyle = 'rgba(232, 214, 198, 0.55)';
-      ctx.lineWidth = 2.2;
-      for (let i = 0; i < 9; i++) {
+      // Насыщенно-красная свежая мякоть внутри жировой каймы
+      const drawSteakSilhouette = (inset) => {
+        const w = s - inset * 2;
+        const h = s - inset * 2;
         ctx.beginPath();
-        const y0 = 14 + i * 12;
-        ctx.moveTo(8, y0);
-        ctx.bezierCurveTo(s * 0.35, y0 - 8 + (i % 3) * 6, s * 0.65, y0 + 10 - (i % 2) * 8, s - 8, y0 + 2);
+        ctx.moveTo(inset + w * 0.07, inset + h * 0.55);
+        ctx.bezierCurveTo(inset + w * 0.02, inset + h * 0.18, inset + w * 0.30, inset + h * 0.04, inset + w * 0.54, inset + h * 0.08);
+        ctx.bezierCurveTo(inset + w * 0.80, inset + h * 0.12, inset + w * 0.97, inset + h * 0.25, inset + w * 0.96, inset + h * 0.52);
+        ctx.bezierCurveTo(inset + w * 0.95, inset + h * 0.78, inset + w * 0.76, inset + h * 0.95, inset + w * 0.50, inset + h * 0.92);
+        ctx.bezierCurveTo(inset + w * 0.26, inset + h * 0.89, inset + w * 0.11, inset + h * 0.88, inset + w * 0.07, inset + h * 0.55);
+        ctx.closePath();
+      };
+
+      const fleshGrad = ctx.createLinearGradient(0, 0, s, s);
+      fleshGrad.addColorStop(0.0, '#a82924');
+      fleshGrad.addColorStop(0.5, '#8f1e1b');
+      fleshGrad.addColorStop(1.0, '#741715');
+      drawSteakSilhouette(16);
+      ctx.fillStyle = fleshGrad;
+      ctx.fill();
+
+      // Обрезаем мраморные прожилки строго по границе мякоти
+      ctx.save();
+      drawSteakSilhouette(18);
+      ctx.clip();
+
+      // Тонкая диагональная мышечная текстура
+      ctx.strokeStyle = 'rgba(110, 18, 16, 0.34)';
+      ctx.lineWidth = 2.6;
+      for (let i = -4; i < 16; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * 22, 0);
+        ctx.quadraticCurveTo(i * 22 + 30, s * 0.5, i * 22 + 12, s);
         ctx.stroke();
       }
-      // Тёмно-красные мышечные полосы
-      ctx.strokeStyle = 'rgba(60, 12, 10, 0.36)';
-      ctx.lineWidth = 3.0;
-      for (let i = 0; i < 7; i++) {
+
+      // Нежные мраморные прожилки жира (асимметричные, естественные)
+      ctx.strokeStyle = 'rgba(244, 232, 214, 0.62)';
+      ctx.lineWidth = 2.4;
+      const veins = [
+        [[26, 98], [92, 76], [156, 114], [228, 92]],
+        [[42, 162], [108, 146], [162, 178], [218, 152]],
+        [[78, 36], [118, 86], [132, 140], [116, 212]],
+        [[148, 42], [170, 96], [198, 134], [224, 188]],
+        [[46, 62], [86, 118], [62, 182], [88, 218]],
+      ];
+      for (const v of veins) {
         ctx.beginPath();
-        const y0 = 18 + i * 15;
-        ctx.moveTo(10, y0);
-        ctx.quadraticCurveTo(s * 0.5, y0 + 8, s - 10, y0 - 4);
+        ctx.moveTo(v[0][0], v[0][1]);
+        ctx.bezierCurveTo(v[1][0], v[1][1], v[2][0], v[2][1], v[3][0], v[3][1]);
         ctx.stroke();
       }
-      // Маленькая белая косточка в срезе
-      ctx.fillStyle = '#e8dfd0';
+
+      // Небольшой светлый прослой жира вокруг косточки
+      ctx.fillStyle = 'rgba(242, 230, 212, 0.72)';
       ctx.beginPath();
-      ctx.ellipse(s * 0.66, s * 0.44, 11, 8, 0.3, 0, Math.PI * 2);
+      ctx.ellipse(s * 0.68, s * 0.46, 28, 22, -0.25, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#8b4a3e';
+
+      // Чёткая белая круглая косточка в разрезе с костным мозгом
+      ctx.fillStyle = '#f4efe2';
       ctx.beginPath();
-      ctx.ellipse(s * 0.66, s * 0.44, 4.5, 3.2, 0.3, 0, Math.PI * 2);
+      ctx.ellipse(s * 0.68, s * 0.46, 21, 16, -0.25, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = '#d4c9b2';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+
+      ctx.fillStyle = '#99473e';
+      ctx.beginPath();
+      ctx.ellipse(s * 0.68, s * 0.46, 9.5, 7, -0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
 
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.needsUpdate = true;
       cachedOrganicMeatMat = new THREE.MeshStandardMaterial({
         map: tex,
-        roughness: 0.65,
-        metalness: 0.0,
+        roughness: 0.55,
+        metalness: 0.02,
       });
       return cachedOrganicMeatMat;
     }
@@ -276,28 +365,31 @@ export function createToolMesh(toolOrType) {
       g.add(top);
     }
   } else if (toolType === 'torch') {
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.72, 5), MATS.wood);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.028, 0.72, 6), MATS.wood);
     shaft.position.y = 0.24;
     g.add(shaft);
-    const head = new THREE.Mesh(new THREE.CylinderGeometry(0.068, 0.052, 0.18, 6), MATS.rag);
-    head.position.y = 0.62;
+    const wrap = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.03, 0.05, 6), MATS.rope);
+    wrap.position.y = 0.54;
+    g.add(wrap);
+    const head = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.04, 0.16, 7), MATS.coal);
+    head.position.y = 0.63;
     g.add(head);
 
     if (tool.lit) {
-      const outer = new THREE.Mesh(new THREE.ConeGeometry(0.095, 0.28, 5), MATS.flameOuter);
-      outer.position.y = 0.82;
-      outer.userData.torchPart = 'outer';
-      g.add(outer);
-
-      const inner = new THREE.Mesh(new THREE.ConeGeometry(0.055, 0.17, 5), MATS.flameInner);
-      inner.position.y = 0.78;
-      inner.userData.torchPart = 'inner';
-      g.add(inner);
-
-      const light = new THREE.PointLight(0xff9238, 3.4, 14, 1.5);
-      light.position.y = 0.9;
-      light.userData.torchPart = 'light';
-      g.add(light);
+      const flameFx = createFlameEffect({
+        scale: 0.30,
+        intensity: 3.4,
+        withSmoke: false,
+        withEmbers: false,
+        withSparks: true,
+        withLight: true,
+        lightDistance: 14,
+        lightDecay: 1.5,
+        lightY: 0.6,
+      });
+      flameFx.group.position.y = 0.70;
+      flameFx.group.userData.torchFlameFx = flameFx;
+      g.add(flameFx.group);
     }
   } else {
     // Фильтр для воды
@@ -471,8 +563,7 @@ export function createResourceMesh(name) {
         : name === 'Вяленое мясо' || name === 'Копчёное мясо'
           ? MATS.meatDried
           : getOrganicMeatMaterial();
-    const chunk = new THREE.Mesh(new THREE.SphereGeometry(0.105, 10, 7), mat);
-    chunk.scale.set(1.28, 0.44, 0.88);
+    const chunk = new THREE.Mesh(createOrganicSteakGeometry(), mat);
     g.add(chunk);
   } else if (name === 'Змеиный яд') {
     const sac = new THREE.Mesh(new THREE.SphereGeometry(0.085, 7, 6), MATS.venom);

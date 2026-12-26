@@ -43,7 +43,7 @@ import { createSurvivalSystem, HEAL_ITEMS } from './survival.js';
 import { createCampSystem } from './camp.js';
 import { createTrackingSystem } from './tracking.js';
 import { createRaftSystem } from './raft.js';
-import { createBowAimSystem } from './bowAim.js';
+import { createBowAimSystem, ARROW_GRAVITY, computeArrowVelocity } from './bowAim.js';
 
 // === 1. СЦЕНА, РЕНДЕР И КАМЕРА ===
 const canvas = document.getElementById('game-canvas');
@@ -107,21 +107,21 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
 });
 
-const hemiLight = new THREE.HemisphereLight(0xdce8e0, 0x3b4735, 0.7);
+const hemiLight = new THREE.HemisphereLight(0x88b8e8, 0x283820, 0.42);
 scene.add(hemiLight);
 
-const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.35);
+const sunLight = new THREE.DirectionalLight(0xfff3d8, 2.35);
 sunLight.castShadow = true;
-sunLight.shadow.mapSize.set(1024, 1024);
+sunLight.shadow.mapSize.set(1536, 1536);
 sunLight.shadow.camera.near = 2;
-sunLight.shadow.camera.far = 70;
-const sCam = 24;
+sunLight.shadow.camera.far = 165;
+const sCam = 40;
 sunLight.shadow.camera.left = -sCam;
 sunLight.shadow.camera.right = sCam;
 sunLight.shadow.camera.top = sCam;
 sunLight.shadow.camera.bottom = -sCam;
-sunLight.shadow.bias = -0.0008;
-sunLight.shadow.normalBias = 0.03;
+sunLight.shadow.bias = -0.00045;
+sunLight.shadow.normalBias = 0.032;
 scene.add(sunLight);
 scene.add(sunLight.target);
 
@@ -477,28 +477,28 @@ function launchArrow(bow, mode = 'auto', aimTarget = null, rayOptions = null) {
   }
 
   let vx, vy, vz, dmg;
-  if (rayOptions && rayOptions.origin && rayOptions.dir) {
+  if (rayOptions && rayOptions.origin && (rayOptions.velocity || rayOptions.dir)) {
     const power = THREE.MathUtils.clamp(rayOptions.power ?? 1, 0.15, 1);
-    const qualMult = 1 + (bow.quality - 100) * 0.0025;
-    const speed = (13.5 + power * 21.5) * qualMult;
-    const d = rayOptions.dir;
-    state.rotY = Math.atan2(d.x, d.z);
+    const vel = rayOptions.velocity
+      ? rayOptions.velocity
+      : computeArrowVelocity(rayOptions.dir, power, bow.quality, new THREE.Vector3());
+    state.rotY = Math.atan2(vel.x, vel.z);
     arrow.position.copy(rayOptions.origin);
     arrow.rotation.y = state.rotY;
     scene.add(arrow);
-    vx = d.x * speed;
-    vy = d.y * speed;
-    vz = d.z * speed;
-    const baseDmg = 30 + (bow.quality - 100) * 0.14;
-    dmg = Math.round(baseDmg * (0.45 + power * 0.75));
+    vx = vel.x;
+    vy = vel.y;
+    vz = vel.z;
+    const baseDmg = 32 + (bow.quality - 100) * 0.15;
+    dmg = Math.round(baseDmg * (0.45 + power * 0.78));
   } else {
     const startX = playerMesh.position.x + Math.sin(state.rotY) * 0.6;
     const startZ = playerMesh.position.z + Math.cos(state.rotY) * 0.6;
     arrow.position.set(startX, playerMesh.position.y + 1.35, startZ);
     arrow.rotation.y = state.rotY;
     scene.add(arrow);
-    const speed = 16 + (bow.quality - 100) * 0.05;
-    vy = climbing.isPerched() ? 0.6 : 2.6;
+    const speed = 26 + (bow.quality - 100) * 0.08;
+    vy = climbing.isPerched() ? 0.6 : 2.8;
     if (aimTarget) {
       const dx = aimTarget.x - startX;
       const dz = aimTarget.z - startZ;
@@ -507,11 +507,11 @@ function launchArrow(bow, mode = 'auto', aimTarget = null, rayOptions = null) {
       const distH = Math.max(1.5, Math.hypot(dx, dz));
       const tFlight = distH / speed;
       const targetY = aimTarget.y ?? world.getHeightAt(aimTarget.x, aimTarget.z) + 0.45;
-      vy = THREE.MathUtils.clamp((targetY - (playerMesh.position.y + 1.35) + 4.9 * tFlight * tFlight) / tFlight, -6, 9);
+      vy = THREE.MathUtils.clamp((targetY - (playerMesh.position.y + 1.35) + 0.5 * ARROW_GRAVITY * tFlight * tFlight) / tFlight, -8, 12);
     }
     vx = Math.sin(state.rotY) * speed;
     vz = Math.cos(state.rotY) * speed;
-    dmg = Math.round(30 + (bow.quality - 100) * 0.14);
+    dmg = Math.round(32 + (bow.quality - 100) * 0.15);
   }
 
   flyingArrows.push({
@@ -530,41 +530,53 @@ function launchArrow(bow, mode = 'auto', aimTarget = null, rayOptions = null) {
 function updateArrows(dt) {
   for (let i = flyingArrows.length - 1; i >= 0; i--) {
     const a = flyingArrows[i];
-    a.life += dt;
-    a.vy -= 9.8 * dt;
-    a.mesh.position.x += a.vx * dt;
-    a.mesh.position.y += a.vy * dt;
-    a.mesh.position.z += a.vz * dt;
-    a.mesh.rotation.x = -Math.atan2(a.vy, Math.hypot(a.vx, a.vz));
+    const subSteps = Math.max(1, Math.min(4, Math.ceil(dt / 0.016)));
+    const stepDt = dt / subSteps;
+    let removed = false;
 
-    const hitSnake = wildlife.checkArrowHit(a.mesh.position.x, a.mesh.position.y, a.mesh.position.z);
-    const hitAnimal =
-      !hitSnake &&
-      fauna.checkArrowHit(a.mesh.position.x, a.mesh.position.y, a.mesh.position.z, {
-        damage: a.damage,
-        isPoisoned: a.isPoisoned,
-      });
+    for (let s = 0; s < subSteps; s++) {
+      a.life += stepDt;
+      a.vy -= ARROW_GRAVITY * stepDt;
+      a.mesh.position.x += a.vx * stepDt;
+      a.mesh.position.y += a.vy * stepDt;
+      a.mesh.position.z += a.vz * stepDt;
 
-    if (hitSnake || hitAnimal) {
-      scene.remove(a.mesh);
-      flyingArrows.splice(i, 1);
-      continue;
+      const hitSnake = wildlife.checkArrowHit(a.mesh.position.x, a.mesh.position.y, a.mesh.position.z);
+      const hitAnimal =
+        !hitSnake &&
+        fauna.checkArrowHit(a.mesh.position.x, a.mesh.position.y, a.mesh.position.z, {
+          damage: a.damage,
+          isPoisoned: a.isPoisoned,
+        });
+
+      if (hitSnake || hitAnimal) {
+        scene.remove(a.mesh);
+        flyingArrows.splice(i, 1);
+        removed = true;
+        break;
+      }
+
+      const groundY = world.getHeightAt(a.mesh.position.x, a.mesh.position.z);
+      if (a.mesh.position.y <= groundY + 0.08 || a.life > 3.5) {
+        const lx = a.mesh.position.x;
+        const lz = a.mesh.position.z;
+        scene.remove(a.mesh);
+        flyingArrows.splice(i, 1);
+        removed = true;
+
+        if (getPondFactor(lx, lz) >= 7.5 && Math.random() < 0.85) {
+          world.createPickup(lx, lz, {
+            itemType: 'resource',
+            itemName: a.isPoisoned ? 'Отравленная стрела' : 'Стрела',
+            qty: 1,
+          });
+        }
+        break;
+      }
     }
 
-    const groundY = world.getHeightAt(a.mesh.position.x, a.mesh.position.z);
-    if (a.mesh.position.y <= groundY + 0.08 || a.life > 3.5) {
-      const lx = a.mesh.position.x;
-      const lz = a.mesh.position.z;
-      scene.remove(a.mesh);
-      flyingArrows.splice(i, 1);
-
-      if (getPondFactor(lx, lz) >= 7.5 && Math.random() < 0.85) {
-        world.createPickup(lx, lz, {
-          itemType: 'resource',
-          itemName: a.isPoisoned ? 'Отравленная стрела' : 'Стрела',
-          qty: 1,
-        });
-      }
+    if (!removed) {
+      a.mesh.rotation.x = -Math.atan2(a.vy, Math.hypot(a.vx, a.vz));
     }
   }
 }
@@ -1172,15 +1184,19 @@ function updateActiveTorches(dt, now) {
   }
 
   if (litTorches.length > 0) {
-    const flicker = 0.88 + Math.sin(now * 0.022) * 0.14;
+    const fuelRatio = Math.max(0.2, (litTorches[0].fuel || 0) / Math.max(1, litTorches[0].maxFuel || 100));
     for (const slot of playerModel.getActiveHandSockets()) {
       slot.traverse((obj) => {
-        if (obj.userData.torchPart === 'outer') obj.scale.set(1, flicker, 1);
-        else if (obj.userData.torchPart === 'inner') obj.scale.set(1, 1.05 - (flicker - 0.88), 1);
-        else if (obj.userData.torchPart === 'light') obj.intensity = 3.2 * flicker;
+        if (obj.userData && obj.userData.torchFlameFx) {
+          obj.userData.torchFlameFx.update(dt, now, {
+            active: true,
+            fuelRatio,
+            lightEnabled: true,
+          });
+        }
       });
     }
-    const pct = Math.round((litTorches[0].fuel / litTorches[0].maxFuel) * 100);
+    const pct = Math.round(fuelRatio * 100);
     btnTorch.textContent = `Потушить (${pct}%)`;
   }
 }
@@ -1582,14 +1598,18 @@ const bowAim = createBowAimSystem({
     cameraYaw = v;
   },
   getBaseFov: getBaseCameraFov,
+  getHeightAt: (x, z) => world.getHeightAt(x, z),
+  probeTarget: (x, y, z) =>
+    (typeof wildlife !== 'undefined' && wildlife.probeArrowHit && wildlife.probeArrowHit(x, y, z)) ||
+    (typeof fauna !== 'undefined' && fauna.probeArrowHit && fauna.probeArrowHit(x, y, z)),
   isBlocked: () =>
     menus.isMainMenu() ||
     menus.isPaused() ||
     sleepSys.isSleeping() ||
     craftMinigame.isActive() ||
     !!state.fishing,
-  onFire: ({ bow, power, origin, dir }) => {
-    launchArrow(bow, 'auto', null, { origin, dir, power });
+  onFire: ({ bow, power, origin, dir, velocity }) => {
+    launchArrow(bow, 'auto', null, { origin, dir, power, velocity });
   },
   showToast,
 });
@@ -1992,6 +2012,7 @@ const navigation = createNavigationSystem({
   state,
   world,
   packStash,
+  raft,
   getCameraYaw: () => cameraYaw,
 });
 
@@ -2007,9 +2028,11 @@ const saveSys = createSaveSystem({
   updateInventoryBadge,
   updateDayNight,
   updateBars,
-  survival, 
+  survival,
   camp,
   raft,
+  fauna,
+  wildlife,
 });
 
 const menus = createMenuSystem({
@@ -3285,6 +3308,12 @@ canvas.addEventListener('pointercancel', endCamDrag);
 // === 9. ИГРОВОЙ ЦИКЛ ===
 let lastTime = performance.now();
 
+const _sunDirVec = new THREE.Vector3();
+const _sunRightVec = new THREE.Vector3();
+const _sunUpVec = new THREE.Vector3();
+const _worldUpVec = new THREE.Vector3(0, 1, 0);
+const _sunAnchorVec = new THREE.Vector3();
+
 function updateDayNight() {
   const hour = (state.timeMinutes / 60) % 24;
   const hh = String(Math.floor(hour)).padStart(2, '0');
@@ -3295,13 +3324,43 @@ function updateDayNight() {
   const sunHeight = Math.sin(sunAngle);
   const daylight = THREE.MathUtils.clamp((sunHeight + 0.25) / 1.1, 0, 1);
 
-const atm = weather.getAtmosphere(hour);
-  sunLight.position.set(
-    state.x + Math.cos(sunAngle) * 26,
-    Math.max(6, Math.abs(sunHeight) * 26 + 3),
-    state.z + 14
-  );
-  sunLight.target.position.set(state.x, 0, state.z);
+  const atm = weather.getAtmosphere(hour);
+  // Вычисляем направление солнца/луны и привязываем центр фрустума теней к сетке текселей вокруг игрока
+  const elevY = Math.max(0.26, Math.abs(sunHeight) * 0.92 + 0.14);
+  _sunDirVec.set(Math.cos(sunAngle) * 0.95, elevY, 0.52).normalize();
+
+  const pY = playerMesh ? playerMesh.position.y : world.getHeightAt(state.x, state.z);
+  _sunAnchorVec.set(state.x, pY, state.z);
+
+  if (sunLight.castShadow && sunLight.shadow && sunLight.shadow.camera) {
+    const cam = sunLight.shadow.camera;
+    const frustumW = Math.max(1, cam.right - cam.left);
+    const mapW = Math.max(256, sunLight.shadow.mapSize.width || 1024);
+    const texelSize = frustumW / mapW;
+
+    _sunRightVec.crossVectors(_worldUpVec, _sunDirVec);
+    if (_sunRightVec.lengthSq() < 1e-5) _sunRightVec.set(1, 0, 0);
+    else _sunRightVec.normalize();
+    _sunUpVec.crossVectors(_sunDirVec, _sunRightVec).normalize();
+
+    const rCoord = _sunAnchorVec.dot(_sunRightVec);
+    const uCoord = _sunAnchorVec.dot(_sunUpVec);
+    const dCoord = _sunAnchorVec.dot(_sunDirVec);
+    const rSnapped = Math.round(rCoord / texelSize) * texelSize;
+    const uSnapped = Math.round(uCoord / texelSize) * texelSize;
+
+    _sunAnchorVec
+      .copy(_sunRightVec)
+      .multiplyScalar(rSnapped)
+      .addScaledVector(_sunUpVec, uSnapped)
+      .addScaledVector(_sunDirVec, dCoord);
+  }
+
+  const sunDist = 68;
+  sunLight.target.position.copy(_sunAnchorVec);
+  sunLight.position.copy(_sunAnchorVec).addScaledVector(_sunDirVec, sunDist);
+  sunLight.target.updateMatrixWorld();
+  sunLight.updateMatrixWorld();
 
   visuals.updateAtmosphere({
     hour,
@@ -3324,7 +3383,7 @@ function updateBars() {
 let lastPlayerEdgeToastAt = 0;
 
 function resolveMove(nx, nz) {
-  const limit = world.WORLD_SIZE / 2 - 22;
+  const limit = world.PLAYABLE_HALF_LIMIT ?? world.WORLD_SIZE / 2 - 24;
   let blocked = false;
   if (Math.abs(nx) > limit) {
     if (Math.abs(nx) >= Math.abs(state.x)) {

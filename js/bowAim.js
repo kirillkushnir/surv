@@ -14,6 +14,71 @@ const AIM_FOV = 46;
 const RELEASE_HOLD = 0.35; // пауза в 1-м лице после выстрела, чтобы видеть полёт стрелы
 const BLEND_SPEED = 4.6; // ~0.22–0.25 с вход/выход
 
+// Единая физика полёта стрелы (используется и в превью-дуге, и в реальном полёте в main.js)
+export const ARROW_GRAVITY = 12.0;
+export const ARROW_ZERO_DIST = 28.0; // пристрелка на 28 м при 100% натяжении -> точно в точку прицела
+const TRAJ_DOT_COUNT = 18;
+const TRAJ_SIM_DT = 0.016;
+const TRAJ_MAX_STEPS = 150; // ~2.4 с полёта
+
+export function computeArrowSpeed(power, bowQuality = 100) {
+  const p = THREE.MathUtils.clamp(power ?? 1, MIN_DRAW_TO_FIRE, 1.0);
+  const qualMult = 1 + ((bowQuality ?? 100) - 100) * 0.0022;
+  return (18.0 + p * 34.0) * qualMult; // при 100% натяжении и качестве 100 -> 52 м/с
+}
+
+export function computeArrowOrigin(playerPos, dir, out = new THREE.Vector3()) {
+  const eyeY = playerPos.y + 1.62;
+  return out.set(
+    playerPos.x + dir.x * 0.45,
+    eyeY + dir.y * 0.45 - 0.04,
+    playerPos.z + dir.z * 0.45
+  );
+}
+
+export function computeArrowVelocity(dir, power, bowQuality = 100, out = new THREE.Vector3()) {
+  const speed = computeArrowSpeed(power, bowQuality);
+  const speedFull = computeArrowSpeed(1.0, bowQuality);
+  const tZero = Math.max(0.1, (ARROW_ZERO_DIST - 0.45) / speedFull);
+  const zeroVy = (0.5 * ARROW_GRAVITY * tZero * tZero + 0.04) / tZero;
+  const zeroAngle = Math.asin(Math.min(0.24, zeroVy / speedFull));
+
+  const horizLen = Math.hypot(dir.x, dir.z);
+  const basePitch = Math.atan2(dir.y, horizLen);
+  const pitched = Math.min(Math.PI * 0.47, basePitch + zeroAngle);
+  const cosP = Math.cos(pitched);
+  const sinP = Math.sin(pitched);
+
+  if (horizLen > 1e-5) {
+    const invH = 1 / horizLen;
+    return out.set(dir.x * invH * cosP * speed, sinP * speed, dir.z * invH * cosP * speed);
+  }
+  return out.set(0, sinP * speed, 0);
+}
+
+let cachedTrajDotTex = null;
+function createTrajDotTexture(size = 64) {
+  if (cachedTrajDotTex) return cachedTrajDotTex;
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const h = size * 0.5;
+  const g = ctx.createRadialGradient(h, h, 1, h, h, h);
+  g.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+  g.addColorStop(0.45, 'rgba(255, 248, 224, 0.85)');
+  g.addColorStop(1.0, 'rgba(255, 240, 200, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cachedTrajDotTex = tex;
+  return tex;
+}
+
 function injectBowAimStyles() {
   if (typeof document === 'undefined' || document.getElementById('wild-bow-aim-styles')) return;
   const st = document.createElement('style');
@@ -79,14 +144,18 @@ function injectBowAimStyles() {
     .bow-reticle.poison.full .bow-bracket {
       border-color: #7cf28a;
     }
+    .bow-reticle.on-target .bow-dot {
+      background: #ff7e52;
+      box-shadow: 0 0 10px rgba(255, 118, 72, 0.95);
+    }
     .bow-draw-hint {
       position: absolute;
       top: 34px;
       left: 50%;
       transform: translateX(-50%);
       font: 600 11px/1 system-ui, -apple-system, sans-serif;
-      color: rgba(246, 242, 228, 0.88);
-      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.9);
+      color: rgba(246, 242, 228, 0.92);
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.92);
       white-space: nowrap;
       letter-spacing: 0.02em;
     }
@@ -236,6 +305,8 @@ export function createBowAimSystem(ctx) {
     getCameraYaw,
     setCameraYaw,
     getBaseFov,
+    getHeightAt = null,
+    probeTarget = null,
     isBlocked,
     onFire,
     showToast,
@@ -250,6 +321,47 @@ export function createBowAimSystem(ctx) {
 
   const fpBow = buildFirstPersonBow();
   if (camera) camera.add(fpBow.root);
+
+  // Превью-траектория (18 мягких затухающих точек + колечко в расчётной точке попадания)
+  const trajPosArr = new Float32Array(TRAJ_DOT_COUNT * 3);
+  const trajColArr = new Float32Array(TRAJ_DOT_COUNT * 3);
+  const trajGeo = new THREE.BufferGeometry();
+  trajGeo.setAttribute('position', new THREE.BufferAttribute(trajPosArr, 3));
+  trajGeo.setAttribute('color', new THREE.BufferAttribute(trajColArr, 3));
+  const trajMat = new THREE.PointsMaterial({
+    map: createTrajDotTexture(64),
+    size: 0.24,
+    sizeAttenuation: true,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const trajPoints = new THREE.Points(trajGeo, trajMat);
+  trajPoints.visible = false;
+  trajPoints.frustumCulled = false;
+  trajPoints.renderOrder = 6;
+  if (scene) scene.add(trajPoints);
+
+  const impactRingGeo = new THREE.RingGeometry(0.16, 0.27, 20);
+  const impactRingMat = new THREE.MeshBasicMaterial({
+    color: 0xffe49c,
+    transparent: true,
+    opacity: 0.78,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const impactRing = new THREE.Mesh(impactRingGeo, impactRingMat);
+  impactRing.visible = false;
+  impactRing.frustumCulled = false;
+  impactRing.renderOrder = 7;
+  if (scene) scene.add(impactRing);
+
+  // Буфер для симуляции пути без аллокаций на кадр
+  const simPathX = new Float32Array(TRAJ_MAX_STEPS + 1);
+  const simPathY = new Float32Array(TRAJ_MAX_STEPS + 1);
+  const simPathZ = new Float32Array(TRAJ_MAX_STEPS + 1);
 
   // HUD-прицел в стиле Skyrim + кнопка «Отмена»
   let reticleEl = null;
@@ -296,13 +408,18 @@ export function createBowAimSystem(ctx) {
   let lastPtrY = 0;
   let cancelHovered = false;
   let boundBtn = null;
+  let lastImpactDist = 0;
+  let lastImpactHitTarget = false;
 
   const tmpDir = new THREE.Vector3();
+  const tmpOrigin = new THREE.Vector3();
+  const tmpVel = new THREE.Vector3();
   const tmpUp = new THREE.Vector3(0, 1, 0);
   const tmpEye = new THREE.Vector3();
   const tmpLook = new THREE.Vector3();
   const tmpThirdPos = new THREE.Vector3();
   const tmpThirdLook = new THREE.Vector3();
+  const colArcBase = new THREE.Color();
 
   function isPointOverCancel(clientX, clientY) {
     if (!cancelBtnEl || cancelBtnEl.classList.contains('hidden')) return false;
@@ -314,6 +431,13 @@ export function createBowAimSystem(ctx) {
       clientY >= rect.top - pad &&
       clientY <= rect.bottom + pad
     );
+  }
+
+  function hideTrajectory() {
+    trajPoints.visible = false;
+    impactRing.visible = false;
+    lastImpactDist = 0;
+    lastImpactHitTarget = false;
   }
 
   function startAim(pointerId, clientX, clientY) {
@@ -354,6 +478,7 @@ export function createBowAimSystem(ctx) {
     releaseTimer = 0;
     activePointerId = null;
     cancelHovered = false;
+    hideTrajectory();
     if (boundBtn) boundBtn.classList.remove('aiming');
     if (cancelBtnEl) cancelBtnEl.classList.add('hidden', 'hot');
     if (!silent) showToast('Выстрел отменён');
@@ -362,6 +487,7 @@ export function createBowAimSystem(ctx) {
   function releaseAim(clientX, clientY) {
     if (mode !== 'drawing') return;
     activePointerId = null;
+    hideTrajectory();
     if (boundBtn) boundBtn.classList.remove('aiming');
     if (cancelBtnEl) cancelBtnEl.classList.add('hidden', 'hot');
 
@@ -387,18 +513,14 @@ export function createBowAimSystem(ctx) {
       return;
     }
 
-    // Выпускаем стрелу строго по центральному лучу камеры
+    // Выпускаем стрелу строго по той же формуле, что и превью-дуга
     const yaw = getCameraYaw();
     const cosP = Math.cos(aimPitch);
     tmpDir.set(-Math.sin(yaw) * cosP, Math.sin(aimPitch), -Math.cos(yaw) * cosP).normalize();
-    const eyeY = playerMesh.position.y + 1.62;
-    const origin = new THREE.Vector3(
-      playerMesh.position.x + tmpDir.x * 0.45,
-      eyeY + tmpDir.y * 0.45 - 0.04,
-      playerMesh.position.z + tmpDir.z * 0.45
-    );
-
+    const origin = computeArrowOrigin(playerMesh.position, tmpDir, new THREE.Vector3());
     const power = THREE.MathUtils.clamp(draw, MIN_DRAW_TO_FIRE, 1.0);
+    const velocity = computeArrowVelocity(tmpDir, power, bow.quality, new THREE.Vector3());
+
     fpBow.arrowGroup.visible = false;
     recoil = 1.0;
     mode = 'released';
@@ -406,7 +528,7 @@ export function createBowAimSystem(ctx) {
     draw = 0;
 
     if (typeof onFire === 'function') {
-      onFire({ bow, power, origin, dir: tmpDir.clone() });
+      onFire({ bow, power, origin, dir: tmpDir.clone(), velocity });
     }
   }
 
@@ -461,6 +583,117 @@ export function createBowAimSystem(ctx) {
     return true;
   }
 
+  function updateTrajectoryPreview(bow) {
+    if (mode !== 'drawing' || blend < 0.25 || !playerMesh || !bow) {
+      hideTrajectory();
+      return;
+    }
+
+    const yaw = getCameraYaw();
+    const cosP = Math.cos(aimPitch);
+    tmpDir.set(-Math.sin(yaw) * cosP, Math.sin(aimPitch), -Math.cos(yaw) * cosP).normalize();
+    computeArrowOrigin(playerMesh.position, tmpDir, tmpOrigin);
+
+    const effPower = Math.max(MIN_DRAW_TO_FIRE, draw);
+    computeArrowVelocity(tmpDir, effPower, bow.quality, tmpVel);
+
+    let px = tmpOrigin.x;
+    let py = tmpOrigin.y;
+    let pz = tmpOrigin.z;
+    let vx = tmpVel.x;
+    let vy = tmpVel.y;
+    let vz = tmpVel.z;
+
+    simPathX[0] = px;
+    simPathY[0] = py;
+    simPathZ[0] = pz;
+
+    let stepCount = 0;
+    let hitTarget = false;
+    let hitGround = false;
+
+    for (let s = 1; s <= TRAJ_MAX_STEPS; s++) {
+      vy -= ARROW_GRAVITY * TRAJ_SIM_DT;
+      px += vx * TRAJ_SIM_DT;
+      py += vy * TRAJ_SIM_DT;
+      pz += vz * TRAJ_SIM_DT;
+
+      simPathX[s] = px;
+      simPathY[s] = py;
+      simPathZ[s] = pz;
+      stepCount = s;
+
+      if (probeTarget && probeTarget(px, py, pz)) {
+        hitTarget = true;
+        break;
+      }
+      if (getHeightAt) {
+        const gy = getHeightAt(px, pz);
+        if (py <= gy + 0.08) {
+          simPathY[s] = gy + 0.09;
+          hitGround = true;
+          break;
+        }
+      }
+    }
+
+    const endX = simPathX[stepCount];
+    const endY = simPathY[stepCount];
+    const endZ = simPathZ[stepCount];
+    lastImpactDist = Math.hypot(endX - tmpOrigin.x, endZ - tmpOrigin.z);
+    lastImpactHitTarget = hitTarget;
+
+    const isPoison = !!(isPoisonArrowNext && isPoisonArrowNext());
+    if (hitTarget) colArcBase.setHex(0xff8e5c);
+    else if (isPoison) colArcBase.setHex(0x88f098);
+    else colArcBase.setHex(0xffe8b0);
+
+    // Пропускаем первые ~1.8 м прямо перед лицом, чтобы точки начинались аккуратно впереди
+    const startIdx = Math.min(stepCount, Math.max(2, Math.round(stepCount * 0.08)));
+    const span = Math.max(1, stepCount - startIdx);
+
+    for (let i = 0; i < TRAJ_DOT_COUNT; i++) {
+      const frac = i / (TRAJ_DOT_COUNT - 1);
+      const exactIdx = startIdx + frac * span;
+      const i0 = Math.min(stepCount, Math.floor(exactIdx));
+      const i1 = Math.min(stepCount, i0 + 1);
+      const t = exactIdx - i0;
+
+      trajPosArr[i * 3] = simPathX[i0] + (simPathX[i1] - simPathX[i0]) * t;
+      trajPosArr[i * 3 + 1] = simPathY[i0] + (simPathY[i1] - simPathY[i0]) * t;
+      trajPosArr[i * 3 + 2] = simPathZ[i0] + (simPathZ[i1] - simPathZ[i0]) * t;
+
+      // Плавное появление вблизи и мягкое затухание вдоль дуги (с акцентом у конца)
+      const fadeIn = Math.min(1, i / 2.2);
+      const fadeAlong = 1.0 - frac * 0.58;
+      const bright = fadeIn * fadeAlong * (0.45 + draw * 0.55);
+      trajColArr[i * 3] = colArcBase.r * bright;
+      trajColArr[i * 3 + 1] = colArcBase.g * bright;
+      trajColArr[i * 3 + 2] = colArcBase.b * bright;
+    }
+    trajGeo.attributes.position.needsUpdate = true;
+    trajGeo.attributes.color.needsUpdate = true;
+    trajPoints.visible = stepCount >= 2;
+
+    if (hitTarget || hitGround) {
+      impactRing.visible = true;
+      impactRing.position.set(endX, endY + (hitGround ? 0.04 : 0), endZ);
+      if (hitTarget && camera) {
+        impactRing.quaternion.copy(camera.quaternion);
+        impactRing.scale.setScalar(1.25);
+        impactRingMat.color.setHex(0xff7448);
+        impactRingMat.opacity = 0.92;
+      } else {
+        impactRing.rotation.set(-Math.PI / 2, 0, 0);
+        impactRing.scale.setScalar(THREE.MathUtils.clamp(0.85 + lastImpactDist * 0.014, 0.85, 1.55));
+        impactRingMat.color.setHex(isPoison ? 0x7ef28d : 0xffe296);
+        impactRingMat.opacity = 0.72;
+      }
+    } else {
+      impactRing.visible = false;
+    }
+  }
+
   function updateReticle() {
     if (!reticleEl) return;
     const show = mode === 'drawing' || (mode === 'released' && blend > 0.45);
@@ -471,18 +704,25 @@ export function createBowAimSystem(ctx) {
     const full = mode === 'drawing' && draw >= 0.99;
     reticleEl.classList.toggle('full', full);
     reticleEl.classList.toggle('poison', isPoison);
+    reticleEl.classList.toggle('on-target', mode === 'drawing' && lastImpactHitTarget);
 
     // Боковые скобки плавно сходятся к центральной точке по мере натяжения (28px -> 7px)
     const gap = Math.round(28 - draw * 21);
     if (bracketL) bracketL.style.transform = `translateX(${-gap - 11}px)`;
     if (bracketR) bracketR.style.transform = `translateX(${gap}px)`;
     if (drawHintEl) {
-      drawHintEl.textContent =
-        mode === 'drawing'
-          ? cancelHovered
-            ? 'Отпусти для отмены'
-            : `${Math.round(draw * 100)}%`
-          : '';
+      if (mode === 'drawing') {
+        if (cancelHovered) {
+          drawHintEl.textContent = 'Отпусти для отмены';
+        } else {
+          const pct = Math.round(draw * 100);
+          const distText = lastImpactDist >= 2 ? ` · ${Math.round(lastImpactDist)} м` : '';
+          const hitMark = lastImpactHitTarget ? ' 🎯' : '';
+          drawHintEl.textContent = `${pct}%${distText}${hitMark}`;
+        }
+      } else {
+        drawHintEl.textContent = '';
+      }
     }
   }
 
@@ -526,8 +766,9 @@ export function createBowAimSystem(ctx) {
   }
 
   function update(dt, now, { thirdPos, thirdLook }) {
+    const bow = getHandBow();
     // Прерываем прицеливание, если игрока переключили в сон/рыбалку/убрали лук
-    if (mode === 'drawing' && ((isBlocked && isBlocked()) || !getHandBow() || !hasArrows())) {
+    if (mode === 'drawing' && ((isBlocked && isBlocked()) || !bow || !hasArrows())) {
       cancelAim(true);
     }
 
@@ -566,6 +807,7 @@ export function createBowAimSystem(ctx) {
       camera.updateProjectionMatrix();
     }
 
+    updateTrajectoryPreview(bow);
     updateReticle();
     updateFirstPersonBowVisual(dt, now);
 
@@ -605,5 +847,7 @@ export function createBowAimSystem(ctx) {
     isActive: () => mode !== 'idle' || blend > 0.005,
     getDraw: () => draw,
     getAimPitch: () => aimPitch,
+    getLastImpactDist: () => lastImpactDist,
+    isImpactOnTarget: () => lastImpactHitTarget,
   };
 }

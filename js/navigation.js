@@ -61,7 +61,7 @@ const POI_COLORS = {
   ford: '#6fd3e0',
 };
 
-export function createNavigationSystem({ state, world, packStash, getCameraYaw }) {
+export function createNavigationSystem({ state, world, packStash, raft = null, getCameraYaw }) {
   const half = world.WORLD_SIZE / 2;
   const gridDim = Math.ceil(world.WORLD_SIZE / CELL_SIZE);
 
@@ -387,6 +387,40 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
       }
     }
 
+    // Отметки плотов на миникарте и большой обзорной карте
+    if (raft && Array.isArray(raft.rafts)) {
+      for (const r of raft.rafts) {
+        const sx = toScreenX(r.x);
+        const sy = toScreenY(r.z);
+        if (sx < -10 || sx > size + 10 || sy < -10 || sy > size + 10) continue;
+        ctx.save();
+        ctx.fillStyle = '#58c9d4';
+        ctx.strokeStyle = '#112228';
+        ctx.lineWidth = 1.2;
+        const rad = isFull ? 4.2 : 3.8;
+        ctx.beginPath();
+        ctx.rect(sx - rad, sy - rad * 0.72, rad * 2, rad * 1.44);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // На обзорной карте показываем аккуратную пунктирную рамку доступной зоны
+    if (isFull) {
+      const lim = world.PLAYABLE_HALF_LIMIT ?? world.WORLD_SIZE / 2 - 24;
+      const x0 = toScreenX(-lim);
+      const y0 = toScreenY(-lim);
+      const wBox = toScreenX(lim) - x0;
+      const hBox = toScreenY(lim) - y0;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(206, 224, 210, 0.28)';
+      ctx.lineWidth = 1;
+      ctx.setLineDash([4, 4]);
+      ctx.strokeRect(x0, y0, wBox, hBox);
+      ctx.restore();
+    }
+
     // 3. Позиция и направление взгляда игрока
     const px = toScreenX(state.x);
     const py = toScreenY(state.z);
@@ -398,7 +432,7 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
     ctx.fillStyle = 'rgba(218, 245, 198, 0.24)';
     ctx.beginPath();
     ctx.moveTo(0, 0);
-    ctx.arc(0, 0, isFull ? 16 : 16, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55);
+    ctx.arc(0, 0, isFull ? 14 : 16, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55);
     ctx.closePath();
     ctx.fill();
 
@@ -421,30 +455,31 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
     ctx.fillText('С', size * 0.5, 11);
   }
 
-  // === БОЛЬШАЯ КАРТА ПО ТАПУ ===
+  // === БОЛЬШАЯ ОБЗОРНАЯ КАРТА ПО ТАПУ ===
   function openFullMap() {
     if (!fullOverlay) return;
     fullOpen = true;
     const biome = getBiomeAt(state.x, state.z);
+    const wSize = world.WORLD_SIZE || 1280;
     fullOverlay.innerHTML = `
       <div class="radial-card map-modal-card">
         <div class="radial-top">
           <div>
-            <div class="panel-title">Карта памяти · 640×640 м</div>
-            <div class="panel-sub">Сейчас: ${biome.name} · Старые места со временем тускнеют</div>
+            <div class="panel-title">Обзорная карта · ${wSize}×${wSize} м</div>
+            <div class="panel-sub">Сейчас: ${biome.name} · Координаты: ${Math.round(state.x)}, ${Math.round(state.z)}</div>
           </div>
           <button id="map-close" class="icon-btn">✕</button>
         </div>
         <div class="fullmap-wrap">
-          <canvas id="fullmap-canvas" width="280" height="280"></canvas>
+          <canvas id="fullmap-canvas" width="320" height="320"></canvas>
         </div>
         <div class="map-legend">
           <span><i style="background:#ff9933"></i>Костёр</span>
+          <span><i style="background:#58c9d4"></i>Плот</span>
           <span><i style="background:#8ee667"></i>Шалаш</span>
           <span><i style="background:#ff6454"></i>Рюкзак</span>
           <span><i style="background:#f2b866"></i>Находки</span>
           <span><i style="background:#6fd3e0"></i>Брод</span>
-          <span><b>?</b> — подзабыто</span>
         </div>
       </div>
     `;
@@ -506,15 +541,28 @@ export function createNavigationSystem({ state, world, packStash, getCameraYaw }
       revealAround(state.x, state.z);
       return;
     }
-    if (data.gridDim !== gridDim) {
-      revealAround(state.x, state.z);
-      return;
-    }
-    for (const [k, seenAt] of data.cells) {
-      const gz = Math.floor(k / gridDim);
-      const gx = k - gz * gridDim;
-      if (gx < 0 || gx >= gridDim || gz < 0 || gz >= gridDim) continue;
-      visited.set(k, { ...sampleCellTerrain(gx, gz), seenAt });
+    const oldDim = Number(data.gridDim) || gridDim;
+    const oldCellSize = Number(data.cellSize) || CELL_SIZE;
+    if (oldDim === gridDim && oldCellSize === CELL_SIZE) {
+      for (const [k, seenAt] of data.cells) {
+        const gz = Math.floor(k / gridDim);
+        const gx = k - gz * gridDim;
+        if (gx < 0 || gx >= gridDim || gz < 0 || gz >= gridDim) continue;
+        visited.set(k, { ...sampleCellTerrain(gx, gz), seenAt });
+      }
+    } else {
+      // Бесшовная миграция открытой карты со старого мира 640×640 в новый 1280×1280
+      const oldHalf = (oldDim * oldCellSize) * 0.5;
+      for (const [k, seenAt] of data.cells) {
+        const oldGz = Math.floor(k / oldDim);
+        const oldGx = k - oldGz * oldDim;
+        if (oldGx < 0 || oldGx >= oldDim || oldGz < 0 || oldGz >= oldDim) continue;
+        const wx = -oldHalf + (oldGx + 0.5) * oldCellSize;
+        const wz = -oldHalf + (oldGz + 0.5) * oldCellSize;
+        const { gx, gz } = worldToGrid(wx, wz);
+        const newKey = cellKey(gx, gz);
+        visited.set(newKey, { ...sampleCellTerrain(gx, gz), seenAt });
+      }
     }
     revealAround(state.x, state.z);
   }

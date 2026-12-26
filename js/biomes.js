@@ -1,11 +1,69 @@
-// === БОЛЬШОЙ МИР 640×640, 5 БИОМОВ, РЕКА С БРОДАМИ, ОЗЕРО И ТОЧКИ ИНТЕРЕСА ===
+// === БОЛЬШОЙ МИР 1280×1280 (площадь ×4), 5 БИОМОВ, РЕКА С БРОДАМИ, ОЗЕРО И ТОЧКИ ИНТЕРЕСА ===
 
-export const WORLD_SIZE = 640;
-export const HALF_WORLD = WORLD_SIZE / 2; // 320
+export const WORLD_SIZE = 1280;
+export const HALF_WORLD = WORLD_SIZE / 2; // 640
 export const CHUNK_SIZE = 40;
-export const MIN_CHUNK = -8; // -8 * 40 = -320
-export const MAX_CHUNK = 7;  // (7 + 1) * 40 = +320
+export const MIN_CHUNK = -16; // -16 * 40 = -640
+export const MAX_CHUNK = 15;  // (15 + 1) * 40 = +640
 export const WATER_LEVEL = -0.32;
+
+// Единые границы доступной зоны для игрока, плота, фауны и лута
+export const PLAYABLE_HALF_LIMIT = HALF_WORLD - 24; // 616 м — граница игрока и плота
+export const ANIMAL_HALF_LIMIT = PLAYABLE_HALF_LIMIT - 9; // 607 м — животные и лут всегда на 9 м ближе к центру
+
+export function clampToPlayable(x, z, margin = 0) {
+  const lim = Math.max(20, PLAYABLE_HALF_LIMIT - margin);
+  return {
+    x: Math.max(-lim, Math.min(lim, x)),
+    z: Math.max(-lim, Math.min(lim, z)),
+  };
+}
+
+export function clampToAnimalBounds(x, z) {
+  const lim = ANIMAL_HALF_LIMIT;
+  return {
+    x: Math.max(-lim, Math.min(lim, x)),
+    z: Math.max(-lim, Math.min(lim, z)),
+  };
+}
+
+/**
+ * Если животное приближается к границе доступного мира ближе чем на warnDist (15–16 м),
+ * плавно разворачивает вектор движения вдоль границы или внутрь карты, чтобы добыча не убегала за барьер.
+ */
+export function steerAwayFromWorldEdge(x, z, desiredAngle, warnDist = 16) {
+  const lim = ANIMAL_HALF_LIMIT;
+  const soft = lim - warnDist;
+  const absX = Math.abs(x);
+  const absZ = Math.abs(z);
+  if (absX <= soft && absZ <= soft) return desiredAngle;
+
+  let vx = Math.sin(desiredAngle);
+  let vz = Math.cos(desiredAngle);
+
+  if (absX > soft) {
+    const t = Math.min(1, (absX - soft) / warnDist);
+    const inwardX = -Math.sign(x);
+    // Убираем составляющую, направленную наружу, и добавляем плавный разворот внутрь карты
+    if (vx * inwardX < 0) vx *= 1 - t;
+    vx += inwardX * (0.45 + t * 1.35);
+    // Лёгкий сдвиг вдоль границы, чтобы зверь естественно уходил в сторону, а не бился в стенку
+    if (Math.abs(vz) < 0.25) vz += (z >= 0 ? -0.45 : 0.45) * t;
+  }
+
+  if (absZ > soft) {
+    const t = Math.min(1, (absZ - soft) / warnDist);
+    const inwardZ = -Math.sign(z);
+    if (vz * inwardZ < 0) vz *= 1 - t;
+    vz += inwardZ * (0.45 + t * 1.35);
+    if (Math.abs(vx) < 0.25) vx += (x >= 0 ? -0.45 : 0.45) * t;
+  }
+
+  if (vx * vx + vz * vz < 1e-6) {
+    return Math.atan2(-x, -z);
+  }
+  return Math.atan2(vx, vz);
+}
 
 // === БЫСТРЫЙ ДЕТЕРМИНИРОВАННЫЙ 2D-ШУМ (без аллокаций) ===
 export function hash2(ix, iz) {

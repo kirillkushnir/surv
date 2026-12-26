@@ -526,7 +526,7 @@ export function createRaftSystem(ctx) {
   }
 
   // Невидимый барьер края карты — на 22 м до конца геометрии (320 м), чтобы край полностью растворялся в тумане
-  const EDGE_LIMIT = world.WORLD_SIZE / 2 - 22;
+  const EDGE_LIMIT = world.PLAYABLE_HALF_LIMIT ?? world.WORLD_SIZE / 2 - 24;
   const HARD_EDGE = world.WORLD_SIZE / 2 - 3;
 
   function isWaterPoint(x, z, margin = 0.04) {

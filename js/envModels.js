@@ -69,7 +69,7 @@ export const ENV_CONFIG = {
     targetSize: 0.82, // уменьшено на ~40%: декоративные камни 0.40–0.85 м, добываемые валуны 0.95–1.35 м
     scale: 1.0,
     yOffset: -0.16,
-    castShadow: false, // экономим shadow-pass draw calls на Ультра
+    castShadow: true, // камни отбрасывают чёткую тень (всего 4 глобальных InstancedMesh)
     castShadowHighOnly: false,
     receiveShadow: true,
     isFoliageAsset: false,
@@ -82,7 +82,7 @@ export const ENV_CONFIG = {
     scale: 1.0,
     yOffset: -0.18,
     castShadow: false,
-    castShadowHighOnly: false,
+    castShadowHighOnly: true,
     receiveShadow: true,
     isFoliageAsset: false,
     maxInstancesPerVariant: 160,
@@ -94,7 +94,7 @@ export const ENV_CONFIG = {
     scale: 1.0,
     yOffset: -0.22,
     castShadow: false,
-    castShadowHighOnly: false,
+    castShadowHighOnly: true,
     receiveShadow: true,
     isFoliageAsset: false,
     maxInstancesPerVariant: 160,
@@ -680,44 +680,156 @@ export function createEnvModelsManager({
     loadedKeysByCategory.get('tree').push('TreeBirch');
   }
 
-  // Текстура хвойных лап ели для процедурного InstancedMesh (фоллбэк до появления ./assets/Spruce.glb)
-  function createSpruceNeedleTex() {
-    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
-    const s = 128;
+  // Текстура хвойных лап ели с тёмной сердцевиной и картой нормалей (фоллбэк до появления ./assets/Spruce.glb)
+  function createSpruceNeedleMaps() {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+      return { map: null, normalMap: null };
+    }
+    const s = 256;
     const c = document.createElement('canvas');
     c.width = s;
     c.height = s;
     const ctx = c.getContext('2d');
-    if (!ctx) return null;
-    ctx.fillStyle = '#24452b';
+    if (!ctx) return { map: null, normalMap: null };
+
+    // Глубокий градиент от тёмной сердцевины кроны (верх UV) к освещённым лапам (низ UV)
+    const bg = ctx.createLinearGradient(0, 0, 0, s);
+    bg.addColorStop(0.0, '#102216');
+    bg.addColorStop(0.45, '#1c3a22');
+    bg.addColorStop(1.0, '#2a4d2c');
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, s, s);
+
+    // Карта высот для рельефной карты нормалей хвои
+    const hCanvas = document.createElement('canvas');
+    hCanvas.width = s;
+    hCanvas.height = s;
+    const hCtx = hCanvas.getContext('2d');
+    if (hCtx) {
+      hCtx.fillStyle = '#484848';
+      hCtx.fillRect(0, 0, s, s);
+    }
+
     let seed = 9187;
     const rnd = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 4294967296;
     };
-    for (let i = 0; i < 420; i++) {
+
+    // Тёмные межветвенные тени (убирают «бумажный» плоский вид конусов)
+    for (let i = 0; i < 65; i++) {
       const x = rnd() * s;
       const y = rnd() * s;
-      const len = 8 + rnd() * 14;
-      const ang = (rnd() - 0.5) * 1.1 + Math.PI * 0.5;
-      const g = 54 + Math.floor(rnd() * 44);
-      const r = 24 + Math.floor(rnd() * 24);
-      const b = 30 + Math.floor(rnd() * 20);
+      const rx = 10 + rnd() * 20;
+      const ry = 6 + rnd() * 14;
+      ctx.fillStyle = 'rgba(8, 18, 12, 0.36)';
+      ctx.beginPath();
+      ctx.ellipse(x, y, rx, ry, (rnd() - 0.5) * 0.6, 0, Math.PI * 2);
+      ctx.fill();
+      if (hCtx) {
+        hCtx.fillStyle = 'rgba(20, 20, 20, 0.45)';
+        hCtx.beginPath();
+        hCtx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+        hCtx.fill();
+      }
+    }
+
+    // Пучки свисающих еловых лап и хвоинок
+    for (let i = 0; i < 720; i++) {
+      const x = rnd() * s;
+      const y = rnd() * s;
+      const depth = y / s; // ближе к низу лапы — светлее и крупнее хвоя
+      const len = 10 + rnd() * 18;
+      const ang = (rnd() - 0.5) * 1.15 + Math.PI * 0.5;
+      const ex = x + Math.cos(ang) * len;
+      const ey = y + Math.sin(ang) * len;
+      const shade = 0.72 + depth * 0.45 + rnd() * 0.25;
+      const r = Math.min(255, Math.round(28 * shade));
+      const g = Math.min(255, Math.round(64 * shade));
+      const b = Math.min(255, Math.round(32 * shade));
       ctx.strokeStyle = `rgb(${r},${g},${b})`;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.4 + rnd() * 1.3;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(ex, ey);
+      ctx.stroke();
+
+      if (hCtx) {
+        const hv = Math.min(255, Math.round(115 + depth * 70 + rnd() * 55));
+        hCtx.strokeStyle = `rgb(${hv},${hv},${hv})`;
+        hCtx.lineWidth = 1.6;
+        hCtx.beginPath();
+        hCtx.moveTo(x, y);
+        hCtx.lineTo(ex, ey);
+        hCtx.stroke();
+      }
+    }
+
+    // Яркие молодые кончики побегов у кромки веток
+    for (let i = 0; i < 140; i++) {
+      const x = rnd() * s;
+      const y = s * 0.42 + rnd() * s * 0.56;
+      const len = 5 + rnd() * 9;
+      const ang = (rnd() - 0.5) * 0.8 + Math.PI * 0.5;
+      ctx.strokeStyle = 'rgba(86, 134, 68, 0.55)';
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
       ctx.moveTo(x, y);
       ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
       ctx.stroke();
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = THREE.RepeatWrapping;
-    tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(3, 2);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
+
+    const map = new THREE.CanvasTexture(c);
+    map.wrapS = THREE.RepeatWrapping;
+    map.wrapT = THREE.RepeatWrapping;
+    map.repeat.set(3, 2);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.needsUpdate = true;
+
+    let normalMap = null;
+    if (hCtx) {
+      const src = hCtx.getImageData(0, 0, s, s).data;
+      const nCanvas = document.createElement('canvas');
+      nCanvas.width = s;
+      nCanvas.height = s;
+      const nCtx = nCanvas.getContext('2d');
+      if (nCtx) {
+        const out = nCtx.createImageData(s, s);
+        const dst = out.data;
+        const mask = s - 1;
+        const str = 3.2;
+        for (let y = 0; y < s; y++) {
+          const ym = (y - 1) & mask;
+          const yp = (y + 1) & mask;
+          for (let x = 0; x < s; x++) {
+            const xm = (x - 1) & mask;
+            const xp = (x + 1) & mask;
+            const hL = src[(y * s + xm) * 4] / 255;
+            const hR = src[(y * s + xp) * 4] / 255;
+            const hD = src[(ym * s + x) * 4] / 255;
+            const hU = src[(yp * s + x) * 4] / 255;
+            let nx = (hL - hR) * str;
+            let ny = (hD - hU) * str;
+            let nz = 1.0;
+            const inv = 1 / Math.hypot(nx, ny, nz);
+            const idx = (y * s + x) * 4;
+            dst[idx] = Math.round((nx * inv * 0.5 + 0.5) * 255);
+            dst[idx + 1] = Math.round((ny * inv * 0.5 + 0.5) * 255);
+            dst[idx + 2] = Math.round((nz * inv * 0.5 + 0.5) * 255);
+            dst[idx + 3] = 255;
+          }
+        }
+        nCtx.putImageData(out, 0, 0);
+        normalMap = new THREE.CanvasTexture(nCanvas);
+        normalMap.wrapS = THREE.RepeatWrapping;
+        normalMap.wrapT = THREE.RepeatWrapping;
+        normalMap.repeat.set(3, 2);
+        normalMap.colorSpace = THREE.NoColorSpace;
+        normalMap.needsUpdate = true;
+      }
+    }
+
+    return { map, normalMap };
   }
 
   // Многоярусная ель (6 неровных нависающих ярусов лап + красновато-бурый ствол + шишки = 3 InstancedMesh на всю карту)
@@ -757,11 +869,11 @@ export function createEnvModelsManager({
     if (baseBarkMat.color) baseBarkMat.color.setHex(0x6e432c);
     baseBarkMat.needsUpdate = true;
 
-    // 2. 6 неровных нависающих ярусов тёмно-хвойных лап с зубчатым нижним краем
+    // 2. 6 неровных нависающих ярусов тёмно-хвойных лап с глубокой тёмной сердцевиной и зубчатым краем
     const tiers = [
-      { y: 2.35, h: 2.05, r: 2.08, segs: 11, rot: 0.1 },
-      { y: 3.55, h: 1.95, r: 1.80, segs: 11, rot: 0.72 },
-      { y: 4.70, h: 1.85, r: 1.48, segs: 10, rot: 1.38 },
+      { y: 2.35, h: 2.05, r: 2.08, segs: 12, rot: 0.1 },
+      { y: 3.55, h: 1.95, r: 1.80, segs: 12, rot: 0.72 },
+      { y: 4.70, h: 1.85, r: 1.48, segs: 11, rot: 1.38 },
       { y: 5.80, h: 1.72, r: 1.16, segs: 10, rot: 2.05 },
       { y: 6.82, h: 1.56, r: 0.84, segs: 9, rot: 2.75 },
       { y: 7.75, h: 1.50, r: 0.52, segs: 8, rot: 0.45 },
@@ -769,7 +881,7 @@ export function createEnvModelsManager({
     const boughGeos = [];
     for (let ti = 0; ti < tiers.length; ti++) {
       const t = tiers[ti];
-      const cone = new THREE.ConeGeometry(t.r, t.h, t.segs, 2, false);
+      const cone = new THREE.ConeGeometry(t.r, t.h, t.segs, 3, false);
       const pos = cone.attributes.position;
       const cols = new Float32Array(pos.count * 3);
       const col = new THREE.Color();
@@ -781,19 +893,23 @@ export function createEnvModelsManager({
         const ang = Math.atan2(vz, vx);
         // Неровные нависающие хвойные лапы по нижнему краю яруса
         if (rad > 0.05) {
-          const lobe = Math.sin(ang * 5 + ti * 1.9) * 0.14 + Math.cos(ang * 3 - ti * 1.1) * 0.09;
-          const droop = vy < 0 ? -Math.abs(lobe) * 0.55 - 0.12 : 0;
+          const lobe =
+            Math.sin(ang * 6 + ti * 1.9) * 0.16 +
+            Math.cos(ang * 3 - ti * 1.1) * 0.10 +
+            Math.sin(ang * 9 + ti * 0.7) * 0.05;
+          const droop = vy < 0 ? -Math.abs(lobe) * 0.62 - 0.16 : Math.sin(ang * 5 + ti) * 0.04;
           const rScale = 1.0 + lobe;
           vx *= rScale;
           vz *= rScale;
           vy += droop;
           pos.setXYZ(i, vx, vy, vz);
         }
-        // Естественный градиент глубины хвои: тёмная под кроной, свежее на кончиках и вершине
+        // Глубокий объёмный градиент: тёмная сердцевина у ствола/снизу -> насыщенная хвоя на кончиках
         const tipFactor = Math.min(1, rad / Math.max(0.1, t.r));
-        const heightFactor = (ti / (tiers.length - 1)) * 0.22;
-        const bright = 0.56 + tipFactor * 0.34 + heightFactor + (vy > 0 ? 0.1 : -0.08);
-        col.setRGB(0.24 * bright, 0.48 * bright, 0.28 * bright);
+        const heightFactor = (ti / (tiers.length - 1)) * 0.24;
+        const underDark = vy < -t.h * 0.35 ? 0.52 : 1.0;
+        const bright = (0.34 + tipFactor * 0.58 + heightFactor + (vy > 0 ? 0.12 : -0.06)) * underDark;
+        col.setRGB(0.42 * bright, 0.74 * bright, 0.44 * bright);
         cols[i * 3] = col.r;
         cols[i * 3 + 1] = col.g;
         cols[i * 3 + 2] = col.b;
@@ -808,12 +924,14 @@ export function createEnvModelsManager({
     foliageGeo.computeBoundingBox();
     foliageGeo.computeBoundingSphere();
 
-    const needleTex = createSpruceNeedleTex();
+    const needleMaps = createSpruceNeedleMaps();
     const foliageMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
-      map: needleTex,
-      roughness: 0.88,
+      map: needleMaps.map,
+      normalMap: needleMaps.normalMap,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughness: 0.90,
       metalness: 0.0,
       side: THREE.DoubleSide,
     });
@@ -849,7 +967,8 @@ export function createEnvModelsManager({
       cfg: spCfg,
       parts: [
         { geometry: trunkGeo, material: baseBarkMat, isFoliage: false },
-        { geometry: foliageGeo, material: foliageMat, isFoliage: true },
+        // Непрозрачная (без alphaTest) хвойная крона — всего 1 InstancedMesh, даёт настоящую хвойную тень на земле
+        { geometry: foliageGeo, material: foliageMat, isFoliage: false },
         { geometry: conesGeo, material: conesMat, isFoliage: true },
       ],
       trunkRadius: spCfg.trunkRadius || 0.145,
@@ -904,7 +1023,7 @@ export function createEnvModelsManager({
     registerBirchVariant();
 
     // Делимся родной WebP PBR-текстурой Rock2 (или worldMaterials.rocks.granite как фоллбэк)
-    // с камнями Rock1/Rock3/Rock4 и осветляем их, чтобы в тени не выглядели чёрным углём
+    // с камнями Rock1/Rock3/Rock4 — без плоского emissive, с выразительным рельефом нормалей
     const rock2 = variantsByKey.get('Rock2');
     const rock2Mat =
       rock2 && rock2.parts[0] && rock2.parts[0].material && rock2.parts[0].material.map
@@ -922,9 +1041,10 @@ export function createEnvModelsManager({
           if (donorMat.map) m.map = donorMat.map;
           if (!m.normalMap && donorMat.normalMap) m.normalMap = donorMat.normalMap;
         }
-        if (m.color) m.color.setHex(0xe2e6de);
-        if (m.emissive) m.emissive.setHex(0x0c0e0c);
-        if (m.roughness !== undefined) m.roughness = Math.max(0.84, m.roughness);
+        if (m.color) m.color.setHex(0xd8ddd6);
+        if (m.emissive) m.emissive.setHex(0x000000);
+        if (m.normalScale) m.normalScale.set(1.18, 1.18);
+        if (m.roughness !== undefined) m.roughness = Math.max(0.86, m.roughness);
         m.needsUpdate = true;
       }
     }

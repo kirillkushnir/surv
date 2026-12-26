@@ -43,7 +43,7 @@ export const GRAPHICS_PRESETS = {
     wind: true,
     particles: true,
     rainLens: true,
-    envIntensityMult: 1.0,
+    envIntensityMult: 0.9,
   },
   high: {
     id: 'high',
@@ -52,7 +52,7 @@ export const GRAPHICS_PRESETS = {
     pixelRatioCap: 1.35,
     shadows: true,
     shadowSize: 1536,
-    shadowRadius: 2.6,
+    shadowRadius: 2.4,
     viewDist: 96,
     detailDist: 56,
     shaderLevel: 2,
@@ -64,16 +64,16 @@ export const GRAPHICS_PRESETS = {
     wind: true,
     particles: true,
     rainLens: true,
-    envIntensityMult: 1.1,
+    envIntensityMult: 0.95,
   },
   ultra: {
     id: 'ultra',
     label: 'Ультра',
-    desc: 'Максимум картинки (флагманы и ПК): тени 1536–2048, дальность 94м, сочная трава',
+    desc: 'Максимум картинки (флагманы и ПК): чёткие мягкие тени, дальность 94м, сочная трава',
     pixelRatioCap: 1.75,
     shadows: true,
     shadowSize: 2048,
-    shadowRadius: 3.0,
+    shadowRadius: 2.8,
     viewDist: 94,
     detailDist: 54,
     shaderLevel: 2,
@@ -85,7 +85,7 @@ export const GRAPHICS_PRESETS = {
     wind: true,
     particles: true,
     rainLens: true,
-    envIntensityMult: 1.18,
+    envIntensityMult: 1.0,
   },
 };
 
@@ -146,7 +146,7 @@ export function createGraphicsConfig({ renderer, scene, sunLight }) {
   function getPreset() {
     const base = GRAPHICS_PRESETS[state.preset] || GRAPHICS_PRESETS.medium;
     if (!isMobile || base.id !== 'ultra') return base;
-    // Мобильный профиль для Ультра: убирает просадку до 30 FPS на iPhone/Android при сохранении картинки
+    // Мобильный профиль для Ультра: чёткие мягкие тени 1536 и стабильные ~60 FPS
     return {
       ...base,
       pixelRatioCap: 1.5,
@@ -168,19 +168,25 @@ export function createGraphicsConfig({ renderer, scene, sunLight }) {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, effectiveCap));
     renderer.setSize(window.innerWidth, window.innerHeight, false);
 
-    const shadowsChanged = renderer.shadowMap.enabled !== p.shadows;
+    const targetShadowType = THREE.PCFSoftShadowMap;
+    const shadowsChanged = renderer.shadowMap.enabled !== p.shadows || renderer.shadowMap.type !== targetShadowType;
     renderer.shadowMap.enabled = p.shadows;
-    renderer.shadowMap.type = p.id === 'medium' || isMobile ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = targetShadowType;
 
     sunLight.castShadow = p.shadows;
     if (p.shadows) {
-      const sCam = p.id === 'ultra' ? (isMobile ? 22 : 26) : p.id === 'high' ? 22 : 20;
+      // Компактный фрустум ±38–44 м вокруг игрока с привязкой к текселям в updateDayNight
+      const sCam = p.id === 'ultra' ? (isMobile ? 40 : 44) : p.id === 'high' ? 38 : 30;
       sunLight.shadow.camera.left = -sCam;
       sunLight.shadow.camera.right = sCam;
       sunLight.shadow.camera.top = sCam;
       sunLight.shadow.camera.bottom = -sCam;
+      sunLight.shadow.camera.near = 2;
+      sunLight.shadow.camera.far = 165;
       sunLight.shadow.camera.updateProjectionMatrix();
       sunLight.shadow.radius = p.shadowRadius;
+      sunLight.shadow.bias = -0.00045;
+      sunLight.shadow.normalBias = 0.032;
 
       const targetShadowSize = isMobile ? Math.min(1536, p.shadowSize) : p.shadowSize;
       if (sunLight.shadow.mapSize.width !== targetShadowSize) {

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WATER_LEVEL, getHeightAt, getPondFactor } from './world.js';
+import { createFlameEffect } from './fireEffect.js';
 
 // === ПОСТРОЙКИ ЛАГЕРЯ v1.7: НАВЕС, СУШИЛКА, СХРОН, ЧАСТОКОЛ, ВОДОСБОР, ФАКЕЛЬНАЯ СТОЙКА, КОЛЬЯ ===
 
@@ -331,54 +332,61 @@ export function createCampSystem(ctx) {
     readyRing.visible = Math.floor(s.water || 0) >= 1;
   }
 
-  // === 6. ФАКЕЛЬНАЯ СТОЙКА (v1.7) ===
+  // === 6. ФАКЕЛЬНАЯ СТОЙКА (тонкий круглый кол, смоляная обмотка и единый живой огонь) ===
   function buildTorchStandMesh() {
     const g = new THREE.Group();
-    // Главный столб и 3 подпорки
-    addMesh(g, GEO.cyl, MATS.logDark, [0, 0.92, 0], [0.16, 1.88, 0.16]);
+    // Тонкий круглый деревянный кол (в ~2 раза тоньше старого бруса)
+    addMesh(g, GEO.cyl, MATS.logDark, [0, 0.90, 0], [0.088, 1.84, 0.088]);
+    // 3 тонкие упорные подпорки у основания
     for (let i = 0; i < 3; i++) {
-      const a = (i / 3) * Math.PI * 2;
+      const a = (i / 3) * Math.PI * 2 + 0.25;
       addMesh(
         g,
         GEO.cyl,
         MATS.pole,
-        [Math.cos(a) * 0.24, 0.32, Math.sin(a) * 0.24],
-        [0.08, 0.76, 0.08],
-        [Math.sin(a) * 0.42, 0, -Math.cos(a) * 0.42]
+        [Math.cos(a) * 0.16, 0.24, Math.sin(a) * 0.16],
+        [0.048, 0.56, 0.048],
+        [Math.sin(a) * 0.44, 0, -Math.cos(a) * 0.44]
       );
     }
 
-    // Жаровня из прутьев и промасленной коры наверху
-    addMesh(g, GEO.cyl, MATS.pole, [0, 1.84, 0], [0.36, 0.22, 0.36]);
-    addMesh(g, GEO.cyl, MATS.charred, [0, 1.94, 0], [0.28, 0.12, 0.28], null, false, false);
+    // Перевязанная верёвкой тёмная смоляная/промасленная головка факела
+    addMesh(g, GEO.cyl, MATS.rope, [0, 1.72, 0], [0.108, 0.06, 0.108], null, false, false);
+    addMesh(g, GEO.cyl, MATS.charred, [0, 1.84, 0], [0.165, 0.22, 0.165]);
+    addMesh(g, GEO.cyl, MATS.rope, [0, 1.84, 0], [0.172, 0.035, 0.172], null, false, false);
 
-    // Пламя (скрыто, пока не зажжено)
-    const flameOuter = addMesh(g, GEO.cone, MATS.flameOuter, [0, 2.18, 0], [0.26, 0.48, 0.26], null, false, false);
-    const flameInner = addMesh(g, GEO.cone, MATS.flameInner, [0, 2.12, 0], [0.14, 0.30, 0.14], null, false, false);
-    flameOuter.visible = false;
-    flameInner.visible = false;
-
-    const light = new THREE.PointLight(0xff9b42, 0, 14, 1.75);
-    light.position.set(0, 2.25, 0);
-    g.add(light);
+    // Единое мягкое объёмное пламя и круглые искорки (без жёсткого жёлтого конуса)
+    const flameFx = createFlameEffect({
+      scale: 0.44,
+      intensity: 3.6,
+      withSmoke: false,
+      withEmbers: false,
+      withSparks: true,
+      withLight: true,
+      lightDistance: 14,
+      lightDecay: 1.7,
+      lightY: 0.65,
+    });
+    flameFx.group.position.set(0, 1.92, 0);
+    flameFx.setVisible(false);
+    g.add(flameFx.group);
 
     const hit = new THREE.Mesh(GEO.hitMed, MATS.hitbox);
     hit.scale.set(0.75, 1.8, 0.75);
     hit.position.y = 1.05;
     g.add(hit);
 
-    g.userData.flameOuter = flameOuter;
-    g.userData.flameInner = flameInner;
-    g.userData.light = light;
+    g.userData.flameFx = flameFx;
+    g.userData.flameOuter = flameFx.flameOuter;
+    g.userData.flameInner = flameFx.flameInner;
+    g.userData.light = flameFx.light;
     return g;
   }
 
   function syncTorchStandVisual(s) {
-    const { flameOuter, flameInner, light } = s.mesh.userData;
+    const { flameFx } = s.mesh.userData;
     const on = !!(s.lit && (s.fuel || 0) > 0);
-    flameOuter.visible = on;
-    flameInner.visible = on;
-    if (!on) light.intensity = 0;
+    if (flameFx) flameFx.setVisible(on);
   }
 
   // === 7. ОБОРОНИТЕЛЬНЫЕ КОЛЬЯ / РОГАТКА (v1.7) ===
@@ -1129,15 +1137,15 @@ export function createCampSystem(ctx) {
           showToast('Факельная стойка в лагере прогорела');
           continue;
         }
-        const { flameOuter, flameInner, light } = s.mesh.userData;
+        const { flameFx } = s.mesh.userData;
         const distP = Math.hypot(s.x - state.x, s.z - state.z);
-        if (distP < 36) {
-          const flick = 0.88 + Math.sin(now * 0.018 + s.x) * 0.14;
-          flameOuter.scale.set(0.26, 0.48 * flick, 0.26);
-          flameInner.scale.set(0.14, 0.3 * (1.06 - (flick - 0.88)), 0.14);
-          light.intensity = 3.6 * flick;
-        } else {
-          light.intensity = 0;
+        if (flameFx) {
+          flameFx.update(dt, now, {
+            active: true,
+            fuelRatio: Math.max(0.25, (s.fuel || 0) / 100),
+            phaseOffset: s.x * 1.9 + s.z * 1.3,
+            lightEnabled: distP < 36,
+          });
         }
         continue;
       }

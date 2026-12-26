@@ -1288,14 +1288,14 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
 
   gfx.onChange(applyPreset);
 
-  const colSunNoon = new THREE.Color(0xfff5e0);
-  const colSunGold = new THREE.Color(0xffa448);
-  const colSunMoon = new THREE.Color(0x88b4e6);
-  const colHemiSkyDay = new THREE.Color(0xadd4f5);
-  const colHemiSkyGold = new THREE.Color(0x8bb2dc); // прохладное небо в тенях против тёплого золотого солнца
-  const colHemiSkyNight = new THREE.Color(0x263b54);
-  const colHemiGndDay = new THREE.Color(0x3f5232);
-  const colHemiGndNight = new THREE.Color(0x111816);
+  const colSunNoon = new THREE.Color(0xfff3d8);
+  const colSunGold = new THREE.Color(0xff9f40);
+  const colSunMoon = new THREE.Color(0x7faee6);
+  const colHemiSkyDay = new THREE.Color(0x88b8e8);
+  const colHemiSkyGold = new THREE.Color(0x6e98c8); // прохладное небо в тенях против тёплого золотого солнца
+  const colHemiSkyNight = new THREE.Color(0x1f334a);
+  const colHemiGndDay = new THREE.Color(0x283820);
+  const colHemiGndNight = new THREE.Color(0x0c1210);
   const colSkyDay = new THREE.Color(0x9ec6de);
   const colSkyGold = new THREE.Color(0xe2ac7c);
   const colSkyNight = new THREE.Color(0x121d2b);
@@ -1325,7 +1325,7 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
     if (golden > 0.02) sunLight.color.lerp(colSunGold, golden * 0.78);
 
     hemiLight.color.copy(colHemiSkyNight).lerp(colHemiSkyDay, daylight);
-    if (golden > 0.02) hemiLight.color.lerp(colHemiSkyGold, golden * 0.55);
+    if (golden > 0.02) hemiLight.color.lerp(colHemiSkyGold, golden * 0.60);
     hemiLight.groundColor.copy(colHemiGndNight).lerp(colHemiGndDay, daylight);
 
     if (lastLightning > 0.01) {
@@ -1333,13 +1333,14 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
       hemiLight.color.lerp(colLightning, Math.min(0.75, lastLightning * 0.75));
     }
 
-    sunLight.intensity = (0.36 + daylight * 1.72 + golden * 0.24) * atm.sunMult;
-    hemiLight.intensity = (0.30 + daylight * 0.54) * atm.hemiMult;
-    scene.environmentIntensity = (0.16 + daylight * 0.58) * atm.hemiMult * p.envIntensityMult;
+    // Сильное направленное солнце (~2.1–2.6) + умеренный прохладный заполняющий свет (~0.30–0.44) => объём и чёткие тени
+    sunLight.intensity = (0.34 + daylight * 2.12 + golden * 0.34) * atm.sunMult;
+    hemiLight.intensity = (0.16 + daylight * 0.27) * atm.hemiMult;
+    scene.environmentIntensity = (0.09 + daylight * 0.25) * atm.hemiMult * Math.min(1.05, p.envIntensityMult);
 
-    // Динамическая экспозиция ACESFilmic: объёмная сочная картинка днём/на рассвете и чистая ночь
+    // Динамическая экспозиция ACESFilmic: контрастный объём без пересвета и серой дымки
     if (renderer && renderer.toneMappingExposure !== undefined) {
-      renderer.toneMappingExposure = 1.08 + daylight * 0.06 + golden * 0.05;
+      renderer.toneMappingExposure = 1.04 + daylight * 0.06 + golden * 0.04;
     }
 
     const skyCol = colSkyNight.clone().lerp(colSkyDay, daylight);
@@ -1352,7 +1353,11 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
     // Чуть меньше дымки на переднем/среднем плане — сцена читается чётко и сочно
     scene.fog.density = atm.fogDensity * 0.65;
 
-    tmpSunDir.set(sunLight.position.x - playerX, sunLight.position.y, sunLight.position.z - playerZ).normalize();
+    tmpSunDir.set(
+      sunLight.position.x - sunLight.target.position.x,
+      sunLight.position.y - sunLight.target.position.y,
+      sunLight.position.z - sunLight.target.position.z
+    ).normalize();
     shared.uSunDir.value.copy(tmpSunDir);
     shared.uSunColor.value.copy(sunLight.color);
     shared.uSkyColor.value.copy(hemiLight.color);

@@ -270,8 +270,8 @@ export function createWorldMaterials() {
       vertexColors: true,
       map: m.ground.map,
       normalMap: m.ground.normalMap,
-      normalScale: new THREE.Vector2(0.75, 0.75),
-      roughness: 0.92,
+      normalScale: new THREE.Vector2(1.18, 1.18),
+      roughness: 0.9,
       metalness: 0.02,
     }),
 

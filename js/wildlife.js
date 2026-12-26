@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import {
   WATER_LEVEL,
+  ANIMAL_HALF_LIMIT,
+  clampToAnimalBounds,
+  steerAwayFromWorldEdge,
   getHeightAt,
   getPondFactor,
   getBiomeAt,
@@ -380,7 +383,7 @@ export function createWildlifeSystem(ctx) {
   }
 
   function trySpawnSnakeNestAroundPlayer(minR = 28, maxR = 76) {
-    const limit = world.WORLD_SIZE / 2 - 16;
+    const limit = ANIMAL_HALF_LIMIT - 4;
     for (let tries = 0; tries < 28; tries++) {
       const ang = rng() * Math.PI * 2;
       const dist = minR + rng() * (maxR - minR);
@@ -600,6 +603,32 @@ export function createWildlifeSystem(ctx) {
     );
   }
 
+  function probeArrowHit(ax, ay, az) {
+    for (let i = 0; i < snakes.length; i++) {
+      const s = snakes[i];
+      if (s.hp <= 0) continue;
+      const sy = getHeightAt(s.x, s.z);
+      if (Math.hypot(ax - s.x, az - s.z) < 0.78 && Math.abs(ay - (sy + 0.25)) < 0.85) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function clampAllToBounds() {
+    const safeLimit = ANIMAL_HALF_LIMIT - 4;
+    for (let i = 0; i < snakes.length; i++) {
+      const s = snakes[i];
+      if (Math.abs(s.x) > ANIMAL_HALF_LIMIT || Math.abs(s.z) > ANIMAL_HALF_LIMIT) {
+        s.x = THREE.MathUtils.clamp(s.x, -safeLimit, safeLimit);
+        s.z = THREE.MathUtils.clamp(s.z, -safeLimit, safeLimit);
+        s.homeX = THREE.MathUtils.clamp(s.homeX, -safeLimit, safeLimit);
+        s.homeZ = THREE.MathUtils.clamp(s.homeZ, -safeLimit, safeLimit);
+        alignSnakeToTerrain(s, 1);
+      }
+    }
+  }
+
   function checkArrowHit(ax, ay, az) {
     for (const s of snakes) {
       const sy = getHeightAt(s.x, s.z);
@@ -725,15 +754,25 @@ export function createWildlifeSystem(ctx) {
       }
 
       if (speed > 0.05) {
-        const nx = s.x + Math.sin(targetAngle) * speed * dt;
-        const nz = s.z + Math.cos(targetAngle) * speed * dt;
-        if (getPondFactor(nx, nz) > 8.6 && getHeightAt(nx, nz) > WATER_LEVEL + 0.04) {
-          s.x = nx;
-          s.z = nz;
+        const steered = steerAwayFromWorldEdge(s.x, s.z, targetAngle, 15);
+        if (steered !== targetAngle) {
+          targetAngle = steered;
+          s.wanderAngle = steered;
+        }
+        const rawNx = s.x + Math.sin(targetAngle) * speed * dt;
+        const rawNz = s.z + Math.cos(targetAngle) * speed * dt;
+        const cl = clampToAnimalBounds(rawNx, rawNz);
+        if (getPondFactor(cl.x, cl.z) > 8.6 && getHeightAt(cl.x, cl.z) > WATER_LEVEL + 0.04) {
+          s.x = cl.x;
+          s.z = cl.z;
         } else {
           s.wanderAngle += Math.PI * 0.7;
         }
       }
+
+      const clSnake = clampToAnimalBounds(s.x, s.z);
+      s.x = clSnake.x;
+      s.z = clSnake.z;
 
       s.rotY = targetAngle;
       alignSnakeToTerrain(s, Math.min(1, dt * 10));
@@ -766,6 +805,8 @@ export function createWildlifeSystem(ctx) {
     interactWithSnake,
     interactWithSnakeNest,
     checkArrowHit,
+    probeArrowHit,
+    clampAllToBounds,
     update,
     hitSnake,
     applyAnimalModels,

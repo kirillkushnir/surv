@@ -59,6 +59,8 @@ export function createSaveSystem(ctx) {
     survival = null,
     camp = null,
     raft = null,
+    fauna = null,
+    wildlife = null,
   } = ctx;
 
   let autoTimer = 25;
@@ -200,7 +202,7 @@ export function createSaveSystem(ctx) {
     if (!data) return false;
 
     const s = data.state;
-    const edgeLimit = world.WORLD_SIZE / 2 - 22;
+    const edgeLimit = world.PLAYABLE_HALF_LIMIT ?? world.WORLD_SIZE / 2 - 24;
     const safeLimit = edgeLimit - 4;
     const rawX = s.x ?? 0;
     const rawZ = s.z ?? 0;
@@ -296,6 +298,9 @@ export function createSaveSystem(ctx) {
       playerMesh.position.set(state.x, py, state.z);
       playerMesh.rotation.set(0, state.rotY, 0);
     }
+
+    if (fauna && fauna.clampAllToBounds) fauna.clampAllToBounds();
+    if (wildlife && wildlife.clampAllToBounds) wildlife.clampAllToBounds();
 
     updateInventoryBadge();
     syncPlayerVisuals();

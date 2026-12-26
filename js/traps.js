@@ -1,19 +1,185 @@
 import * as THREE from 'three';
 import { WATER_LEVEL, getHeightAt, getPondFactor } from './world.js';
 import { mergeGeometries } from './utils/BufferGeometryUtils.js';
-import { getOrganicMeatMaterial } from './models.js';
+import { getOrganicMeatMaterial, createOrganicSteakGeometry } from './models.js';
+
+function createDisturbedSoilTexture(size = 128) {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+
+  const half = size * 0.5;
+  const grad = ctx.createRadialGradient(half, half, 4, half, half, half);
+  grad.addColorStop(0.0, '#2c2219');
+  grad.addColorStop(0.55, '#3b2e21');
+  grad.addColorStop(0.85, '#4b3d2b');
+  grad.addColorStop(1.0, 'rgba(72, 60, 42, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+
+  let seed = 4421;
+  const rnd = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  // Взрыхлённые комки почвы, сухие иголки и опавшие листья (никакой чёрной дыры)
+  for (let i = 0; i < 95; i++) {
+    const a = rnd() * Math.PI * 2;
+    const r = Math.sqrt(rnd()) * half * 0.88;
+    const x = half + Math.cos(a) * r;
+    const y = half + Math.sin(a) * r;
+    const isNeedle = rnd() < 0.6;
+    if (isNeedle) {
+      const ang = rnd() * Math.PI * 2;
+      const len = 4 + rnd() * 9;
+      ctx.strokeStyle = rnd() < 0.5 ? 'rgba(110, 82, 48, 0.72)' : 'rgba(84, 76, 44, 0.65)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = rnd() < 0.5 ? 'rgba(62, 46, 32, 0.75)' : 'rgba(92, 74, 46, 0.65)';
+      ctx.beginPath();
+      ctx.ellipse(x, y, 2.5 + rnd() * 3.5, 1.8 + rnd() * 2.5, rnd() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+// Процедурная alpha-cutout текстура пучков папоротника, лесных листьев и сухой травы (без зелёных прямоугольников)
+function createTrapCamoFoliageTexture(size = 256) {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, size, size);
+
+  const cx = size * 0.5;
+  const cy = size * 0.52;
+
+  // 1. Ветка папоротника с резными долями (приглушённый лесной зелёный)
+  const drawFernFrond = (ox, oy, angle, length, scaleW, colorA, colorB) => {
+    ctx.save();
+    ctx.translate(ox, oy);
+    ctx.rotate(angle);
+    ctx.strokeStyle = colorB;
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(length * 0.5, -6, length, 2);
+    ctx.stroke();
+
+    const pairs = 9;
+    for (let i = 1; i <= pairs; i++) {
+      const t = i / (pairs + 1);
+      const px = length * t;
+      const py = -Math.sin(t * Math.PI) * 3;
+      const leafLen = Math.sin(t * Math.PI) * 32 * scaleW + 7;
+      for (const s of [-1, 1]) {
+        ctx.fillStyle = i % 2 === 0 ? colorA : colorB;
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.quadraticCurveTo(px + leafLen * 0.35, py + s * leafLen * 0.55, px + leafLen * 0.85, py + s * leafLen);
+        ctx.quadraticCurveTo(px + leafLen * 0.15, py + s * leafLen * 0.82, px - 2, py + s * 2);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  };
+
+  drawFernFrond(cx - 26, cy + 44, -1.18, 128, 0.92, '#485d31', '#3b4e29');
+  drawFernFrond(cx + 12, cy + 52, -1.78, 118, 0.86, '#566434', '#42512a');
+  drawFernFrond(cx - 8, cy + 12, -0.35, 102, 0.78, '#666335', '#4f4e2a');
+
+  // 2. Несколько сухих бурых и оливковых опавших листьев
+  const leaves = [
+    { x: 64, y: 120, rx: 18, ry: 9, rot: 0.45, col: '#6d5434' },
+    { x: 184, y: 146, rx: 20, ry: 10, rot: -0.62, col: '#7a613a' },
+    { x: 112, y: 184, rx: 17, ry: 8.5, rot: 0.25, col: '#5c4b2d' },
+    { x: 162, y: 84, rx: 16, ry: 8, rot: 1.05, col: '#665b32' },
+    { x: 78, y: 72, rx: 15, ry: 7.5, rot: -0.95, col: '#586632' },
+  ];
+  for (const lf of leaves) {
+    ctx.save();
+    ctx.translate(lf.x, lf.y);
+    ctx.rotate(lf.rot);
+    ctx.fillStyle = lf.col;
+    ctx.beginPath();
+    ctx.moveTo(-lf.rx, 0);
+    ctx.quadraticCurveTo(0, -lf.ry * 1.35, lf.rx, 0);
+    ctx.quadraticCurveTo(0, lf.ry * 1.35, -lf.rx, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(42, 32, 20, 0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(-lf.rx * 0.8, 0);
+    ctx.lineTo(lf.rx * 0.8, 0);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // 3. Тонкие стебли сухой травы
+  ctx.lineWidth = 2.0;
+  const straws = [
+    [48, 198, 92, 118, 134, 62, '#8b7847'],
+    [194, 204, 152, 140, 112, 54, '#7d6c3e'],
+    [34, 150, 118, 136, 212, 116, '#6e6438'],
+    [72, 212, 136, 166, 204, 158, '#877244'],
+  ];
+  for (const [x0, y0, x1, y1, x2, y2, col] of straws) {
+    ctx.strokeStyle = col;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.quadraticCurveTo(x1, y1, x2, y2);
+    ctx.stroke();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const disturbedSoilTex = createDisturbedSoilTexture(128);
+const trapCamoTex = createTrapCamoFoliageTexture(256);
 
 const MATS = {
   rim: new THREE.MeshStandardMaterial({ color: 0x3b2f22, roughness: 0.96 }),
-  hole: new THREE.MeshStandardMaterial({ color: 0x161412, roughness: 1.0 }),
+  hole: new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: disturbedSoilTex,
+    transparent: true,
+    roughness: 0.96,
+    depthWrite: false,
+  }),
   twig: new THREE.MeshStandardMaterial({ color: 0x5c422c, roughness: 0.92 }),
-  cover: new THREE.MeshStandardMaterial({ color: 0x4b5e30, roughness: 0.92 }),
+  cover: new THREE.MeshStandardMaterial({
+    color: 0xd8d6c4,
+    map: trapCamoTex,
+    alphaTest: 0.45,
+    transparent: false,
+    side: THREE.DoubleSide,
+    roughness: 0.92,
+  }),
   dryGrass: new THREE.MeshStandardMaterial({ color: 0x72653b, roughness: 0.94 }),
   broken: new THREE.MeshStandardMaterial({ color: 0x5c4d30, roughness: 0.92 }),
   rope: new THREE.MeshStandardMaterial({ color: 0xc9b484, roughness: 0.85 }),
   boneJaw: new THREE.MeshStandardMaterial({ color: 0xded5be, roughness: 0.72 }),
   ironWood: new THREE.MeshStandardMaterial({ color: 0x423225, roughness: 0.92 }),
-  baitBerry: new THREE.MeshStandardMaterial({ color: 0xb83636, roughness: 0.55 }),
+  baitBerry: new THREE.MeshStandardMaterial({ color: 0xb83636, roughness: 0.48 }),
   baitMeat: getOrganicMeatMaterial(),
   hitbox: new THREE.MeshBasicMaterial({ visible: false }),
   hareFur: new THREE.MeshStandardMaterial({ color: 0xa69b8a, roughness: 0.92 }),
@@ -44,65 +210,63 @@ function mergeNonIdx(list) {
   return out;
 }
 
-// Органический приплюснутый кусок мяса (вместо гранёного рубина)
-function buildOrganicBaitGeo() {
-  const g = new THREE.SphereGeometry(0.105, 12, 8);
-  const pos = g.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    let x = pos.getX(i) * 1.32;
-    let y = pos.getY(i) * 0.42;
-    let z = pos.getZ(i) * 0.88;
-    // Лёгкая природная асимметрия стейка
-    const asym = 1.0 + Math.sin(x * 18 + z * 14) * 0.08;
-    pos.setXYZ(i, x * asym, y, z * (1.0 + Math.cos(x * 15) * 0.07));
-  }
-  g.computeVertexNormals();
-  return g;
-}
-
-// Реалистичная рама-решётка охотничьей ямы из тонких перекрещённых кольев и веток (1 draw call)
+// Реалистичная рама охотничьей ловушки: 4 невысоких заострённых колышка + тонкое перекрестие сучьев и насторожка
 function buildPitFrameGeo() {
   const parts = [];
-  // 4 невысоких деревянных колышка по углам + перекладины рамки
-  const r = 0.56;
+  const r = 0.54;
   for (let i = 0; i < 4; i++) {
     const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
-    const stake = new THREE.CylinderGeometry(0.022, 0.028, 0.22, 5);
-    stake.translate(Math.cos(a) * r, 0.07, Math.sin(a) * r);
+    const stake = new THREE.CylinderGeometry(0.014, 0.022, 0.24, 5);
+    stake.translate(Math.cos(a) * r, 0.08, Math.sin(a) * r);
     parts.push(stake);
 
-    const rail = new THREE.CylinderGeometry(0.018, 0.02, r * 1.48, 5);
+    const rail = new THREE.CylinderGeometry(0.012, 0.015, r * 1.44, 5);
     rail.rotateZ(Math.PI / 2);
     rail.rotateY((i / 4) * Math.PI * 2);
-    rail.translate(Math.cos((i / 4) * Math.PI * 2 + Math.PI / 2) * (r * 0.68), 0.045, Math.sin((i / 4) * Math.PI * 2 + Math.PI / 2) * (r * 0.68));
+    rail.translate(
+      Math.cos((i / 4) * Math.PI * 2 + Math.PI / 2) * (r * 0.68),
+      0.036,
+      Math.sin((i / 4) * Math.PI * 2 + Math.PI / 2) * (r * 0.68)
+    );
     parts.push(rail);
   }
+  // Небольшой деревянный колышек-насторожка рядом с петлёй
+  const triggerPeg = new THREE.CylinderGeometry(0.012, 0.015, 0.16, 5);
+  triggerPeg.rotateZ(0.32);
+  triggerPeg.translate(-0.24, 0.06, -0.05);
+  parts.push(triggerPeg);
   return mergeNonIdx(parts);
 }
 
-// Замаскированное дно из тонких веток и листьев (2 объединённые геометрии -> 2 draw calls)
+// Тонкие натуральные сучья и перекрестие маскировки
 function buildPitCoverSticksGeo() {
   const parts = [];
-  for (let i = 0; i < 6; i++) {
-    const stick = new THREE.CylinderGeometry(0.012, 0.016, 1.08 + (i % 2) * 0.14, 4);
+  for (let i = 0; i < 7; i++) {
+    const stick = new THREE.CylinderGeometry(0.009, 0.013, 0.96 + (i % 3) * 0.11, 4);
     stick.rotateZ(Math.PI / 2);
-    stick.rotateY((i / 6) * Math.PI + 0.18);
-    stick.translate((i % 3 - 1) * 0.08, 0.055 + (i % 2) * 0.012, ((i + 1) % 3 - 1) * 0.08);
+    stick.rotateY((i / 7) * Math.PI + 0.22);
+    stick.translate(((i % 3) - 1) * 0.11, 0.044 + (i % 2) * 0.012, (((i + 1) % 3) - 1) * 0.10);
     parts.push(stick);
   }
   return mergeNonIdx(parts);
 }
 
-function buildPitCoverLitterGeo() {
+// Несколько пересекающихся alpha-cutout пучков папоротника, листьев и сухой травы (никаких зелёных полос!)
+function buildPitCoverFoliageGeo() {
   const parts = [];
-  for (let i = 0; i < 14; i++) {
-    const a = i * 2.39996;
-    const rad = 0.12 + (i / 14) * 0.42;
-    const leaf = new THREE.PlaneGeometry(0.24 + (i % 3) * 0.05, 0.11 + (i % 2) * 0.04);
-    leaf.rotateX(-Math.PI / 2 + ((i % 3) - 1) * 0.08);
-    leaf.rotateY(a * 1.7);
-    leaf.translate(Math.cos(a) * rad, 0.072 + (i % 3) * 0.008, Math.sin(a) * rad);
-    parts.push(leaf);
+  const placements = [
+    { x: 0.0, y: 0.058, z: 0.0, s: 0.78, rx: -Math.PI / 2 + 0.05, ry: 0.2 },
+    { x: -0.22, y: 0.064, z: 0.16, s: 0.56, rx: -Math.PI / 2 - 0.12, ry: 1.65 },
+    { x: 0.24, y: 0.062, z: -0.18, s: 0.58, rx: -Math.PI / 2 + 0.10, ry: 3.45 },
+    { x: 0.16, y: 0.068, z: 0.22, s: 0.50, rx: -Math.PI / 2 - 0.08, ry: 4.9 },
+    { x: -0.18, y: 0.066, z: -0.20, s: 0.52, rx: -Math.PI / 2 + 0.09, ry: 2.5 },
+  ];
+  for (const p of placements) {
+    const pl = new THREE.PlaneGeometry(p.s, p.s);
+    pl.rotateX(p.rx);
+    pl.rotateY(p.ry);
+    pl.translate(p.x, p.y, p.z);
+    parts.push(pl);
   }
   return mergeNonIdx(parts);
 }
@@ -110,12 +274,13 @@ function buildPitCoverLitterGeo() {
 const GEO = {
   pitFrame: buildPitFrameGeo(),
   pitCoverSticks: buildPitCoverSticksGeo(),
-  pitCoverLitter: buildPitCoverLitterGeo(),
-  hole: new THREE.CircleGeometry(0.54, 12),
-  bait: buildOrganicBaitGeo(),
-  brokenTwig: new THREE.CylinderGeometry(0.016, 0.018, 0.48, 4),
+  pitCoverLitter: buildPitCoverFoliageGeo(),
+  hole: new THREE.CircleGeometry(0.60, 16),
+  bait: createOrganicSteakGeometry(),
+  baitBerry: new THREE.SphereGeometry(0.055, 7, 5),
+  brokenTwig: new THREE.CylinderGeometry(0.014, 0.017, 0.48, 4),
   hitbox: new THREE.CylinderGeometry(0.85, 0.85, 0.52, 8),
-  snareRing: new THREE.TorusGeometry(0.26, 0.018, 5, 14),
+  snareRing: new THREE.TorusGeometry(0.25, 0.013, 5, 16),
   jawRing: new THREE.TorusGeometry(0.42, 0.042, 6, 12),
   box: new THREE.BoxGeometry(1, 1, 1),
   sphere: new THREE.SphereGeometry(0.5, 6, 5),
@@ -226,23 +391,30 @@ export function createTrapSystem(ctx) {
 
   const traps = [];
 
-  // === 1. ЯМА-ЛОВУШКА (реалистичная рамка из кольев и веток + подстилка из листьев, без «тарелки») ===
+  // === 1. ОХОТНИЧЬЯ ЛОВУШКА (взрыхлённая земля, колышки, перекрестие сучьев, петля и alpha-cutout папоротник/листья) ===
   function buildPitMesh() {
     const g = new THREE.Group();
 
     const frame = new THREE.Mesh(GEO.pitFrame, MATS.twig);
+    frame.castShadow = true;
     frame.receiveShadow = true;
     g.add(frame);
 
     const hole = new THREE.Mesh(GEO.hole, MATS.hole);
     hole.rotation.x = -Math.PI / 2;
-    hole.position.y = 0.022;
+    hole.position.y = 0.02;
+    hole.receiveShadow = true;
     g.add(hole);
 
     const coverGroup = new THREE.Group();
     const sticks = new THREE.Mesh(GEO.pitCoverSticks, MATS.twig);
     sticks.receiveShadow = true;
     coverGroup.add(sticks);
+
+    const snareLoop = new THREE.Mesh(GEO.snareRing, MATS.rope);
+    snareLoop.rotation.x = -Math.PI / 2;
+    snareLoop.position.set(0.02, 0.062, 0.0);
+    coverGroup.add(snareLoop);
 
     const litter = new THREE.Mesh(GEO.pitCoverLitter, MATS.cover);
     litter.receiveShadow = true;
@@ -252,7 +424,10 @@ export function createTrapSystem(ctx) {
     g.add(coverGroup);
 
     const baitMesh = new THREE.Mesh(GEO.bait, MATS.baitMeat);
-    baitMesh.position.y = 0.105;
+    baitMesh.position.y = 0.092;
+    baitMesh.rotation.y = 0.35;
+    baitMesh.castShadow = true;
+    baitMesh.receiveShadow = true;
     baitMesh.visible = false;
     g.add(baitMesh);
 
@@ -391,7 +566,10 @@ export function createTrapSystem(ctx) {
     if (ud.baitMesh) {
       ud.baitMesh.visible = trap.status === 'armed' && !!trap.bait;
       if (trap.bait && BAIT_CONFIG[trap.bait]) {
-        ud.baitMesh.material = BAIT_CONFIG[trap.bait].mat;
+        const cfg = BAIT_CONFIG[trap.bait];
+        ud.baitMesh.material = cfg.mat;
+        const targetGeo = cfg.group === 'pred' ? GEO.bait : GEO.baitBerry;
+        if (ud.baitMesh.geometry !== targetGeo) ud.baitMesh.geometry = targetGeo;
       }
     }
 

@@ -5,6 +5,11 @@ import { createWorldMaterials } from './textures.js';
 import {
   WORLD_SIZE,
   HALF_WORLD,
+  PLAYABLE_HALF_LIMIT,
+  ANIMAL_HALF_LIMIT,
+  clampToPlayable,
+  clampToAnimalBounds,
+  steerAwayFromWorldEdge,
   WATER_LEVEL,
   PONDS,
   BIG_LAKE,
@@ -20,9 +25,16 @@ import {
   isFordAt,
 } from './biomes.js';
 import { createChunkManager } from './chunks.js';
+import { createFlameEffect } from './fireEffect.js';
 
 export {
   WORLD_SIZE,
+  HALF_WORLD,
+  PLAYABLE_HALF_LIMIT,
+  ANIMAL_HALF_LIMIT,
+  clampToPlayable,
+  clampToAnimalBounds,
+  steerAwayFromWorldEdge,
   WATER_LEVEL,
   PONDS,
   BIG_LAKE,
@@ -251,9 +263,9 @@ export function createWorld(scene) {
       return midY + (WATER_LEVEL - 2.4 - midY) * tDeep;
     };
 
-    // 1. Внешний береговой склон (совпадает по шагу 2 м с краем чанков ±320, 1 draw call)
-    const tSegs = 320;
-    const tRings = [0, 14, 42, 200];
+    // 1. Внешний береговой склон (совпадает по шагу 2 м с краем чанков ±640, 1 draw call)
+    const tSegs = Math.round((H * 2) / 2);
+    const tRings = [0, 16, 48, 220];
     const tPerim = tSegs * 4;
     const tVerts = tPerim * tRings.length;
     const tPos = new Float32Array(tVerts * 3);
@@ -364,8 +376,8 @@ export function createWorld(scene) {
     scene.add(terrainSkirt);
 
     // 2. Внешний фартук воды (тот же шейдер воды с глубиной aDepth и затуханием течения, 1 draw call)
-    const wSegs = 80;
-    const wRings = [0, 12, 42, 200];
+    const wSegs = 128;
+    const wRings = [0, 16, 48, 220];
     const wPerim = wSegs * 4;
     const wVerts = wPerim * wRings.length;
     const wPos = new Float32Array(wVerts * 3);
@@ -597,8 +609,11 @@ export function createWorld(scene) {
     return data;
   }
 
-  // Предмет, выложенный на землю
-  function createPickup(x, z, payload) {
+  // Предмет, выложенный на землю (строго внутри доступных границ, чтобы лут не падал за барьер)
+  function createPickup(rawX, rawZ, payload) {
+    const clamped = clampToAnimalBounds(rawX, rawZ);
+    const x = clamped.x;
+    const z = clamped.z;
     const y = getHeightAt(x, z);
     const group = new THREE.Group();
     group.position.set(x, y + 0.12, z);
@@ -655,198 +670,7 @@ export function createWorld(scene) {
     return true;
   }
 
-  // === ПРОЦЕДУРНЫЕ МЯГКИЕ ТЕКСТУРЫ ДЛЯ ПЛАМЕНИ, УГЛЕЙ И ДЫМА КОСТРА ===
-  function createSoftFlameTexture(size = 128) {
-    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
-    const c = document.createElement('canvas');
-    c.width = size;
-    c.height = size;
-    const ctx = c.getContext('2d');
-    if (!ctx) return null;
-
-    ctx.clearRect(0, 0, size, size);
-    const cx = size * 0.5;
-
-    // Внешний мягкий оранжево-красный язык пламени
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(cx, size * 0.06);
-    ctx.bezierCurveTo(size * 0.72, size * 0.30, size * 0.86, size * 0.66, cx, size * 0.96);
-    ctx.bezierCurveTo(size * 0.14, size * 0.66, size * 0.28, size * 0.30, cx, size * 0.06);
-    ctx.closePath();
-    const outerGrad = ctx.createRadialGradient(cx, size * 0.70, size * 0.04, cx, size * 0.56, size * 0.46);
-    outerGrad.addColorStop(0.0, 'rgba(255, 245, 200, 0.98)');
-    outerGrad.addColorStop(0.28, 'rgba(255, 182, 62, 0.88)');
-    outerGrad.addColorStop(0.62, 'rgba(240, 88, 18, 0.48)');
-    outerGrad.addColorStop(0.88, 'rgba(180, 32, 6, 0.12)');
-    outerGrad.addColorStop(1.0, 'rgba(120, 12, 0, 0.0)');
-    ctx.fillStyle = outerGrad;
-    ctx.fill();
-    ctx.restore();
-
-    // Внутреннее яркое бело-жёлтое ядро у основания
-    ctx.save();
-    const coreGrad = ctx.createRadialGradient(cx, size * 0.76, size * 0.01, cx, size * 0.72, size * 0.24);
-    coreGrad.addColorStop(0.0, 'rgba(255, 255, 242, 1.0)');
-    coreGrad.addColorStop(0.45, 'rgba(255, 234, 150, 0.82)');
-    coreGrad.addColorStop(1.0, 'rgba(255, 160, 40, 0.0)');
-    ctx.fillStyle = coreGrad;
-    ctx.beginPath();
-    ctx.ellipse(cx, size * 0.73, size * 0.20, size * 0.25, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // Дополнительный мягкий боковой язычок для естественной формы
-    ctx.save();
-    const tongueGrad = ctx.createRadialGradient(cx - size * 0.08, size * 0.54, 1, cx - size * 0.05, size * 0.50, size * 0.22);
-    tongueGrad.addColorStop(0.0, 'rgba(255, 210, 95, 0.65)');
-    tongueGrad.addColorStop(0.55, 'rgba(245, 105, 22, 0.26)');
-    tongueGrad.addColorStop(1.0, 'rgba(200, 40, 5, 0.0)');
-    ctx.fillStyle = tongueGrad;
-    ctx.beginPath();
-    ctx.ellipse(cx - size * 0.04, size * 0.50, size * 0.14, size * 0.26, -0.14, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // Гарантируем мягкое затухание в 0 у всех краёв холста (никаких резких рамок)
-    ctx.globalCompositeOperation = 'destination-in';
-    const maskGrad = ctx.createRadialGradient(cx, size * 0.56, size * 0.10, cx, size * 0.52, size * 0.48);
-    maskGrad.addColorStop(0.0, 'rgba(255,255,255,1)');
-    maskGrad.addColorStop(0.72, 'rgba(255,255,255,0.85)');
-    maskGrad.addColorStop(1.0, 'rgba(255,255,255,0)');
-    ctx.fillStyle = maskGrad;
-    ctx.fillRect(0, 0, size, size);
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  }
-
-  function createEmberBedTexture(size = 128) {
-    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
-    const c = document.createElement('canvas');
-    c.width = size;
-    c.height = size;
-    const ctx = c.getContext('2d');
-    if (!ctx) return null;
-
-    const half = size * 0.5;
-    const base = ctx.createRadialGradient(half, half, 2, half, half, half * 0.94);
-    base.addColorStop(0.0, 'rgba(255, 196, 86, 0.95)');
-    base.addColorStop(0.32, 'rgba(245, 96, 20, 0.78)');
-    base.addColorStop(0.68, 'rgba(145, 28, 8, 0.36)');
-    base.addColorStop(1.0, 'rgba(50, 8, 0, 0.0)');
-    ctx.fillStyle = base;
-    ctx.fillRect(0, 0, size, size);
-
-    // Несколько ярких тлеющих угольков в центре
-    for (let i = 0; i < 14; i++) {
-      const a = i * 2.39996;
-      const r = Math.sqrt(i / 14) * half * 0.56;
-      const gx = half + Math.cos(a) * r;
-      const gy = half + Math.sin(a) * r;
-      const cr = 3 + (i % 4) * 1.6;
-      const cg = ctx.createRadialGradient(gx, gy, 0.5, gx, gy, cr);
-      cg.addColorStop(0.0, 'rgba(255, 240, 175, 0.85)');
-      cg.addColorStop(0.6, 'rgba(255, 118, 28, 0.35)');
-      cg.addColorStop(1.0, 'rgba(255, 60, 10, 0.0)');
-      ctx.fillStyle = cg;
-      ctx.beginPath();
-      ctx.arc(gx, gy, cr, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  }
-
-  function createSoftSmokeTexture(size = 128) {
-    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
-    const c = document.createElement('canvas');
-    c.width = size;
-    c.height = size;
-    const ctx = c.getContext('2d');
-    if (!ctx) return null;
-
-    const half = size * 0.5;
-    const blobs = [
-      [0, 0, 0.44, 0.55],
-      [-0.14, 0.06, 0.30, 0.38],
-      [0.15, -0.05, 0.28, 0.34],
-      [0.04, 0.14, 0.26, 0.32],
-    ];
-    for (const [ox, oy, rad, alpha] of blobs) {
-      const bx = half + ox * size;
-      const by = half + oy * size;
-      const br = rad * size;
-      const g = ctx.createRadialGradient(bx, by, 1, bx, by, br);
-      g.addColorStop(0.0, `rgba(195, 200, 198, ${alpha})`);
-      g.addColorStop(0.55, `rgba(145, 152, 150, ${(alpha * 0.45).toFixed(3)})`);
-      g.addColorStop(1.0, 'rgba(110, 118, 116, 0.0)');
-      ctx.fillStyle = g;
-      ctx.beginPath();
-      ctx.arc(bx, by, br, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const tex = new THREE.CanvasTexture(c);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-    return tex;
-  }
-
-  const softFlameTex = createSoftFlameTexture(128);
-  const emberBedTex = createEmberBedTexture(128);
-  const softSmokeTex = createSoftSmokeTexture(128);
-
-  function buildCrossedFlameGeo(width, height, yBase, planesCount, rotOffset = 0) {
-    const parts = [];
-    for (let i = 0; i < planesCount; i++) {
-      const p = new THREE.PlaneGeometry(width, height);
-      p.translate(0, yBase, 0);
-      p.rotateY((i / planesCount) * Math.PI + rotOffset);
-      parts.push(p);
-    }
-    return mergeParts(parts);
-  }
-
-  const flameOuterGeo = buildCrossedFlameGeo(0.64, 0.84, 0.40, 3, 0);
-  const flameInnerGeo = buildCrossedFlameGeo(0.38, 0.54, 0.25, 2, Math.PI / 6);
-  const emberBedGeo = new THREE.PlaneGeometry(0.76, 0.76);
-  emberBedGeo.rotateX(-Math.PI / 2);
-
-  const softFlameOuterMat = new THREE.MeshBasicMaterial({
-    map: softFlameTex,
-    color: 0xffb86c,
-    transparent: true,
-    opacity: 0.92,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const softFlameInnerMat = new THREE.MeshBasicMaterial({
-    map: softFlameTex,
-    color: 0xfff5cc,
-    transparent: true,
-    opacity: 0.96,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const emberBedMat = new THREE.MeshBasicMaterial({
-    map: emberBedTex,
-    color: 0xff9a3c,
-    transparent: true,
-    opacity: 0.86,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-
-  // 3D-костёр
+  // 3D-костёр (использует единый живой огонь createFlameEffect, общий с факелами)
   function createCampfire(x, z) {
     const y = getHeightAt(x, z);
     const group = new THREE.Group();
@@ -870,42 +694,19 @@ export function createWorld(scene) {
     }
     group.add(proceduralBase);
 
-    // Мягкий светящийся круг тлеющих углей в центре кольца камней
-    const emberBed = new THREE.Mesh(emberBedGeo, emberBedMat);
-    emberBed.position.y = 0.065;
-    group.add(emberBed);
-
-    // Мягкое пламя из 3 пересекающихся плоскостей (объединено в 1 draw call, посажено в дрова)
-    const flameOuter = new THREE.Mesh(flameOuterGeo, softFlameOuterMat);
-    flameOuter.position.y = 0.08;
-    group.add(flameOuter);
-
-    // Яркое внутреннее ядро пламени из 2 пересекающихся плоскостей (1 draw call)
-    const flameInner = new THREE.Mesh(flameInnerGeo, softFlameInnerMat);
-    flameInner.position.y = 0.06;
-    group.add(flameInner);
-
-    // Редкие мягкие полупрозрачные клубы дыма выше пламени (спрайты вместо икосаэдров)
-    const smokePuffs = [];
-    for (let i = 0; i < 3; i++) {
-      const smMat = new THREE.SpriteMaterial({
-        map: softSmokeTex,
-        color: 0xd0d6d4,
-        transparent: true,
-        opacity: 0.22,
-        depthWrite: false,
-      });
-      const puff = new THREE.Sprite(smMat);
-      puff.position.set(0, 0.85 + i * 0.55, 0);
-      puff.scale.setScalar(0.55);
-      puff.userData.phase = i / 3;
-      group.add(puff);
-      smokePuffs.push(puff);
-    }
-
-    const light = new THREE.PointLight(0xff8c3b, 4.2, 16, 1.6);
-    light.position.y = 0.95;
-    group.add(light);
+    const flameFx = createFlameEffect({
+      scale: 1.0,
+      intensity: 4.4,
+      withSmoke: true,
+      withEmbers: true,
+      withSparks: true,
+      withLight: true,
+      lightDistance: 16,
+      lightDecay: 1.6,
+      lightY: 0.90,
+    });
+    flameFx.group.position.y = 0.06;
+    group.add(flameFx.group);
 
     const data = {
       id: `campfire_${Date.now()}_${campfires.length}`,
@@ -913,16 +714,17 @@ export function createWorld(scene) {
       name: 'Костёр',
       mesh: group,
       proceduralBase,
-      emberBed,
+      flameFx,
+      emberBed: flameFx.emberBed,
       x,
       z,
       radius: 0.65,
       fuel: 100,
       coalReady: 2,
-      flameOuter,
-      flameInner,
-      smokePuffs,
-      light,
+      flameOuter: flameFx.flameOuter,
+      flameInner: flameFx.flameInner,
+      smokePuffs: flameFx.smokePuffs,
+      light: flameFx.light,
     };
 
     applyCampfireGlb(data);
@@ -936,58 +738,16 @@ export function createWorld(scene) {
   }
 
   function updateCampfires(dt, now) {
-    const tSec = now * 0.001;
     for (const f of campfires) {
       if (f.fuel > 0) f.fuel = Math.max(0, f.fuel - dt * 0.45);
       const alive = f.fuel > 0;
-      f.flameOuter.visible = alive;
-      f.flameInner.visible = alive;
-      if (f.emberBed) f.emberBed.visible = alive;
-
-      if (alive) {
-        const phase = f.x * 1.7 + f.z * 1.3;
-        const flickA = 0.90 + Math.sin(tSec * 11.5 + phase) * 0.09 + Math.sin(tSec * 19.3 + phase * 1.4) * 0.05;
-        const flickB = 0.92 + Math.cos(tSec * 14.2 + phase * 0.8) * 0.10;
-        const sizeFactor = Math.max(0.38, Math.min(1.05, 0.42 + (f.fuel / 100) * 0.63));
-
-        f.flameOuter.scale.set(
-          sizeFactor * (0.94 + (flickB - 0.92) * 0.6),
-          sizeFactor * flickA,
-          sizeFactor * (0.94 - (flickB - 0.92) * 0.4)
-        );
-        f.flameOuter.rotation.z = Math.sin(tSec * 6.4 + phase) * 0.075;
-        f.flameOuter.rotation.x = Math.cos(tSec * 5.2 + phase) * 0.055;
-
-        f.flameInner.scale.set(
-          sizeFactor * 0.96,
-          sizeFactor * (0.96 + (flickB - 0.92) * 1.25),
-          sizeFactor * 0.96
-        );
-        f.flameInner.rotation.z = Math.cos(tSec * 8.1 + phase) * 0.06;
-
-        if (f.emberBed) {
-          const emberPulse = 0.92 + Math.sin(tSec * 5.4 + phase) * 0.08;
-          f.emberBed.scale.setScalar(sizeFactor * emberPulse);
-        }
-
-        f.light.intensity = (2.5 + sizeFactor * 2.3) * flickA;
-      } else {
-        f.light.intensity = 0;
-      }
-
-      for (const puff of f.smokePuffs) {
-        puff.visible = alive;
-        if (!alive) continue;
-        puff.userData.phase = (puff.userData.phase + dt * 0.28) % 1;
-        const p = puff.userData.phase;
-        puff.position.y = 0.78 + p * 1.95;
-        puff.position.x = Math.sin(p * 4.5 + f.z) * 0.16 + p * 0.18;
-        puff.position.z = Math.cos(p * 3.8 + f.x) * 0.12;
-        const s = 0.42 + p * 0.95;
-        puff.scale.set(s, s * 0.88, 1);
-        if (puff.material) {
-          puff.material.opacity = Math.sin(p * Math.PI) * 0.24;
-        }
+      if (f.flameFx) {
+        f.flameFx.update(dt, now, {
+          active: alive,
+          fuelRatio: f.fuel / 100,
+          phaseOffset: f.x * 1.7 + f.z * 1.3,
+          lightEnabled: alive,
+        });
       }
     }
 
@@ -1152,6 +912,9 @@ export function createWorld(scene) {
 
   return {
     WORLD_SIZE,
+    HALF_WORLD,
+    PLAYABLE_HALF_LIMIT,
+    ANIMAL_HALF_LIMIT,
     groundMesh,
     waterMesh,
     chunks,
