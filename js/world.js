@@ -197,8 +197,12 @@ export function createWorld(scene) {
   // Открытые тонкие кольца без крышек (единичный радиус; масштабируются под реальный ствол Tree1-4.glb)
   const notchGeo = new THREE.CylinderGeometry(1, 1, 0.14, 14, 1, true);
   const bareBarkGeo = new THREE.CylinderGeometry(1, 1, 0.32, 14, 1, true);
-  const stumpBodyGeo = new THREE.CylinderGeometry(0.28, 0.36, 0.42, 8);
-  const stumpCapGeo = new THREE.CylinderGeometry(0.26, 0.26, 0.04, 8);
+  // Пень единичного радиуса: верх 0.32 м, заглубление низа -0.18 м (масштабируется под реальный trunkRadius)
+  const stumpBodyGeo = new THREE.CylinderGeometry(1.0, 1.34, 0.50, 10);
+  stumpBodyGeo.translate(0, 0.07, 0); // от -0.18 до +0.32
+  const stumpCapGeo = new THREE.CircleGeometry(0.99, 10);
+  stumpCapGeo.rotateX(-Math.PI / 2);
+  stumpCapGeo.translate(0, 0.322, 0);
 
   const interactables = [];
   const colliders = [];
@@ -456,25 +460,37 @@ export function createWorld(scene) {
     const variantKey = tree.envVariantKey || null;
     chunks.recordTreeFelled(tree);
 
-    const y = getHeightAt(tree.x, tree.z);
+    const treeScale = tree.scale || 1;
+    const baseTrunkR =
+      variantKey && envModelsMgr && typeof envModelsMgr.getTrunkMetrics === 'function'
+        ? envModelsMgr.getTrunkMetrics(variantKey).radius
+        : 0.14;
+    const stumpR = THREE.MathUtils.clamp(baseTrunkR * treeScale, 0.11, 0.22);
+    const stumpH = THREE.MathUtils.clamp(treeScale, 0.88, 1.18);
+    const y = Math.min(
+      getHeightAt(tree.x, tree.z),
+      getHeightAt(tree.x + 0.35, tree.z),
+      getHeightAt(tree.x - 0.35, tree.z),
+      getHeightAt(tree.x, tree.z + 0.35),
+      getHeightAt(tree.x, tree.z - 0.35)
+    );
     const stumpGroup = new THREE.Group();
     stumpGroup.position.set(tree.x, y, tree.z);
-    stumpGroup.scale.setScalar(tree.scale || 1);
+    stumpGroup.scale.set(stumpR, stumpH, stumpR);
 
     const stumpBody = new THREE.Mesh(
       stumpBodyGeo,
       mats.bark[tree.treeType] || mats.bark.pine
     );
-    stumpBody.position.y = 0.21;
-    stumpBody.castShadow = true;
+    stumpBody.castShadow = false;
     stumpBody.receiveShadow = true;
     stumpGroup.add(stumpBody);
 
     const cutCap = new THREE.Mesh(stumpCapGeo, mats.woodCut);
-    cutCap.position.y = 0.42;
+    cutCap.receiveShadow = true;
     stumpGroup.add(cutCap);
 
-    const stumpCol = { x: tree.x, z: tree.z, radius: 0.34 * (tree.scale || 1), ref: stumpGroup };
+    const stumpCol = { x: tree.x, z: tree.z, radius: Math.max(0.18, stumpR * 1.35), ref: stumpGroup };
     colliders.push(stumpCol);
 
     if (chunk) {

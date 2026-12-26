@@ -132,12 +132,14 @@ function enhanceGroundMaterial(mat, sharedUniforms) {
          groundCol = mix(groundCol, cRock, wRock);
          groundCol = mix(groundCol, cSand, wSand);
 
-         // Природная вариативность яркости и влажность берега/дождя/болотных низин
-         groundCol *= 0.84 + nMacro * 0.26 + (nMid - 0.5) * 0.10;
+         // Природная вариативность яркости, микроконтраст и влажность берега/дождя
+         groundCol *= 0.86 + nMacro * 0.28 + (nMid - 0.5) * 0.14;
+         float lumaG = dot(groundCol, vec3(0.299, 0.587, 0.114));
+         groundCol = mix(vec3(lumaG), groundCol, 1.12);
          float shoreWet = 1.0 - smoothstep(-0.06, 0.42, hAboveWater);
          float puddleMask = smoothstep(0.46, 0.72, nMid * 0.7 + nMacro * 0.3) * uWetness;
          float wetAmt = clamp(max(shoreWet, uWetness * 0.68 + puddleMask * 0.35), 0.0, 1.0);
-         groundCol *= mix(1.0, 0.58, wetAmt);
+         groundCol *= mix(1.0, 0.60, wetAmt);
 
          diffuseColor.rgb = groundCol;`
       )
@@ -437,52 +439,104 @@ function createLivingWaterMaterial(sharedUniforms) {
 }
 
 // === 4. ГЕОМЕТРИИ ПОДЛЕСКА ===
-function createRichGrassGeometry() {
-  const positions = [];
-  const normals = [];
-  const colors = [];
+let cachedGrassTuftTex = null;
+function createGrassTuftTexture(size = 128) {
+  if (cachedGrassTuftTex) return cachedGrassTuftTex;
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, size, size);
+
+  // 7 тонких изогнутых травинок разной высоты (alpha-cutout пучок вместо толстых треугольников)
   const blades = [
-    { a: 0.0, lean: 0.07, h: 0.42, w: 0.06, ox: 0.0, oz: 0.0 },
-    { a: 1.08, lean: 0.09, h: 0.35, w: 0.055, ox: 0.03, oz: -0.02 },
-    { a: 2.15, lean: 0.08, h: 0.39, w: 0.055, ox: -0.03, oz: 0.02 },
-    { a: 3.7, lean: 0.1, h: 0.29, w: 0.05, ox: 0.02, oz: 0.03 },
+    { x0: 0.16, h: 0.62, bend: -0.10, w: 0.055, tone: 0.86 },
+    { x0: 0.27, h: 0.84, bend: -0.07, w: 0.058, tone: 0.96 },
+    { x0: 0.39, h: 0.72, bend: -0.03, w: 0.052, tone: 0.90 },
+    { x0: 0.50, h: 0.95, bend: 0.02, w: 0.060, tone: 1.00 },
+    { x0: 0.61, h: 0.78, bend: 0.05, w: 0.054, tone: 0.94 },
+    { x0: 0.73, h: 0.88, bend: 0.09, w: 0.056, tone: 0.98 },
+    { x0: 0.84, h: 0.60, bend: 0.12, w: 0.050, tone: 0.84 },
   ];
 
   for (const b of blades) {
-    const c = Math.cos(b.a);
-    const s = Math.sin(b.a);
-    const nx = -s;
-    const nz = c;
-    const midH = b.h * 0.52;
-    const midW = b.w * 0.58;
-    const midLean = b.lean * 0.38;
+    const bx = b.x0 * size;
+    const by = size;
+    const tx = (b.x0 + b.bend) * size;
+    const ty = (1 - b.h) * size;
+    const cx = (b.x0 + b.bend * 0.42) * size;
+    const cy = (1 - b.h * 0.52) * size;
+    const hw = b.w * size * 0.5;
 
-    const p0x = b.ox - b.w * c, p0z = b.oz - b.w * s;
-    const p1x = b.ox + b.w * c, p1z = b.oz + b.w * s;
-    const m0x = b.ox - midW * c + nx * midLean, m0z = b.oz - midW * s + nz * midLean;
-    const m1x = b.ox + midW * c + nx * midLean, m1z = b.oz + midW * s + nz * midLean;
-    const tx = b.ox + nx * b.lean, tz = b.oz + nz * b.lean;
+    const grad = ctx.createLinearGradient(bx, by, tx, ty);
+    const rootL = Math.round(135 * b.tone);
+    const tipL = Math.round(248 * b.tone);
+    grad.addColorStop(0.0, `rgba(${Math.round(rootL * 0.88)}, ${rootL}, ${Math.round(rootL * 0.82)}, 1.0)`);
+    grad.addColorStop(0.55, `rgba(${Math.round(215 * b.tone)}, ${Math.round(224 * b.tone)}, ${Math.round(196 * b.tone)}, 1.0)`);
+    grad.addColorStop(1.0, `rgba(${Math.min(255, tipL)}, ${Math.min(255, tipL)}, ${Math.round(tipL * 0.88)}, 1.0)`);
 
-    const rootC = [0.36, 0.42, 0.32];
-    const midC = [0.80, 0.86, 0.74];
-    const tipC = [1.14, 1.18, 0.94];
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(bx - hw, by);
+    ctx.quadraticCurveTo(cx - hw * 0.45, cy, tx, ty);
+    ctx.quadraticCurveTo(cx + hw * 0.45, cy, bx + hw, by);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cachedGrassTuftTex = tex;
+  return tex;
+}
+
+function createRichGrassGeometry() {
+  // 3 пересекающиеся плоскости-веера (высота 0.21 м -> с масштабом 0.72..1.30 даёт естественные 0.15–0.27 м по щиколотку)
+  const positions = [];
+  const normals = [];
+  const uvs = [];
+  const colors = [];
+
+  const planes = [
+    { ang: 0.0, w: 0.28, h: 0.21, ox: 0.0, oz: 0.0 },
+    { ang: Math.PI / 3, w: 0.26, h: 0.19, ox: 0.015, oz: -0.01 },
+    { ang: (2 * Math.PI) / 3, w: 0.25, h: 0.20, ox: -0.012, oz: 0.014 },
+  ];
+
+  const rootC = [0.58, 0.62, 0.54];
+  const tipC = [1.06, 1.08, 0.96];
+
+  for (const p of planes) {
+    const c = Math.cos(p.ang);
+    const s = Math.sin(p.ang);
+    const hw = p.w * 0.5;
+    const x0 = p.ox - hw * c;
+    const z0 = p.oz - hw * s;
+    const x1 = p.ox + hw * c;
+    const z1 = p.oz + hw * s;
 
     positions.push(
-      p0x, 0, p0z, p1x, 0, p1z, m1x, midH, m1z,
-      p0x, 0, p0z, m1x, midH, m1z, m0x, midH, m0z,
-      m0x, midH, m0z, m1x, midH, m1z, tx, b.h, tz
+      x0, 0, z0, x1, 0, z1, x1, p.h, z1,
+      x0, 0, z0, x1, p.h, z1, x0, p.h, z0
     );
-    for (let k = 0; k < 9; k++) normals.push(0, 1, 0);
+    uvs.push(
+      0, 0, 1, 0, 1, 1,
+      0, 0, 1, 1, 0, 1
+    );
+    for (let k = 0; k < 6; k++) normals.push(0, 1, 0);
     colors.push(
-      ...rootC, ...rootC, ...midC,
-      ...rootC, ...midC, ...midC,
-      ...midC, ...midC, ...tipC
+      ...rootC, ...rootC, ...tipC,
+      ...rootC, ...tipC, ...tipC
     );
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   return geo;
 }
@@ -499,16 +553,16 @@ function createFernGeometry() {
     const s = Math.sin(a);
     const px = -s;
     const pz = c;
-    const len = 0.65 + (i % 2) * 0.16;
-    const w = 0.16;
+    const len = 0.56 + (i % 2) * 0.14;
+    const w = 0.14;
 
-    const r0 = [0.34, 0.44, 0.30];
+    const r0 = [0.38, 0.48, 0.34];
     const mC = [0.76, 0.90, 0.64];
     const tC = [1.0, 1.12, 0.80];
 
-    const mL = [c * len * 0.48 - px * w, 0.22, s * len * 0.48 - pz * w];
-    const mR = [c * len * 0.48 + px * w, 0.22, s * len * 0.48 + pz * w];
-    const tip = [c * len, 0.14, s * len];
+    const mL = [c * len * 0.48 - px * w, 0.18, s * len * 0.48 - pz * w];
+    const mR = [c * len * 0.48 + px * w, 0.18, s * len * 0.48 + pz * w];
+    const tip = [c * len, 0.11, s * len];
 
     positions.push(0, 0.02, 0, ...mR, ...mL, ...mL, ...mR, ...tip);
     for (let k = 0; k < 6; k++) normals.push(0, 1, 0);
@@ -522,15 +576,23 @@ function createFernGeometry() {
   return geo;
 }
 
-function makeWindInstancedMaterial(sharedUniforms, maxH, swayAmp, roughness = 0.85) {
-  const mat = new THREE.MeshStandardMaterial({
+function makeWindInstancedMaterial(sharedUniforms, maxH, swayAmp, roughness = 0.85, extra = null) {
+  const opts = {
     color: 0xffffff,
     vertexColors: true,
     roughness,
     metalness: 0.0,
     side: THREE.DoubleSide,
-  });
-  mat.customProgramCacheKey = () => `wild_inst_wind_trample_${maxH}_${swayAmp}`;
+  };
+  if (extra && extra.map) {
+    opts.map = extra.map;
+    opts.alphaTest = extra.alphaTest ?? 0.45;
+    opts.transparent = false;
+    opts.depthWrite = true;
+  }
+  const mat = new THREE.MeshStandardMaterial(opts);
+  const tag = extra && extra.map ? 'alpha' : 'solid';
+  mat.customProgramCacheKey = () => `wild_inst_wind_trample_${tag}_${maxH}_${swayAmp}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
     shader.uniforms.uWind = sharedUniforms.uWind;
@@ -558,10 +620,10 @@ function makeWindInstancedMaterial(sharedUniforms, maxH, swayAmp, roughness = 0.
          // Приминание травы под ногами игрока
          vec2 toGrass = instOrigin.xz - uPlayerPos.xz;
          float d = length(toGrass);
-         float push = smoothstep(1.25, 0.15, d) * tipMask;
-         transformed.y -= push * 0.20;
-         transformed.x += (d > 0.001 ? toGrass.x / d : 1.0) * push * 0.24;
-         transformed.z += (d > 0.001 ? toGrass.y / d : 0.0) * push * 0.24;`
+         float push = smoothstep(1.15, 0.15, d) * tipMask;
+         transformed.y -= push * 0.12;
+         transformed.x += (d > 0.001 ? toGrass.x / d : 1.0) * push * 0.16;
+         transformed.z += (d > 0.001 ? toGrass.y / d : 0.0) * push * 0.16;`
       );
   };
   return mat;
@@ -835,9 +897,13 @@ function createSlidingDetailPool(scene, shared) {
   const flowersMax = TOTAL_CELLS * FLOWER_PER;
   const pebblesMax = TOTAL_CELLS * PEBBLE_PER;
 
+  const grassTuftTex = createGrassTuftTexture(128);
   const grassMesh = new THREE.InstancedMesh(
     createRichGrassGeometry(),
-    makeWindInstancedMaterial(shared, 0.42, 0.16, 0.84),
+    makeWindInstancedMaterial(shared, 0.22, 0.085, 0.88, {
+      map: grassTuftTex,
+      alphaTest: 0.45,
+    }),
     grassMax
   );
   grassMesh.castShadow = false;
@@ -847,7 +913,7 @@ function createSlidingDetailPool(scene, shared) {
 
   const fernMesh = new THREE.InstancedMesh(
     createFernGeometry(),
-    makeWindInstancedMaterial(shared, 0.24, 0.08, 0.82),
+    makeWindInstancedMaterial(shared, 0.20, 0.07, 0.84),
     fernsMax
   );
   fernMesh.castShadow = false;
@@ -881,15 +947,15 @@ function createSlidingDetailPool(scene, shared) {
   const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
   const col = new THREE.Color();
 
-  // Биомные палитры травы и папоротников
-  const cBirchA = new THREE.Color(0x527a34);
-  const cBirchB = new THREE.Color(0x84823e);
-  const cTaigaA = new THREE.Color(0x2f532a);
-  const cTaigaB = new THREE.Color(0x475e31);
-  const cSwampA = new THREE.Color(0x5b642c);
-  const cSwampB = new THREE.Color(0x736b32);
-  const cRockyA = new THREE.Color(0x6e733b);
-  const cRockyB = new THREE.Color(0x888147);
+  // Естественные приглушённые биомные палитры травы (оливково-лесные и сухие оттенки на скалах)
+  const cBirchA = new THREE.Color(0x5a783a);
+  const cBirchB = new THREE.Color(0x7c8442);
+  const cTaigaA = new THREE.Color(0x3a5730);
+  const cTaigaB = new THREE.Color(0x526338);
+  const cSwampA = new THREE.Color(0x586330);
+  const cSwampB = new THREE.Color(0x6e6a36);
+  const cRockyA = new THREE.Color(0x787646);
+  const cRockyB = new THREE.Color(0x8e8650);
 
   const cFern1 = new THREE.Color(0x32632d);
   const cFern2 = new THREE.Color(0x4b7834);
@@ -929,7 +995,7 @@ function createSlidingDetailPool(scene, shared) {
     const centerBiome = getBiomeAt(x0 + CELL * 0.5, z0 + CELL * 0.5);
     const bId = centerBiome.id;
 
-    // 1. ТРАВА (чередуемые индексы: k * TOTAL_CELLS + slot для плавного масштабирования пресетов)
+    // 1. ТРАВА (низкие естественные пучки по щиколотку 0.14–0.27 м, аккуратными куртинами)
     for (let k = 0; k < GRASS_PER; k++) {
       const idx = k * TOTAL_CELLS + slot;
       const r1 = cellRnd(cx, cz, k * 5 + 1);
@@ -937,8 +1003,10 @@ function createSlidingDetailPool(scene, shared) {
       const r3 = cellRnd(cx, cz, k * 5 + 3);
       const r4 = cellRnd(cx, cz, k * 5 + 4);
 
-      const x = x0 + r1 * CELL;
-      const z = z0 + r2 * CELL;
+      const clusterCx = x0 + (k % 2 === 0 ? 0.30 : 0.72) * CELL;
+      const clusterCz = z0 + (k % 2 === 0 ? 0.34 : 0.68) * CELL;
+      const x = THREE.MathUtils.lerp(x0 + r1 * CELL, clusterCx + (r1 - 0.5) * 1.9, 0.55);
+      const z = THREE.MathUtils.lerp(z0 + r2 * CELL, clusterCz + (r2 - 0.5) * 1.9, 0.55);
       if (Math.abs(x) > DETAIL_EDGE || Math.abs(z) > DETAIL_EDGE) {
         grassMesh.setMatrixAt(idx, zeroMat);
         grassMesh.setColorAt(idx, cBirchA);
@@ -946,14 +1014,15 @@ function createSlidingDetailPool(scene, shared) {
       }
       const y = getHeightAt(x, z);
       const wf = getPondFactor(x, z);
+      const patchMask = 0.5 + 0.5 * Math.sin(x * 0.22 + Math.cos(z * 0.19) * 1.6);
 
-      let skip = y < WATER_LEVEL + 0.06 || wf < 10.1;
+      let skip = y < WATER_LEVEL + 0.08 || wf < 10.2 || patchMask < 0.22;
       if (!skip) {
         const soil = getSoilAt(x, z);
         if (soil.id === 'water' || soil.id === 'sand') skip = true;
-        else if (soil.id === 'rocky' && r3 < 0.68) skip = true;
-        else if (bId === 'rocky_hills' && r3 < 0.45) skip = true;
-        else if (soil.id === 'clay' && bId !== 'swamp' && r3 < 0.35) skip = true;
+        else if (soil.id === 'rocky' && r3 < 0.82) skip = true;
+        else if (bId === 'rocky_hills' && r3 < 0.68) skip = true;
+        else if (soil.id === 'clay' && bId !== 'swamp' && r3 < 0.48) skip = true;
       }
 
       if (skip) {
@@ -962,19 +1031,19 @@ function createSlidingDetailPool(scene, shared) {
         continue;
       }
 
-      dummy.position.set(x, y - 0.02, z);
-      dummy.rotation.set((r3 - 0.5) * 0.14, r4 * Math.PI * 2, (r1 - 0.5) * 0.14);
-      const sc = (bId === 'swamp' ? 0.92 : 0.72) + r3 * 0.85;
-      const hMult = bId === 'swamp' ? 1.15 : bId === 'rocky_hills' ? 0.72 : 0.85;
-      dummy.scale.set(sc, sc * (hMult + r4 * 0.55), sc);
+      dummy.position.set(x, y - 0.015, z);
+      dummy.rotation.set((r3 - 0.5) * 0.12, r4 * Math.PI * 2, (r1 - 0.5) * 0.12);
+      const sc = 0.72 + r3 * 0.48;
+      const hMult = bId === 'swamp' ? 1.12 : bId === 'rocky_hills' ? 0.72 : 0.88 + r4 * 0.26;
+      dummy.scale.set(sc * 1.12, sc * hMult, sc * 1.12);
       dummy.updateMatrix();
       grassMesh.setMatrixAt(idx, dummy.matrix);
 
       if (bId === 'taiga') col.copy(cTaigaA).lerp(cTaigaB, r4);
       else if (bId === 'swamp') col.copy(cSwampA).lerp(cSwampB, r4);
       else if (bId === 'rocky_hills') col.copy(cRockyA).lerp(cRockyB, r4);
-      else col.copy(cBirchA).lerp(cBirchB, r4 * 0.7);
-      col.multiplyScalar(0.84 + r3 * 0.28);
+      else col.copy(cBirchA).lerp(cBirchB, r4 * 0.75);
+      col.multiplyScalar(0.86 + r3 * 0.22);
       grassMesh.setColorAt(idx, col);
     }
 
@@ -1219,20 +1288,20 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
 
   gfx.onChange(applyPreset);
 
-  const colSunNoon = new THREE.Color(0xfff4de);
-  const colSunGold = new THREE.Color(0xff9b4a);
+  const colSunNoon = new THREE.Color(0xfff5e0);
+  const colSunGold = new THREE.Color(0xffa448);
   const colSunMoon = new THREE.Color(0x88b4e6);
-  const colHemiSkyDay = new THREE.Color(0xbcdaf0);
-  const colHemiSkyGold = new THREE.Color(0xd99b7c);
+  const colHemiSkyDay = new THREE.Color(0xadd4f5);
+  const colHemiSkyGold = new THREE.Color(0x8bb2dc); // прохладное небо в тенях против тёплого золотого солнца
   const colHemiSkyNight = new THREE.Color(0x263b54);
-  const colHemiGndDay = new THREE.Color(0x36462e);
+  const colHemiGndDay = new THREE.Color(0x3f5232);
   const colHemiGndNight = new THREE.Color(0x111816);
-  const colSkyDay = new THREE.Color(0x9abccb);
-  const colSkyGold = new THREE.Color(0xcf845e);
+  const colSkyDay = new THREE.Color(0x9ec6de);
+  const colSkyGold = new THREE.Color(0xe2ac7c);
   const colSkyNight = new THREE.Color(0x121d2b);
   const tmpSunDir = new THREE.Vector3();
 
- const colLightning = new THREE.Color(0xdbe8ff);
+  const colLightning = new THREE.Color(0xdbe8ff);
   let wetSmooth = 0;
   let lastDaylight = 1.0;
   let lastLightning = 0;
@@ -1246,14 +1315,17 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
     lastWindStrength = atm.windStrength ?? 0.12;
 
     const p = gfx.getPreset();
-    const golden = Math.max(0, 1 - Math.abs(daylight - 0.28) / 0.28);
+    // Художественный золотой час утром (06:00–09:15) и вечером (17:15–20:30)
+    const morningGold = hour !== undefined ? Math.max(0, 1 - Math.abs(hour - 7.5) / 1.8) : 0;
+    const eveningGold = hour !== undefined ? Math.max(0, 1 - Math.abs(hour - 18.8) / 1.8) : 0;
+    const golden = Math.max(morningGold, eveningGold, Math.max(0, 1 - Math.abs(daylight - 0.34) / 0.30));
     const night = 1 - daylight;
 
     sunLight.color.copy(colSunMoon).lerp(colSunNoon, daylight);
-    if (golden > 0.02) sunLight.color.lerp(colSunGold, golden * 0.74);
+    if (golden > 0.02) sunLight.color.lerp(colSunGold, golden * 0.78);
 
     hemiLight.color.copy(colHemiSkyNight).lerp(colHemiSkyDay, daylight);
-    if (golden > 0.02) hemiLight.color.lerp(colHemiSkyGold, golden * 0.45);
+    if (golden > 0.02) hemiLight.color.lerp(colHemiSkyGold, golden * 0.55);
     hemiLight.groundColor.copy(colHemiGndNight).lerp(colHemiGndDay, daylight);
 
     if (lastLightning > 0.01) {
@@ -1261,18 +1333,24 @@ export function createVisualsSystem({ renderer, scene, camera, world, sunLight, 
       hemiLight.color.lerp(colLightning, Math.min(0.75, lastLightning * 0.75));
     }
 
-    sunLight.intensity = (0.34 + daylight * 1.55) * atm.sunMult;
-    hemiLight.intensity = (0.32 + daylight * 0.56) * atm.hemiMult;
-    scene.environmentIntensity = (0.15 + daylight * 0.58) * atm.hemiMult * p.envIntensityMult;
+    sunLight.intensity = (0.36 + daylight * 1.72 + golden * 0.24) * atm.sunMult;
+    hemiLight.intensity = (0.30 + daylight * 0.54) * atm.hemiMult;
+    scene.environmentIntensity = (0.16 + daylight * 0.58) * atm.hemiMult * p.envIntensityMult;
+
+    // Динамическая экспозиция ACESFilmic: объёмная сочная картинка днём/на рассвете и чистая ночь
+    if (renderer && renderer.toneMappingExposure !== undefined) {
+      renderer.toneMappingExposure = 1.08 + daylight * 0.06 + golden * 0.05;
+    }
 
     const skyCol = colSkyNight.clone().lerp(colSkyDay, daylight);
-    if (golden > 0.02) skyCol.lerp(colSkyGold, golden * 0.55);
-    if (atm.tintMix > 0.01) skyCol.lerp(atm.tintColor, atm.tintMix * (0.35 + daylight * 0.65));
+    if (golden > 0.02) skyCol.lerp(colSkyGold, golden * 0.52);
+    if (atm.tintMix > 0.01) skyCol.lerp(atm.tintColor, atm.tintMix * (0.30 + daylight * 0.60));
     if (lastLightning > 0.01) skyCol.lerp(colLightning, Math.min(0.55, lastLightning * 0.55));
 
     scene.background.copy(skyCol);
     scene.fog.color.copy(skyCol);
-    scene.fog.density = atm.fogDensity * 0.76;
+    // Чуть меньше дымки на переднем/среднем плане — сцена читается чётко и сочно
+    scene.fog.density = atm.fogDensity * 0.65;
 
     tmpSunDir.set(sunLight.position.x - playerX, sunLight.position.y, sunLight.position.z - playerZ).normalize();
     shared.uSunDir.value.copy(tmpSunDir);

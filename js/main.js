@@ -43,6 +43,7 @@ import { createSurvivalSystem, HEAL_ITEMS } from './survival.js';
 import { createCampSystem } from './camp.js';
 import { createTrackingSystem } from './tracking.js';
 import { createRaftSystem } from './raft.js';
+import { createBowAimSystem } from './bowAim.js';
 
 // === 1. СЦЕНА, РЕНДЕР И КАМЕРА ===
 const canvas = document.getElementById('game-canvas');
@@ -57,11 +58,11 @@ renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.05;
+renderer.toneMappingExposure = 1.14;
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x8fa89b);
-scene.fog = new THREE.FogExp2(0x8fa89b, 0.012);
+scene.fog = new THREE.FogExp2(0x8fa89b, 0.011);
 
 let camera;
 let cameraYaw = Math.PI / 4;
@@ -69,9 +70,14 @@ let camMode = 'third'; // 'third' (от 3-го лица) | 'top' (высокий
 let camPitch = 0.27;
 let camDist = 5.6;
 
+function getBaseCameraFov() {
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  return aspect < 1 ? 64 : 56;
+}
+
 function setupCamera() {
-  const aspect = window.innerWidth / window.innerHeight;
-  camera = new THREE.PerspectiveCamera(aspect < 1 ? 64 : 56, aspect, 0.15, 320);
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  camera = new THREE.PerspectiveCamera(getBaseCameraFov(), aspect, 0.12, 340);
 }
 setupCamera();
 
@@ -93,8 +99,10 @@ function positionCamera(targetX, targetY, targetZ, distOverride = null, pitchOve
 
 window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
-  const aspect = window.innerWidth / window.innerHeight;
-  camera.fov = aspect < 1 ? 64 : 56;
+  const aspect = window.innerWidth / Math.max(1, window.innerHeight);
+  if (typeof bowAim === 'undefined' || !bowAim || !bowAim.isActive()) {
+    camera.fov = getBaseCameraFov();
+  }
   camera.aspect = aspect;
   camera.updateProjectionMatrix();
 });
@@ -348,6 +356,12 @@ function getHandBow() {
 }
 
 function updateBowAimVisual() {
+  // При прицеливании от 1-го лица (Skyrim-режим) старую дугу от 3-го лица не рисуем
+  if (typeof bowAim !== 'undefined' && bowAim && bowAim.isActive()) {
+    aimLine.visible = false;
+    aimRing.visible = false;
+    return;
+  }
   const bow = getHandBow();
   const hasAnyArrow =
     (state.inventory['Отравленная стрела'] || 0) > 0 || (state.inventory['Стрела'] || 0) > 0;
@@ -399,7 +413,7 @@ function updateBowAimVisual() {
   posAttr.needsUpdate = true;
 
   const isPois = (state.inventory['Отравленная стрела'] || 0) > 0;
-  const col = isPois ? 0x7ef25a : 0xf4e3a4;
+  const col = isPois ? 0x62c96e : 0xf4e3a4;
   aimLine.material.color.setHex(col);
   aimRing.material.color.setHex(col);
   aimRing.position.set(landX, landY, landZ);
@@ -407,7 +421,7 @@ function updateBowAimVisual() {
   aimRing.visible = true;
 }
 
-function launchArrow(bow, mode = 'auto', aimTarget = null) {
+function launchArrow(bow, mode = 'auto', aimTarget = null, rayOptions = null) {
   const hasPoison = (state.inventory['Отравленная стрела'] || 0) > 0;
   const hasNormal = (state.inventory['Стрела'] || 0) > 0;
 
@@ -431,48 +445,80 @@ function launchArrow(bow, mode = 'auto', aimTarget = null) {
 
   const arrow = new THREE.Group();
   const shaft = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.015, 0.015, 0.72, 4),
+    new THREE.CylinderGeometry(0.011, 0.011, 0.68, 5),
     new THREE.MeshStandardMaterial({ color: 0x7d5a3b, roughness: 0.85 })
   );
   shaft.rotation.x = Math.PI / 2;
   arrow.add(shaft);
 
   const tip = new THREE.Mesh(
-    new THREE.ConeGeometry(0.036, 0.14, 4),
-    new THREE.MeshStandardMaterial({
-      color: isPoisoned ? 0x56c936 : 0x3b3e42,
-      emissive: isPoisoned ? 0x1b4f10 : 0x000000,
-      roughness: 0.4,
-    })
+    new THREE.ConeGeometry(0.024, 0.1, 4),
+    new THREE.MeshStandardMaterial({ color: 0x3b3e42, roughness: 0.45 })
   );
   tip.rotation.x = Math.PI / 2;
-  tip.position.z = 0.4;
+  tip.scale.set(1, 1, 0.42);
+  tip.position.z = 0.37;
   arrow.add(tip);
 
-  const startX = playerMesh.position.x + Math.sin(state.rotY) * 0.6;
-  const startZ = playerMesh.position.z + Math.cos(state.rotY) * 0.6;
-  arrow.position.set(startX, playerMesh.position.y + 1.35, startZ);
-  arrow.rotation.y = state.rotY;
-  scene.add(arrow);
-  const speed = 16 + (bow.quality - 100) * 0.05;
-  let vy = climbing.isPerched() ? 0.6 : 2.6;
-  if (aimTarget) {
-    const dx = aimTarget.x - startX;
-    const dz = aimTarget.z - startZ;
-    state.rotY = Math.atan2(dx, dz);
-    arrow.rotation.y = state.rotY;
-    const distH = Math.max(1.5, Math.hypot(dx, dz));
-    const tFlight = distH / speed;
-    const targetY = aimTarget.y ?? world.getHeightAt(aimTarget.x, aimTarget.z) + 0.45;
-    vy = THREE.MathUtils.clamp((targetY - (playerMesh.position.y + 1.35) + 4.9 * tFlight * tFlight) / tFlight, -6, 9);
+  if (isPoisoned) {
+    const vTip = new THREE.Mesh(
+      new THREE.ConeGeometry(0.015, 0.052, 4),
+      new THREE.MeshStandardMaterial({
+        color: 0x1a5e28,
+        emissive: 0x0b2a12,
+        emissiveIntensity: 0.7,
+        roughness: 0.16,
+      })
+    );
+    vTip.rotation.x = Math.PI / 2;
+    vTip.scale.set(1.05, 1, 0.46);
+    vTip.position.z = 0.398;
+    arrow.add(vTip);
   }
 
-   const dmg = Math.round(30 + (bow.quality - 100) * 0.14);
-    flyingArrows.push({
+  let vx, vy, vz, dmg;
+  if (rayOptions && rayOptions.origin && rayOptions.dir) {
+    const power = THREE.MathUtils.clamp(rayOptions.power ?? 1, 0.15, 1);
+    const qualMult = 1 + (bow.quality - 100) * 0.0025;
+    const speed = (13.5 + power * 21.5) * qualMult;
+    const d = rayOptions.dir;
+    state.rotY = Math.atan2(d.x, d.z);
+    arrow.position.copy(rayOptions.origin);
+    arrow.rotation.y = state.rotY;
+    scene.add(arrow);
+    vx = d.x * speed;
+    vy = d.y * speed;
+    vz = d.z * speed;
+    const baseDmg = 30 + (bow.quality - 100) * 0.14;
+    dmg = Math.round(baseDmg * (0.45 + power * 0.75));
+  } else {
+    const startX = playerMesh.position.x + Math.sin(state.rotY) * 0.6;
+    const startZ = playerMesh.position.z + Math.cos(state.rotY) * 0.6;
+    arrow.position.set(startX, playerMesh.position.y + 1.35, startZ);
+    arrow.rotation.y = state.rotY;
+    scene.add(arrow);
+    const speed = 16 + (bow.quality - 100) * 0.05;
+    vy = climbing.isPerched() ? 0.6 : 2.6;
+    if (aimTarget) {
+      const dx = aimTarget.x - startX;
+      const dz = aimTarget.z - startZ;
+      state.rotY = Math.atan2(dx, dz);
+      arrow.rotation.y = state.rotY;
+      const distH = Math.max(1.5, Math.hypot(dx, dz));
+      const tFlight = distH / speed;
+      const targetY = aimTarget.y ?? world.getHeightAt(aimTarget.x, aimTarget.z) + 0.45;
+      vy = THREE.MathUtils.clamp((targetY - (playerMesh.position.y + 1.35) + 4.9 * tFlight * tFlight) / tFlight, -6, 9);
+    }
+    vx = Math.sin(state.rotY) * speed;
+    vz = Math.cos(state.rotY) * speed;
+    dmg = Math.round(30 + (bow.quality - 100) * 0.14);
+  }
+
+  flyingArrows.push({
     mesh: arrow,
-    vx: Math.sin(state.rotY) * speed,
+    vx,
     vy,
-    vz: Math.cos(state.rotY) * speed,
+    vz,
     life: 0,
     isPoisoned,
     damage: dmg,
@@ -715,16 +761,20 @@ function syncPlayerVisuals() {
   if (beltTools[0]) ud.beltSlotR.add(createToolMesh(beltTools[0]));
   if (beltTools[1]) ud.beltSlotL.add(createToolMesh(beltTools[1]));
 
-  // Лямка
+  // Лямка (компактно параллельно вдоль одного края рюкзака, без «рогатки»)
   ud.shoulderSlotA.clear();
   ud.shoulderSlotB.clear();
+  const backZ = state.hasBigBackpack ? -0.34 : state.hasBackpack ? -0.30 : -0.22;
+  ud.shoulderSlotA.position.z = backZ;
+  ud.shoulderSlotB.position.z = backZ - 0.03;
   const shoulderTools = getToolsInSlot('shoulder');
   if (shoulderTools[0]) ud.shoulderSlotA.add(createToolMesh(shoulderTools[0]));
   if (shoulderTools[1]) ud.shoulderSlotB.add(createToolMesh(shoulderTools[1]));
 
   // Лук за спиной
   ud.bowBackSlot.clear();
-ud.bowBackSlot.position.z = state.hasBigBackpack ? -0.52 : state.hasBackpack ? -0.40 : -0.23;  const backBows = getToolsInSlot('bow_back');
+  ud.bowBackSlot.position.z = backZ - 0.02;
+  const backBows = getToolsInSlot('bow_back');
   if (backBows[0]) ud.bowBackSlot.add(createToolMesh(backBows[0]));
 
 if (typeof btnHandL !== 'undefined') {
@@ -1519,14 +1569,34 @@ function openHand(side) {
 }
 
 
+const bowAim = createBowAimSystem({
+  scene,
+  camera,
+  playerMesh,
+  getHandBow,
+  hasArrows: () =>
+    (state.inventory['Отравленная стрела'] || 0) > 0 || (state.inventory['Стрела'] || 0) > 0,
+  isPoisonArrowNext: () => (state.inventory['Отравленная стрела'] || 0) > 0,
+  getCameraYaw: () => cameraYaw,
+  setCameraYaw: (v) => {
+    cameraYaw = v;
+  },
+  getBaseFov: getBaseCameraFov,
+  isBlocked: () =>
+    menus.isMainMenu() ||
+    menus.isPaused() ||
+    sleepSys.isSleeping() ||
+    craftMinigame.isActive() ||
+    !!state.fishing,
+  onFire: ({ bow, power, origin, dir }) => {
+    launchArrow(bow, 'auto', null, { origin, dir, power });
+  },
+  showToast,
+});
+
 btnHandL.onclick = () => openHand('L');
 btnHandR.onclick = () => openHand('R');
-btnShoot.onclick = () => {
-  const bow = state.tools.find(
-    (t) => t.toolType === 'bow' && (t.slot === 'handL' || t.slot === 'handR')
-  );
-  if (bow) launchArrow(bow);
-}
+bowAim.bindShootButton(btnShoot);
 btnTorch.onclick = () => {
   const t = getHandTorch();
   if (t) toggleTorch(t);
@@ -3181,9 +3251,13 @@ canvas.addEventListener('pointermove', (e) => {
     camDrag.dragged = true;
     const dx = e.clientX - camDrag.lastX;
     const dy = e.clientY - camDrag.lastY;
-    cameraYaw -= dx * 0.0082;
-    if (camMode === 'third') {
-      camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.0055, 0.08, 0.95);
+    if (bowAim.isDrawing()) {
+      bowAim.handleExtraTouchDelta(dx, dy);
+    } else {
+      cameraYaw -= dx * 0.0082;
+      if (camMode === 'third') {
+        camPitch = THREE.MathUtils.clamp(camPitch + dy * 0.0055, 0.08, 0.95);
+      }
     }
   }
   camDrag.lastX = e.clientX;
@@ -3400,7 +3474,8 @@ if (needWarnCd > 0) needWarnCd -= dt;
   const moving = Math.hypot(moveX, moveZ) > 0.05;
   const dehydrated = state.stats.thirst <= THIRST_NO_SPRINT_THRESHOLD;
   const hungryPackBlocked = state.stats.hunger <= HUNGER_WEAK_THRESHOLD && hasAnyPack();
-  const wantSprint = state.sprinting || joy.sprint || keys.ShiftLeft || keys.ShiftRight;
+  const aimingBow = bowAim.isDrawing();
+  const wantSprint = !aimingBow && (state.sprinting || joy.sprint || keys.ShiftLeft || keys.ShiftRight);
   const sprinting = moving && wantSprint && !dehydrated && !hungryPackBlocked && state.stats.stamina > 6;
 
   if (moving && wantSprint && needWarnCd <= 0) {
@@ -3442,9 +3517,10 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
     const tiredFactor = state.stats.stamina < 15 ? 0.55 : 1;
       const packWeakMult = hungryPackBlocked ? 0.30 : 1;
       const sprintMult = sprinting ? 1.55 : 1;
+      const aimMult = aimingBow ? 0.45 : 1;
       const curSoil = world.getSoilAt(state.x, state.z);
       const terrainMult = curSoil.subId === 'ford' ? 0.76 : curSoil.subId === 'bog' ? 0.72 : 1;
-      const moveMult = tiredFactor * packWeakMult * terrainMult * survival.getMoveSpeedMult();
+      const moveMult = tiredFactor * packWeakMult * terrainMult * aimMult * survival.getMoveSpeedMult();
       speedRatio = moveMult;
       const step = state.speed * moveMult * sprintMult * dt;
     if (hungryPackBlocked && needWarnCd <= 0) {
@@ -3452,7 +3528,7 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
       showToast('Нет сил тащить рюкзак из-за голода — поешь или сними рюкзак');
     }
       resolveMove(state.x + moveX * step, state.z + moveZ * step);
-      state.rotY = Math.atan2(moveX, moveZ);
+      state.rotY = aimingBow ? Math.atan2(-Math.sin(cameraYaw), -Math.cos(cameraYaw)) : Math.atan2(moveX, moveZ);
 
       const fitBonus = Math.max(0.55, 1 - (getSkillLevel(state.skills.fitness) - 1) * 0.05);
       const coldMult = state.wetness > 50 ? 1.35 : 1;
@@ -3460,6 +3536,7 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
       state.stats.stamina = clamp(state.stats.stamina - dt * 1.4 * fitBonus * coldMult * sprintDrain * survival.getStaminaDrainMult());
       state.skills.fitness += dt * (sprinting ? 0.055 : 0.025);
     } else {
+      if (aimingBow) state.rotY = Math.atan2(-Math.sin(cameraYaw), -Math.cos(cameraYaw));
       const recRate = state.wetness > 55 ? 2.1 : 3.5;
       state.stats.stamina = clamp(state.stats.stamina + dt * recRate);
     }
@@ -3485,6 +3562,10 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
 
   const lookY = camMode === 'third' ? playerMesh.position.y + 1.48 : camTargetY;
   positionCamera(playerMesh.position.x, lookY, playerMesh.position.z);
+  bowAim.update(dt, now, {
+    thirdPos: camera.position,
+    thirdLook: { x: playerMesh.position.x, y: lookY, z: playerMesh.position.z },
+  });
 
   world.updateCampfires(dt, now);
   gfx.tickFps(dt, renderer);

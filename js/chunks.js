@@ -158,6 +158,17 @@ export function createChunkManager({
   const shared = {
     stumpBody: new THREE.CylinderGeometry(0.28, 0.36, 0.42, 8),
     stumpCap: new THREE.CylinderGeometry(0.26, 0.26, 0.04, 8),
+    treeStumpBody: (() => {
+      const g = new THREE.CylinderGeometry(1.0, 1.34, 0.50, 10);
+      g.translate(0, 0.07, 0);
+      return g;
+    })(),
+    treeStumpCap: (() => {
+      const g = new THREE.CircleGeometry(0.99, 10);
+      g.rotateX(-Math.PI / 2);
+      g.translate(0, 0.322, 0);
+      return g;
+    })(),
     // Открытые кольца без крышек (единичный радиус, масштабируются точно под реальный радиус ствола)
     notchRing: new THREE.CylinderGeometry(1, 1, 0.14, 14, 1, true),
     bareBark: new THREE.CylinderGeometry(1, 1, 0.32, 14, 1, true),
@@ -483,33 +494,41 @@ export function createChunkManager({
     return mesh;
   }
 
-  // === СОЗДАНИЕ ПЕНЬКА (при повторной загрузке срубленного дерева) ===
+  // === СОЗДАНИЕ ПЕНЬКА (при повторной загрузке срубленного дерева — точно по толщине ствола) ===
   function spawnStump(chunk, x, z, treeType, scale) {
-    const y = getHeightAt(x, z);
+    const y = getGroundBaseY(x, z, 0.35);
+    const pref = TREE_VARIANT_PREFS[treeType];
+    const vKey = pref && pref[0] ? pref[0] : null;
+    const baseR =
+      vKey && envModels && typeof envModels.getTrunkMetrics === 'function'
+        ? envModels.getTrunkMetrics(vKey).radius
+        : 0.14;
+    const stumpR = THREE.MathUtils.clamp(baseR * scale, 0.11, 0.22);
+    const stumpH = THREE.MathUtils.clamp(scale, 0.88, 1.18);
+
     const g = new THREE.Group();
     g.position.set(x, y, z);
-    g.scale.setScalar(scale);
+    g.scale.set(stumpR, stumpH, stumpR);
 
-    const body = new THREE.Mesh(shared.stumpBody, materials.bark[treeType] || materials.bark.pine);
-    body.position.y = 0.21;
-    body.castShadow = true;
+    const body = new THREE.Mesh(shared.treeStumpBody, materials.bark[treeType] || materials.bark.pine);
+    body.castShadow = false;
     body.receiveShadow = true;
     g.add(body);
 
-    const cap = new THREE.Mesh(shared.stumpCap, materials.woodCut);
-    cap.position.y = 0.42;
+    const cap = new THREE.Mesh(shared.treeStumpCap, materials.woodCut);
+    cap.receiveShadow = true;
     g.add(cap);
 
     chunk.group.add(g);
-    const col = { x, z, radius: 0.34 * scale, ref: g };
+    const col = { x, z, radius: Math.max(0.18, stumpR * 1.35), ref: g };
     colliders.push(col);
     chunk.colliders.push(col);
   }
 
   const TREE_VARIANT_PREFS = {
-    pine: ['Tree1', 'Tree4'],
-    birch: ['Tree2', 'Tree3'],
-    apple: ['Tree3', 'Tree2'],
+    pine: ['Spruce'],
+    birch: ['TreeBirch', 'Tree2', 'Tree3'],
+    apple: ['Tree3', 'Tree4', 'Tree1'],
   };
   const BUSH_VARIANT_PREFS = {
     strawberry: ['Bush1', 'Bush2'],
@@ -521,9 +540,9 @@ export function createChunkManager({
     limestone: ['Rock3', 'Rock4'],
   };
   const ROCK_TINTS = {
-    flint: 0x8f97a3,
-    granite: 0xffffff,
-    limestone: 0xf2ead6,
+    flint: 0xbac2cc,
+    granite: 0xe6e9e4,
+    limestone: 0xf7f1e0,
   };
 
   function syncTreeOverlayRings(item) {
@@ -698,9 +717,9 @@ export function createChunkManager({
       if (!variantKey) return false;
 
       const sz = item.rockSize || 0.45;
-      // Нормированный камень (~1.35 м) * (0.62..1.55) => ~0.84..2.09 м
-      const rScale = 0.62 + Math.max(0, sz - 0.34) * 3.1;
-      const y = getGroundBaseY(item.x, item.z, 0.55 * rScale);
+      // Нормированный камень (~0.82 м) * (0.58..1.62) => ~0.48..1.33 м (без огромных чёрных глыб)
+      const rScale = 0.58 + Math.max(0, sz - 0.34) * 3.45;
+      const y = getGroundBaseY(item.x, item.z, 0.42 * rScale);
       if (item.mesh) item.mesh.position.y = y;
       dummyObj.position.set(item.x, y, item.z);
       dummyObj.rotation.set(0, item.rotY || 0, 0);

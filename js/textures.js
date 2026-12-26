@@ -164,18 +164,20 @@ function getCoreMaps() {
     };
   });
 
-  // 3. Берёзовая кора с тёмными горизонтальными чечевичками
-  const birch = createProceduralPair(128, 2, 2, 2.6, (u, v) => {
+  // 3. Берёзовая кора с контрастными тёмными горизонтальными чечевичками
+  const birch = createProceduralPair(256, 2, 2, 2.4, (u, v) => {
     const baseN = fbmXY(u, v, 8, 8, 3, 503);
-    const lenticel = fbmXY(u, v, 4, 24, 2, 617);
-    const isMark = lenticel > 0.67 ? (lenticel - 0.67) / 0.33 : 0;
-    const dark = Math.min(1, isMark * 2.2);
-    const paper = 216 + baseN * 32;
+    const lenticel = fbmXY(u, v, 3, 28, 2, 617);
+    const fineBand = fbmXY(u, v, 6, 48, 2, 673);
+    const isMark = lenticel > 0.63 ? (lenticel - 0.63) / 0.37 : 0;
+    const isFine = fineBand > 0.72 ? (fineBand - 0.72) / 0.28 : 0;
+    const dark = Math.min(1, isMark * 2.6 + isFine * 1.4);
+    const paper = 232 + baseN * 22;
     return {
-      r: paper * (1 - dark * 0.82) + 28 * dark,
-      g: (paper - 4) * (1 - dark * 0.82) + 26 * dark,
-      b: (paper - 14) * (1 - dark * 0.82) + 22 * dark,
-      h: 0.75 - dark * 0.55 + baseN * 0.2,
+      r: paper * (1 - dark * 0.88) + 22 * dark,
+      g: (paper - 3) * (1 - dark * 0.88) + 20 * dark,
+      b: (paper - 10) * (1 - dark * 0.88) + 18 * dark,
+      h: 0.78 - dark * 0.55 + baseN * 0.18,
     };
   });
 
@@ -206,6 +208,28 @@ function getCoreMaps() {
     return { r: c, g: c * 0.93, b: c * 0.84, h };
   });
 
+  // 6б. Торцевой спил пенька с годовыми кольцами и радиальными трещинками
+  const woodRings = createProceduralPair(128, 1, 1, 1.4, (u, v) => {
+    const dx = u - 0.5;
+    const dy = v - 0.5;
+    const dist = Math.hypot(dx, dy) * 2.0; // 0..1 от центра к коре
+    const ang = Math.atan2(dy, dx);
+    const wobble = fbmXY(u, v, 6, 6, 2, 1361) * 0.06;
+    const r = dist + wobble;
+    const rings = 0.5 + 0.5 * Math.sin(r * 44.0);
+    const fineRings = 0.5 + 0.5 * Math.sin(r * 92.0);
+    const crack = Math.abs(Math.sin(ang * 3.0 + 0.6)) < 0.035 && dist > 0.12 && dist < 0.86 ? 0.45 : 0;
+    const coreDark = dist < 0.22 ? (0.22 - dist) * 0.6 : 0;
+    const barkRim = dist > 0.89 ? Math.min(1, (dist - 0.89) / 0.11) : 0;
+    const tone = (0.78 + rings * 0.18 + fineRings * 0.06 - coreDark - crack) * (1 - barkRim * 0.62);
+    return {
+      r: 224 * tone,
+      g: 186 * tone,
+      b: 132 * tone,
+      h: 0.55 + rings * 0.25 - crack * 0.5,
+    };
+  });
+
   // 7. Карта нормалей ряби для воды
   const wSize = 128;
   const wHeights = new Float32Array(wSize * wSize);
@@ -221,7 +245,7 @@ function getCoreMaps() {
   }
   const waterNormal = buildNormalFromHeight(wHeights, wSize, 1.8, 5, 5);
 
-  cachedCoreMaps = { ground, bark, birch, foliage, rock, wood, waterNormal };
+  cachedCoreMaps = { ground, bark, birch, foliage, rock, wood, woodRings, waterNormal };
   return cachedCoreMaps;
 }
 
@@ -367,10 +391,11 @@ export function createWorldMaterials() {
     mushDot: new THREE.MeshStandardMaterial({ color: 0xf5f3ec, roughness: 0.8 }),
 
     woodCut: new THREE.MeshStandardMaterial({
-      color: 0xdcc294,
-      map: m.wood.map,
-      normalMap: m.wood.normalMap,
-      roughness: 0.82,
+      color: 0xf4e4c4,
+      map: m.woodRings.map,
+      normalMap: m.woodRings.normalMap,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughness: 0.84,
     }),
     woodBare: new THREE.MeshStandardMaterial({
       color: 0xc99c6b,

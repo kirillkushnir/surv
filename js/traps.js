@@ -1,17 +1,20 @@
 import * as THREE from 'three';
 import { WATER_LEVEL, getHeightAt, getPondFactor } from './world.js';
+import { mergeGeometries } from './utils/BufferGeometryUtils.js';
+import { getOrganicMeatMaterial } from './models.js';
 
 const MATS = {
-  rim: new THREE.MeshStandardMaterial({ color: 0x523f2c, roughness: 0.95 }),
+  rim: new THREE.MeshStandardMaterial({ color: 0x3b2f22, roughness: 0.96 }),
   hole: new THREE.MeshStandardMaterial({ color: 0x161412, roughness: 1.0 }),
-  twig: new THREE.MeshStandardMaterial({ color: 0x6b4b32, roughness: 0.9 }),
-  cover: new THREE.MeshStandardMaterial({ color: 0x4b7034, roughness: 0.88 }),
-  broken: new THREE.MeshStandardMaterial({ color: 0x635733, roughness: 0.92 }),
-  rope: new THREE.MeshStandardMaterial({ color: 0xd0ba8a, roughness: 0.82 }),
+  twig: new THREE.MeshStandardMaterial({ color: 0x5c422c, roughness: 0.92 }),
+  cover: new THREE.MeshStandardMaterial({ color: 0x4b5e30, roughness: 0.92 }),
+  dryGrass: new THREE.MeshStandardMaterial({ color: 0x72653b, roughness: 0.94 }),
+  broken: new THREE.MeshStandardMaterial({ color: 0x5c4d30, roughness: 0.92 }),
+  rope: new THREE.MeshStandardMaterial({ color: 0xc9b484, roughness: 0.85 }),
   boneJaw: new THREE.MeshStandardMaterial({ color: 0xded5be, roughness: 0.72 }),
   ironWood: new THREE.MeshStandardMaterial({ color: 0x423225, roughness: 0.92 }),
-  baitBerry: new THREE.MeshStandardMaterial({ color: 0xc93636, roughness: 0.45 }),
-  baitMeat: new THREE.MeshStandardMaterial({ color: 0xa84444, roughness: 0.55 }),
+  baitBerry: new THREE.MeshStandardMaterial({ color: 0xb83636, roughness: 0.55 }),
+  baitMeat: getOrganicMeatMaterial(),
   hitbox: new THREE.MeshBasicMaterial({ visible: false }),
   hareFur: new THREE.MeshStandardMaterial({ color: 0xa69b8a, roughness: 0.92 }),
   hareTail: new THREE.MeshStandardMaterial({ color: 0xebe8e0, roughness: 0.95 }),
@@ -26,17 +29,94 @@ const MATS = {
   eyePred: new THREE.MeshBasicMaterial({ color: 0xf2b538 }),
 };
 
+function mergeNonIdx(list) {
+  const arr = list.map((g) => {
+    const ni = g.index ? g.toNonIndexed() : g.clone();
+    if (!ni.attributes.normal) ni.computeVertexNormals();
+    if (!ni.attributes.uv) {
+      ni.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(ni.attributes.position.count * 2), 2));
+    }
+    g.dispose();
+    return ni;
+  });
+  const out = mergeGeometries(arr, false);
+  for (const a of arr) a.dispose();
+  return out;
+}
+
+// Органический приплюснутый кусок мяса (вместо гранёного рубина)
+function buildOrganicBaitGeo() {
+  const g = new THREE.SphereGeometry(0.105, 12, 8);
+  const pos = g.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    let x = pos.getX(i) * 1.32;
+    let y = pos.getY(i) * 0.42;
+    let z = pos.getZ(i) * 0.88;
+    // Лёгкая природная асимметрия стейка
+    const asym = 1.0 + Math.sin(x * 18 + z * 14) * 0.08;
+    pos.setXYZ(i, x * asym, y, z * (1.0 + Math.cos(x * 15) * 0.07));
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+// Реалистичная рама-решётка охотничьей ямы из тонких перекрещённых кольев и веток (1 draw call)
+function buildPitFrameGeo() {
+  const parts = [];
+  // 4 невысоких деревянных колышка по углам + перекладины рамки
+  const r = 0.56;
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const stake = new THREE.CylinderGeometry(0.022, 0.028, 0.22, 5);
+    stake.translate(Math.cos(a) * r, 0.07, Math.sin(a) * r);
+    parts.push(stake);
+
+    const rail = new THREE.CylinderGeometry(0.018, 0.02, r * 1.48, 5);
+    rail.rotateZ(Math.PI / 2);
+    rail.rotateY((i / 4) * Math.PI * 2);
+    rail.translate(Math.cos((i / 4) * Math.PI * 2 + Math.PI / 2) * (r * 0.68), 0.045, Math.sin((i / 4) * Math.PI * 2 + Math.PI / 2) * (r * 0.68));
+    parts.push(rail);
+  }
+  return mergeNonIdx(parts);
+}
+
+// Замаскированное дно из тонких веток и листьев (2 объединённые геометрии -> 2 draw calls)
+function buildPitCoverSticksGeo() {
+  const parts = [];
+  for (let i = 0; i < 6; i++) {
+    const stick = new THREE.CylinderGeometry(0.012, 0.016, 1.08 + (i % 2) * 0.14, 4);
+    stick.rotateZ(Math.PI / 2);
+    stick.rotateY((i / 6) * Math.PI + 0.18);
+    stick.translate((i % 3 - 1) * 0.08, 0.055 + (i % 2) * 0.012, ((i + 1) % 3 - 1) * 0.08);
+    parts.push(stick);
+  }
+  return mergeNonIdx(parts);
+}
+
+function buildPitCoverLitterGeo() {
+  const parts = [];
+  for (let i = 0; i < 14; i++) {
+    const a = i * 2.39996;
+    const rad = 0.12 + (i / 14) * 0.42;
+    const leaf = new THREE.PlaneGeometry(0.24 + (i % 3) * 0.05, 0.11 + (i % 2) * 0.04);
+    leaf.rotateX(-Math.PI / 2 + ((i % 3) - 1) * 0.08);
+    leaf.rotateY(a * 1.7);
+    leaf.translate(Math.cos(a) * rad, 0.072 + (i % 3) * 0.008, Math.sin(a) * rad);
+    parts.push(leaf);
+  }
+  return mergeNonIdx(parts);
+}
+
 const GEO = {
-  rim: new THREE.TorusGeometry(0.76, 0.14, 6, 12),
-  hole: new THREE.CircleGeometry(0.72, 12),
-  stick: new THREE.CylinderGeometry(0.02, 0.025, 1.45, 4),
-  leafMat: new THREE.CylinderGeometry(0.74, 0.78, 0.05, 10),
-  leafPatch: new THREE.DodecahedronGeometry(0.14, 0),
-  bait: new THREE.DodecahedronGeometry(0.11, 0),
-  brokenTwig: new THREE.CylinderGeometry(0.02, 0.02, 0.55, 4),
-  hitbox: new THREE.CylinderGeometry(0.92, 0.92, 0.55, 8),
-  snareRing: new THREE.TorusGeometry(0.28, 0.024, 5, 14),
-  jawRing: new THREE.TorusGeometry(0.46, 0.055, 6, 12),
+  pitFrame: buildPitFrameGeo(),
+  pitCoverSticks: buildPitCoverSticksGeo(),
+  pitCoverLitter: buildPitCoverLitterGeo(),
+  hole: new THREE.CircleGeometry(0.54, 12),
+  bait: buildOrganicBaitGeo(),
+  brokenTwig: new THREE.CylinderGeometry(0.016, 0.018, 0.48, 4),
+  hitbox: new THREE.CylinderGeometry(0.85, 0.85, 0.52, 8),
+  snareRing: new THREE.TorusGeometry(0.26, 0.018, 5, 14),
+  jawRing: new THREE.TorusGeometry(0.42, 0.042, 6, 12),
   box: new THREE.BoxGeometry(1, 1, 1),
   sphere: new THREE.SphereGeometry(0.5, 6, 5),
   cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 5),
@@ -146,46 +226,33 @@ export function createTrapSystem(ctx) {
 
   const traps = [];
 
-  // === 1. ЯМА-ЛОВУШКА ===
+  // === 1. ЯМА-ЛОВУШКА (реалистичная рамка из кольев и веток + подстилка из листьев, без «тарелки») ===
   function buildPitMesh() {
     const g = new THREE.Group();
 
-    const rim = new THREE.Mesh(GEO.rim, MATS.rim);
-    rim.rotation.x = Math.PI / 2;
-    rim.position.y = 0.05;
-    rim.receiveShadow = true;
-    g.add(rim);
+    const frame = new THREE.Mesh(GEO.pitFrame, MATS.twig);
+    frame.receiveShadow = true;
+    g.add(frame);
 
     const hole = new THREE.Mesh(GEO.hole, MATS.hole);
     hole.rotation.x = -Math.PI / 2;
-    hole.position.y = 0.03;
+    hole.position.y = 0.022;
     g.add(hole);
 
     const coverGroup = new THREE.Group();
-    for (let i = 0; i < 4; i++) {
-      const stick = new THREE.Mesh(GEO.stick, MATS.twig);
-      stick.rotation.z = Math.PI / 2;
-      stick.rotation.y = (i / 4) * Math.PI;
-      stick.position.y = 0.08;
-      coverGroup.add(stick);
-    }
-    const leafMat = new THREE.Mesh(GEO.leafMat, MATS.cover);
-    leafMat.position.y = 0.1;
-    leafMat.receiveShadow = true;
-    coverGroup.add(leafMat);
+    const sticks = new THREE.Mesh(GEO.pitCoverSticks, MATS.twig);
+    sticks.receiveShadow = true;
+    coverGroup.add(sticks);
 
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2;
-      const patch = new THREE.Mesh(GEO.leafPatch, MATS.cover);
-      patch.scale.set(1.3, 0.28, 1.1);
-      patch.position.set(Math.cos(a) * 0.36, 0.14, Math.sin(a) * 0.36);
-      coverGroup.add(patch);
-    }
+    const litter = new THREE.Mesh(GEO.pitCoverLitter, MATS.cover);
+    litter.receiveShadow = true;
+    coverGroup.add(litter);
+
     coverGroup.visible = false;
     g.add(coverGroup);
 
-    const baitMesh = new THREE.Mesh(GEO.bait, MATS.baitBerry);
-    baitMesh.position.y = 0.2;
+    const baitMesh = new THREE.Mesh(GEO.bait, MATS.baitMeat);
+    baitMesh.position.y = 0.105;
     baitMesh.visible = false;
     g.add(baitMesh);
 
@@ -193,7 +260,7 @@ export function createTrapSystem(ctx) {
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2 + 0.35;
       const br = new THREE.Mesh(GEO.brokenTwig, MATS.broken);
-      br.position.set(Math.cos(a) * 0.56, 0.16, Math.sin(a) * 0.56);
+      br.position.set(Math.cos(a) * 0.44, 0.14, Math.sin(a) * 0.44);
       br.rotation.set(0.55, a, 0.65);
       caughtGroup.add(br);
     }
@@ -204,7 +271,7 @@ export function createTrapSystem(ctx) {
     g.add(caughtGroup);
 
     const hit = new THREE.Mesh(GEO.hitbox, MATS.hitbox);
-    hit.position.y = 0.25;
+    hit.position.y = 0.24;
     g.add(hit);
 
     g.userData.coverGroup = coverGroup;
@@ -219,22 +286,23 @@ export function createTrapSystem(ctx) {
     const g = new THREE.Group();
 
     // Колышек-фиксатор
-    addPart(g, GEO.cyl, MATS.twig, [-0.36, 0.24, 0], [0.07, 0.5, 0.07], [0, 0, -0.15]);
+    addPart(g, GEO.cyl, MATS.twig, [-0.36, 0.24, 0], [0.055, 0.48, 0.055], [0, 0, -0.15]);
 
     // Упругий прут (при взведении согнут, при срабатывании распрямляется)
     const polePivot = new THREE.Group();
     polePivot.position.set(-0.42, 0.04, 0);
-    addPart(polePivot, GEO.cyl, MATS.twig, [0, 0.52, 0], [0.055, 1.08, 0.055]);
+    addPart(polePivot, GEO.cyl, MATS.twig, [0, 0.52, 0], [0.042, 1.06, 0.042]);
     g.add(polePivot);
 
     // Петля силка на земле
     const noose = new THREE.Mesh(GEO.snareRing, MATS.rope);
     noose.rotation.x = -Math.PI / 2;
-    noose.position.set(0.08, 0.06, 0);
+    noose.position.set(0.08, 0.05, 0);
     g.add(noose);
 
     const baitMesh = new THREE.Mesh(GEO.bait, MATS.baitBerry);
-    baitMesh.position.set(0.08, 0.11, 0);
+    baitMesh.position.set(0.08, 0.075, 0);
+    baitMesh.scale.setScalar(0.75);
     baitMesh.visible = false;
     g.add(baitMesh);
 

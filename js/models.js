@@ -36,11 +36,22 @@ const MATS = {
   mushPink: new THREE.MeshStandardMaterial({ color: 0xcf8e5d, roughness: 0.56 }),
   egg: new THREE.MeshStandardMaterial({ color: 0xdce6d8, roughness: 0.4 }),
   eggCooked: new THREE.MeshStandardMaterial({ color: 0xf2b949, roughness: 0.55 }),
-  meatRaw: new THREE.MeshStandardMaterial({ color: 0xb04848, roughness: 0.48 }),
+  meatRaw: new THREE.MeshStandardMaterial({ color: 0x8f302c, roughness: 0.65 }),
   meatDried: new THREE.MeshStandardMaterial({ color: 0x6b2f21, roughness: 0.82 }),
-  venom: new THREE.MeshStandardMaterial({ color: 0x56a832, roughness: 0.22, metalness: 0.1 }),
+  // Тёмно-изумрудный влажный яд для самого острия (без кислотной заливки всего наконечника)
+  venom: new THREE.MeshStandardMaterial({
+    color: 0x1a5e28,
+    emissive: 0x0b2a12,
+    emissiveIntensity: 0.65,
+    roughness: 0.16,
+    metalness: 0.08,
+  }),
+  leather: new THREE.MeshStandardMaterial({ color: 0x4b3523, roughness: 0.86 }),
+  bobberRed: new THREE.MeshStandardMaterial({ color: 0xc2382b, roughness: 0.45 }),
+  bobberWhite: new THREE.MeshStandardMaterial({ color: 0xebe8df, roughness: 0.5 }),
+  line: new THREE.MeshBasicMaterial({ color: 0xd8dfd8, transparent: true, opacity: 0.65 }),
   // Новые материалы v1.5
-  bone: new THREE.MeshStandardMaterial({ color: 0xe6dfc8, roughness: 0.62 }),
+  bone: new THREE.MeshStandardMaterial({ color: 0xe8e0cb, roughness: 0.62 }),
   hideRaw: new THREE.MeshStandardMaterial({ color: 0x8c6240, map: PBR.wood.map, roughness: 0.92 }),
   hideTanned: new THREE.MeshStandardMaterial({ color: 0xc29563, map: PBR.wood.map, roughness: 0.82 }),
   herbGreen: new THREE.MeshStandardMaterial({ color: 0x4b8a3b, roughness: 0.76 }),
@@ -49,6 +60,68 @@ const MATS = {
   poultice: new THREE.MeshStandardMaterial({ color: 0x5f8545, roughness: 0.85 }),
 };
 
+let cachedOrganicMeatMat = null;
+export function getOrganicMeatMaterial() {
+  if (cachedOrganicMeatMat) return cachedOrganicMeatMat;
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+    const s = 128;
+    const c = document.createElement('canvas');
+    c.width = s;
+    c.height = s;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      const grad = ctx.createRadialGradient(s * 0.48, s * 0.48, 6, s * 0.5, s * 0.5, s * 0.52);
+      grad.addColorStop(0.0, '#7c2520');
+      grad.addColorStop(0.55, '#681e1a');
+      grad.addColorStop(1.0, '#4d1815');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, s, s);
+
+      // Органические волокна и белые жировые прожилки
+      ctx.strokeStyle = 'rgba(232, 214, 198, 0.55)';
+      ctx.lineWidth = 2.2;
+      for (let i = 0; i < 9; i++) {
+        ctx.beginPath();
+        const y0 = 14 + i * 12;
+        ctx.moveTo(8, y0);
+        ctx.bezierCurveTo(s * 0.35, y0 - 8 + (i % 3) * 6, s * 0.65, y0 + 10 - (i % 2) * 8, s - 8, y0 + 2);
+        ctx.stroke();
+      }
+      // Тёмно-красные мышечные полосы
+      ctx.strokeStyle = 'rgba(60, 12, 10, 0.36)';
+      ctx.lineWidth = 3.0;
+      for (let i = 0; i < 7; i++) {
+        ctx.beginPath();
+        const y0 = 18 + i * 15;
+        ctx.moveTo(10, y0);
+        ctx.quadraticCurveTo(s * 0.5, y0 + 8, s - 10, y0 - 4);
+        ctx.stroke();
+      }
+      // Маленькая белая косточка в срезе
+      ctx.fillStyle = '#e8dfd0';
+      ctx.beginPath();
+      ctx.ellipse(s * 0.66, s * 0.44, 11, 8, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#8b4a3e';
+      ctx.beginPath();
+      ctx.ellipse(s * 0.66, s * 0.44, 4.5, 3.2, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      cachedOrganicMeatMat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.65,
+        metalness: 0.0,
+      });
+      return cachedOrganicMeatMat;
+    }
+  }
+  cachedOrganicMeatMat = MATS.meatRaw;
+  return cachedOrganicMeatMat;
+}
+
 export function createToolMesh(toolOrType) {
   const tool = typeof toolOrType === 'string' ? { toolType: toolOrType } : toolOrType;
   const toolType = tool.toolType;
@@ -56,56 +129,131 @@ export function createToolMesh(toolOrType) {
   const g = new THREE.Group();
 
   if (toolType === 'axe') {
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.85, 5), MATS.wood);
-    shaft.position.y = 0.25;
-    g.add(shaft);
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.16, 0.1), MATS.stone);
-    head.position.set(0.08, 0.56, 0);
-    g.add(head);
-    const tie = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.1, 0.12), MATS.rope);
-    tie.position.set(0.01, 0.54, 0);
-    g.add(tie);
-  } else if (toolType === 'rod') {
-    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.035, 1.65, 5), MATS.wood);
-    pole.position.y = 0.75;
-    g.add(pole);
-    const reel = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.06, 6), MATS.rope);
-    reel.rotation.z = Math.PI / 2;
-    reel.position.set(0, 0.2, 0.05);
-    g.add(reel);
-  } else if (toolType === 'bow') {
-    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.42, 5), MATS.wood);
-    grip.position.set(0, 0, 0.09);
+    // Аккуратное изогнутое топорище из 3 сегментов
+    const lowerHaft = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.022, 0.30, 6), MATS.wood);
+    lowerHaft.position.set(0.008, 0.04, 0);
+    lowerHaft.rotation.z = -0.08;
+    g.add(lowerHaft);
+    const midHaft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.017, 0.24, 6), MATS.wood);
+    midHaft.position.set(0.0, 0.28, 0);
+    midHaft.rotation.z = 0.05;
+    g.add(midHaft);
+    const topHaft = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.019, 0.16, 6), MATS.wood);
+    topHaft.position.set(-0.005, 0.46, 0);
+    g.add(topHaft);
+    // Кожаная обмотка рукояти
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.021, 0.022, 0.14, 6), MATS.leather);
+    grip.position.set(0.009, -0.02, 0);
+    grip.rotation.z = -0.08;
     g.add(grip);
-    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.025, 0.48, 5), MATS.wood);
-    upper.position.set(0, 0.37, -0.02);
-    upper.rotation.x = -0.52;
+    // Каменный/кремнёвый клин с обухом и заострённым лезвием
+    const poll = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.072, 0.044), MATS.stone);
+    poll.position.set(-0.02, 0.47, 0);
+    g.add(poll);
+    const blade = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.056, 0.13, 4), MATS.flint);
+    blade.rotation.z = -Math.PI / 2;
+    blade.rotation.x = Math.PI / 4;
+    blade.scale.set(0.95, 1.0, 0.46);
+    blade.position.set(0.075, 0.47, 0);
+    g.add(blade);
+    // Перекрёстная обмотка верёвкой/кожей
+    const lashA = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.078, 0.052), MATS.rope);
+    lashA.position.set(-0.002, 0.47, 0);
+    lashA.rotation.z = 0.22;
+    g.add(lashA);
+    const lashB = new THREE.Mesh(new THREE.BoxGeometry(0.062, 0.076, 0.054), MATS.leather);
+    lashB.position.set(-0.002, 0.47, 0);
+    lashB.rotation.z = -0.22;
+    g.add(lashB);
+  } else if (toolType === 'rod') {
+    // Тонкий конусный гибкий прут удочки (без вида толстой дубины)
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.02, 0.26, 6), MATS.leather);
+    handle.position.y = 0.05;
+    g.add(handle);
+    const blank = new THREE.Mesh(new THREE.CylinderGeometry(0.0055, 0.016, 1.38, 6), MATS.wood);
+    blank.position.y = 0.84;
+    g.add(blank);
+    // Катушка + пропускные кольца
+    const reel = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 0.036, 8), MATS.leather);
+    reel.rotation.z = Math.PI / 2;
+    reel.position.set(0, 0.16, 0.034);
+    g.add(reel);
+    for (const gy of [0.58, 0.96, 1.32, 1.52]) {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.011, 0.0025, 4, 8), MATS.stone);
+      ring.position.set(0, gy, 0.014);
+      ring.rotation.x = Math.PI / 2;
+      g.add(ring);
+    }
+    // Тонкая леска и маленький красно-белый поплавок на конце
+    const line = new THREE.Mesh(new THREE.CylinderGeometry(0.0018, 0.0018, 0.34, 4), MATS.line);
+    line.position.set(0, 1.35, 0.028);
+    g.add(line);
+    const bobTop = new THREE.Mesh(new THREE.SphereGeometry(0.016, 6, 5), MATS.bobberRed);
+    bobTop.scale.set(0.85, 1.25, 0.85);
+    bobTop.position.set(0, 1.19, 0.028);
+    g.add(bobTop);
+    const bobBot = new THREE.Mesh(new THREE.SphereGeometry(0.014, 6, 5), MATS.bobberWhite);
+    bobBot.scale.set(0.85, 1.1, 0.85);
+    bobBot.position.set(0, 1.168, 0.028);
+    g.add(bobBot);
+  } else if (toolType === 'bow') {
+    const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.34, 6), MATS.leather);
+    grip.position.set(0, 0, 0.08);
+    g.add(grip);
+    const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.019, 0.46, 6), MATS.wood);
+    upper.position.set(0, 0.35, -0.02);
+    upper.rotation.x = -0.5;
     g.add(upper);
-    const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.018, 0.48, 5), MATS.wood);
-    lower.position.set(0, -0.37, -0.02);
-    lower.rotation.x = 0.52;
+    const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.012, 0.46, 6), MATS.wood);
+    lower.position.set(0, -0.35, -0.02);
+    lower.rotation.x = 0.5;
     g.add(lower);
-    const str = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, 1.14, 4), MATS.rope);
-    str.position.set(0, 0, -0.14);
+    const str = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.005, 1.08, 4), MATS.rope);
+    str.position.set(0, 0, -0.13);
     g.add(str);
   } else if (toolType === 'spear') {
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 1.5, 5), MATS.wood);
-    shaft.position.y = 0.5;
+    // Более тонкое натуральное древко
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.021, 1.40, 6), MATS.wood);
+    shaft.position.y = 0.46;
     g.add(shaft);
-    const tipMat = (tool.poisonCharges || 0) > 0 ? MATS.venom : isBone ? MATS.bone : MATS.flint;
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.07, 0.3, 4), tipMat);
-    tip.position.y = 1.33;
-    g.add(tip);
-    if (isBone) {
-      const tie = new THREE.Mesh(new THREE.CylinderGeometry(0.044, 0.044, 0.08, 6), MATS.rope);
-      tie.position.y = 1.18;
-      g.add(tie);
+    // Обмотка верёвкой и кожей у основания наконечника
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.022, 0.09, 7), MATS.leather);
+    collar.position.y = 1.13;
+    g.add(collar);
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.0255, 0.0255, 0.04, 7), MATS.rope);
+    cord.position.y = 1.15;
+    g.add(cord);
+    // Плоский вытянутый костяной/кремнёвый наконечник реалистичного размера (в 2 раза аккуратнее)
+    const baseTipMat = isBone ? MATS.bone : MATS.flint;
+    const tipBase = new THREE.Mesh(new THREE.ConeGeometry(0.036, 0.19, 4), baseTipMat);
+    tipBase.scale.set(1.0, 1.0, 0.36);
+    tipBase.position.y = 1.265;
+    g.add(tipBase);
+    // Яд — только тёмно-изумрудный влажный налёт на самом острие + мелкие капельки
+    if ((tool.poisonCharges || 0) > 0) {
+      const venomEdge = new THREE.Mesh(new THREE.ConeGeometry(0.021, 0.095, 4), MATS.venom);
+      venomEdge.scale.set(1.04, 1.0, 0.42);
+      venomEdge.position.y = 1.32;
+      g.add(venomEdge);
+      const dropGeo = new THREE.SphereGeometry(0.0085, 5, 4);
+      const d1 = new THREE.Mesh(dropGeo, MATS.venom);
+      d1.scale.set(0.8, 1.35, 0.8);
+      d1.position.set(0.012, 1.29, 0.006);
+      g.add(d1);
+      const d2 = new THREE.Mesh(dropGeo, MATS.venom);
+      d2.scale.set(0.7, 1.2, 0.7);
+      d2.position.set(-0.01, 1.325, -0.005);
+      g.add(d2);
     }
   } else if (toolType === 'knife') {
-    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.22, 5), isBone ? MATS.rope : MATS.wood);
+    const handle = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.022, 0.18, 6), isBone ? MATS.leather : MATS.wood);
     g.add(handle);
-    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.28, 4), isBone ? MATS.bone : MATS.flint);
-    blade.position.y = 0.23;
+    const guard = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.024, 0.028, 6), MATS.rope);
+    guard.position.y = 0.095;
+    g.add(guard);
+    const blade = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.21, 4), isBone ? MATS.bone : MATS.flint);
+    blade.scale.set(1.0, 1.0, 0.34);
+    blade.position.y = 0.205;
     g.add(blade);
   } else if (toolType === 'vessel') {
     const isBark = tool.name && tool.name.includes('Берест');
@@ -263,15 +411,19 @@ export function createResourceMesh(name) {
     r.rotation.x = Math.PI;
     g.add(r);
   } else if (name === 'Стрела' || name === 'Отравленная стрела') {
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.62, 4), MATS.wood);
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.62, 5), MATS.wood);
     g.add(shaft);
-    const tip = new THREE.Mesh(
-      new THREE.ConeGeometry(0.036, 0.12, 4),
-      name === 'Отравленная стрела' ? MATS.venom : MATS.flint
-    );
+    const tip = new THREE.Mesh(new THREE.ConeGeometry(0.024, 0.095, 4), MATS.flint);
+    tip.scale.set(1, 1, 0.4);
     tip.position.y = 0.34;
     g.add(tip);
-    const fletch = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 0.015), MATS.birch);
+    if (name === 'Отравленная стрела') {
+      const vTip = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.05, 4), MATS.venom);
+      vTip.scale.set(1.05, 1, 0.45);
+      vTip.position.y = 0.368;
+      g.add(vTip);
+    }
+    const fletch = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.095, 0.01), MATS.birch);
     fletch.position.y = -0.25;
     g.add(fletch);
   } else if (name === 'Земляника' || name === 'Волчья ягода') {
@@ -318,9 +470,9 @@ export function createResourceMesh(name) {
         ? MATS.fishCooked
         : name === 'Вяленое мясо' || name === 'Копчёное мясо'
           ? MATS.meatDried
-          : MATS.meatRaw;
-    const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(0.11, 0), mat);
-    chunk.scale.set(1.25, 0.72, 0.85);
+          : getOrganicMeatMaterial();
+    const chunk = new THREE.Mesh(new THREE.SphereGeometry(0.105, 10, 7), mat);
+    chunk.scale.set(1.28, 0.44, 0.88);
     g.add(chunk);
   } else if (name === 'Змеиный яд') {
     const sac = new THREE.Mesh(new THREE.SphereGeometry(0.085, 7, 6), MATS.venom);

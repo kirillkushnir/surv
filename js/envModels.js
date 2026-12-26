@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/GLTFLoader.js';
+import { mergeGeometries } from './utils/BufferGeometryUtils.js';
 
 /**
  * Конфигурация 3D-моделей окружения (удобная ручная подгонка масштаба, посадки и теней).
@@ -9,8 +10,8 @@ import { GLTFLoader } from './lib/GLTFLoader.js';
  * к targetSize (по оси height / maxXZ / maxDim), после чего умножается на scale
  * и смещается по вертикали на yOffset.
  * Для деревьев (tree) дополнительно автоматически замеряется реальный центр и радиус
- * ствола на высоте 0.75–1.25 м, чтобы ствол стоял строго в (0, 0), а зарубки и снятая кора
- * плотно облегали ствол.
+ * ствола на высоте 0.75–1.25 м, чтобы ствол стоял строго в (0, 0), а зарубки, пеньки
+ * и снятая кора плотно совпадали со стволом.
  */
 export const ENV_CONFIG = {
   tree: {
@@ -29,6 +30,18 @@ export const ENV_CONFIG = {
     receiveShadow: true,
     isFoliageAsset: true,
     maxInstancesPerVariant: 320,
+  },
+  spruce: {
+    url: './assets/Spruce.glb', // автопроверка: если появится в ./assets/, грузится через InstancedMesh
+    normalizeAxis: 'height',
+    targetSize: 9.2,
+    scale: 1.0,
+    yOffset: -0.32,
+    trunkRadius: 0.145,
+    castShadow: true,
+    receiveShadow: true,
+    isFoliageAsset: true,
+    maxInstancesPerVariant: 340,
   },
   bush: {
     variants: [
@@ -53,11 +66,11 @@ export const ENV_CONFIG = {
       { key: 'Rock4', url: './assets/Rock4.glb' },
     ],
     normalizeAxis: 'maxXZ',
-    targetSize: 1.35, // с разбросом даёт ~0.8–2.2 м
+    targetSize: 0.82, // уменьшено на ~40%: декоративные камни 0.40–0.85 м, добываемые валуны 0.95–1.35 м
     scale: 1.0,
-    yOffset: -0.2,
-    castShadow: true,
-    castShadowHighOnly: true, // без shadow-pass на мобильных и low/medium
+    yOffset: -0.16,
+    castShadow: false, // экономим shadow-pass draw calls на Ультра
+    castShadowHighOnly: false,
     receiveShadow: true,
     isFoliageAsset: false,
     maxInstancesPerVariant: 220,
@@ -65,11 +78,11 @@ export const ENV_CONFIG = {
   snag: {
     variants: [{ key: 'Snag', url: './assets/Snag.glb' }],
     normalizeAxis: 'maxDim',
-    targetSize: 2.4, // ~2.0–3.5 м
+    targetSize: 2.3,
     scale: 1.0,
     yOffset: -0.18,
-    castShadow: true,
-    castShadowHighOnly: true,
+    castShadow: false,
+    castShadowHighOnly: false,
     receiveShadow: true,
     isFoliageAsset: false,
     maxInstancesPerVariant: 160,
@@ -77,11 +90,11 @@ export const ENV_CONFIG = {
   trunk: {
     variants: [{ key: 'Trunk', url: './assets/Trunk.glb' }],
     normalizeAxis: 'maxDim',
-    targetSize: 3.0, // ~2.0–3.5 м
+    targetSize: 2.9,
     scale: 1.0,
     yOffset: -0.22,
-    castShadow: true,
-    castShadowHighOnly: true,
+    castShadow: false,
+    castShadowHighOnly: false,
     receiveShadow: true,
     isFoliageAsset: false,
     maxInstancesPerVariant: 160,
@@ -159,11 +172,16 @@ function optimizeMaterial(mat, { isFoliageAsset, category, rockFallbackMat }) {
   }
 
   // Если у камня (например, Rock1/Rock3/Rock4) при экспорте UDIM потерялся BaseColor —
-  // подхватываем общую PBR-текстуру камня, чтобы валун не был плоским серым.
-  if (category === 'rock' && !mat.map && rockFallbackMat) {
-    if (rockFallbackMat.map) mat.map = rockFallbackMat.map;
-    if (!mat.normalMap && rockFallbackMat.normalMap) mat.normalMap = rockFallbackMat.normalMap;
-    if (mat.roughness !== undefined) mat.roughness = Math.max(0.82, mat.roughness);
+  // подхватываем общую PBR-текстуру камня и осветляем тон, чтобы камни не выглядели как уголь.
+  if (category === 'rock') {
+    if (!mat.map && rockFallbackMat) {
+      if (rockFallbackMat.map) mat.map = rockFallbackMat.map;
+      if (!mat.normalMap && rockFallbackMat.normalMap) mat.normalMap = rockFallbackMat.normalMap;
+    }
+    if (mat.color) mat.color.setHex(0xe2e6de);
+    if (mat.emissive) mat.emissive.setHex(0x0c0e0c);
+    if (mat.roughness !== undefined) mat.roughness = Math.max(0.84, mat.roughness);
+    if (mat.metalness !== undefined) mat.metalness = Math.min(0.04, mat.metalness);
   }
 
   mat.needsUpdate = true;
@@ -545,27 +563,348 @@ export function createEnvModelsManager({
     return promise;
   }
 
+  // Высококонтрастная процедурная текстура белой берёзовой коры с чечевичками и тёмным основанием
+  function createHighContrastBirchBarkTex() {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    const w = 256;
+    const h = 512;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+
+    // Кремово-белая береста
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0.0, '#f3f1ea');
+    bg.addColorStop(0.74, '#ece8dc');
+    bg.addColorStop(0.88, '#9b9485');
+    bg.addColorStop(1.0, '#2c2722');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+
+    // Лёгкие бумажные слои
+    let seed = 4219;
+    const rnd = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 45; i++) {
+      const y = rnd() * h * 0.85;
+      ctx.fillStyle = rnd() > 0.5 ? 'rgba(218, 210, 192, 0.32)' : 'rgba(255, 254, 250, 0.28)';
+      ctx.fillRect(0, y, w, 2 + rnd() * 6);
+    }
+
+    // Контрастные чёрные горизонтальные чечевички и сучки
+    for (let i = 0; i < 190; i++) {
+      const x = rnd() * w;
+      const y = rnd() * h * 0.86;
+      const lw = 10 + rnd() * 34;
+      const lh = 1.6 + rnd() * 3.4;
+      ctx.fillStyle = `rgba(26, 24, 22, ${(0.62 + rnd() * 0.34).toFixed(2)})`;
+      ctx.fillRect(x, y, lw, lh);
+      if (x + lw > w) ctx.fillRect(x - w, y, lw, lh);
+    }
+    // Более крупные тёмные «глазки» и трещины коры
+    for (let i = 0; i < 22; i++) {
+      const x = rnd() * w;
+      const y = rnd() * h * 0.84;
+      const rw = 16 + rnd() * 26;
+      const rh = 4 + rnd() * 6;
+      ctx.fillStyle = 'rgba(22, 20, 18, 0.88)';
+      ctx.beginPath();
+      ctx.ellipse(x, y, rw * 0.5, rh * 0.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Тёмная трещиноватая кора у самого основания
+    for (let i = 0; i < 55; i++) {
+      const x = rnd() * w;
+      const y = h * 0.82 + rnd() * h * 0.18;
+      ctx.fillStyle = `rgba(24, 21, 18, ${(0.55 + rnd() * 0.4).toFixed(2)})`;
+      ctx.fillRect(x, y, 4 + rnd() * 10, 14 + rnd() * 36);
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(2, 2);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  function registerBirchVariant() {
+    if (variantsByKey.has('TreeBirch')) return;
+    const base = variantsByKey.get('Tree2') || variantsByKey.get('Tree3') || variantsByKey.get('Tree1');
+    if (!base || !base.parts.length) return;
+
+    const birchTex = createHighContrastBirchBarkTex();
+    const birchParts = base.parts.map((part) => {
+      if (!part.isFoliage) {
+        const cloned = Array.isArray(part.material)
+          ? part.material.map((m) => m.clone())
+          : part.material.clone();
+        const matsArr = Array.isArray(cloned) ? cloned : [cloned];
+        for (const m of matsArr) {
+          if (birchTex) m.map = birchTex;
+          if (m.color) m.color.setHex(0xffffff);
+          if (m.roughness !== undefined) m.roughness = 0.82;
+          m.needsUpdate = true;
+        }
+        return { geometry: part.geometry, material: cloned, isFoliage: false };
+      } else {
+        const cloned = Array.isArray(part.material)
+          ? part.material.map((m) => m.clone())
+          : part.material.clone();
+        const matsArr = Array.isArray(cloned) ? cloned : [cloned];
+        for (const m of matsArr) {
+          if (m.color) m.color.setHex(0xdcf4bc); // свежая светлая берёзовая листва
+          m.needsUpdate = true;
+        }
+        return { geometry: part.geometry, material: cloned, isFoliage: true };
+      }
+    });
+
+    variantsByKey.set('TreeBirch', {
+      key: 'TreeBirch',
+      url: base.url,
+      category: 'tree',
+      cfg: base.cfg,
+      parts: birchParts,
+      trunkRadius: base.trunkRadius,
+      bushMetrics: null,
+      pool: null,
+    });
+    if (!loadedKeysByCategory.has('tree')) loadedKeysByCategory.set('tree', []);
+    loadedKeysByCategory.get('tree').push('TreeBirch');
+  }
+
+  // Текстура хвойных лап ели для процедурного InstancedMesh (фоллбэк до появления ./assets/Spruce.glb)
+  function createSpruceNeedleTex() {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+    const s = 128;
+    const c = document.createElement('canvas');
+    c.width = s;
+    c.height = s;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#24452b';
+    ctx.fillRect(0, 0, s, s);
+    let seed = 9187;
+    const rnd = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 420; i++) {
+      const x = rnd() * s;
+      const y = rnd() * s;
+      const len = 8 + rnd() * 14;
+      const ang = (rnd() - 0.5) * 1.1 + Math.PI * 0.5;
+      const g = 54 + Math.floor(rnd() * 44);
+      const r = 24 + Math.floor(rnd() * 24);
+      const b = 30 + Math.floor(rnd() * 20);
+      ctx.strokeStyle = `rgb(${r},${g},${b})`;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      ctx.stroke();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 2);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  // Многоярусная ель (6 неровных нависающих ярусов лап + красновато-бурый ствол + шишки = 3 InstancedMesh на всю карту)
+  function registerProceduralSpruce() {
+    if (variantsByKey.has('Spruce')) return;
+    const spCfg = config.spruce || config.tree;
+
+    const mergeNonIndexed = (geos) => {
+      const list = geos.map((g) => {
+        const ni = g.index ? g.toNonIndexed() : g.clone();
+        if (!ni.attributes.normal) ni.computeVertexNormals();
+        if (!ni.attributes.uv) {
+          const cnt = ni.attributes.position.count;
+          ni.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(cnt * 2), 2));
+        }
+        g.dispose();
+        return ni;
+      });
+      const merged = mergeGeometries(list, false);
+      for (const l of list) l.dispose();
+      return merged;
+    };
+
+    // 1. Красновато-бурый ствол с расширением к корням и заглублением -0.35 м
+    const trunkBase = new THREE.CylinderGeometry(0.04, 0.175, 8.6, 8, 1);
+    trunkBase.translate(0, 8.6 * 0.5 - 0.35, 0);
+    const rootFlare = new THREE.CylinderGeometry(0.16, 0.25, 0.85, 8, 1);
+    rootFlare.translate(0, 0.08, 0);
+    const trunkGeo = mergeNonIndexed([trunkBase, rootFlare]);
+    trunkGeo.computeBoundingBox();
+    trunkGeo.computeBoundingSphere();
+
+    const baseBarkMat =
+      worldMaterials && worldMaterials.bark && worldMaterials.bark.pine
+        ? worldMaterials.bark.pine.clone()
+        : new THREE.MeshStandardMaterial({ color: 0x5c3a28, roughness: 0.94 });
+    if (baseBarkMat.color) baseBarkMat.color.setHex(0x6e432c);
+    baseBarkMat.needsUpdate = true;
+
+    // 2. 6 неровных нависающих ярусов тёмно-хвойных лап с зубчатым нижним краем
+    const tiers = [
+      { y: 2.35, h: 2.05, r: 2.08, segs: 11, rot: 0.1 },
+      { y: 3.55, h: 1.95, r: 1.80, segs: 11, rot: 0.72 },
+      { y: 4.70, h: 1.85, r: 1.48, segs: 10, rot: 1.38 },
+      { y: 5.80, h: 1.72, r: 1.16, segs: 10, rot: 2.05 },
+      { y: 6.82, h: 1.56, r: 0.84, segs: 9, rot: 2.75 },
+      { y: 7.75, h: 1.50, r: 0.52, segs: 8, rot: 0.45 },
+    ];
+    const boughGeos = [];
+    for (let ti = 0; ti < tiers.length; ti++) {
+      const t = tiers[ti];
+      const cone = new THREE.ConeGeometry(t.r, t.h, t.segs, 2, false);
+      const pos = cone.attributes.position;
+      const cols = new Float32Array(pos.count * 3);
+      const col = new THREE.Color();
+      for (let i = 0; i < pos.count; i++) {
+        let vx = pos.getX(i);
+        let vy = pos.getY(i);
+        let vz = pos.getZ(i);
+        const rad = Math.hypot(vx, vz);
+        const ang = Math.atan2(vz, vx);
+        // Неровные нависающие хвойные лапы по нижнему краю яруса
+        if (rad > 0.05) {
+          const lobe = Math.sin(ang * 5 + ti * 1.9) * 0.14 + Math.cos(ang * 3 - ti * 1.1) * 0.09;
+          const droop = vy < 0 ? -Math.abs(lobe) * 0.55 - 0.12 : 0;
+          const rScale = 1.0 + lobe;
+          vx *= rScale;
+          vz *= rScale;
+          vy += droop;
+          pos.setXYZ(i, vx, vy, vz);
+        }
+        // Естественный градиент глубины хвои: тёмная под кроной, свежее на кончиках и вершине
+        const tipFactor = Math.min(1, rad / Math.max(0.1, t.r));
+        const heightFactor = (ti / (tiers.length - 1)) * 0.22;
+        const bright = 0.56 + tipFactor * 0.34 + heightFactor + (vy > 0 ? 0.1 : -0.08);
+        col.setRGB(0.24 * bright, 0.48 * bright, 0.28 * bright);
+        cols[i * 3] = col.r;
+        cols[i * 3 + 1] = col.g;
+        cols[i * 3 + 2] = col.b;
+      }
+      cone.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      cone.rotateY(t.rot);
+      cone.translate(0, t.y, 0);
+      cone.computeVertexNormals();
+      boughGeos.push(cone);
+    }
+    const foliageGeo = mergeNonIndexed(boughGeos);
+    foliageGeo.computeBoundingBox();
+    foliageGeo.computeBoundingSphere();
+
+    const needleTex = createSpruceNeedleTex();
+    const foliageMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      vertexColors: true,
+      map: needleTex,
+      roughness: 0.88,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
+    });
+
+    // 3. Тёмно-коричневые шишки, свисающие с нижних и средних веток
+    const coneGeos = [];
+    const coneRings = [
+      { y: 1.62, r: 1.48, n: 6, phase: 0.3 },
+      { y: 2.86, r: 1.24, n: 5, phase: 1.1 },
+      { y: 4.02, r: 0.96, n: 4, phase: 0.7 },
+    ];
+    for (const cr of coneRings) {
+      for (let i = 0; i < cr.n; i++) {
+        const a = (i / cr.n) * Math.PI * 2 + cr.phase;
+        const sc = new THREE.ConeGeometry(0.055, 0.16, 5);
+        sc.rotateX(Math.PI); // острым концом вниз
+        sc.translate(Math.cos(a) * cr.r, cr.y - (i % 2) * 0.1, Math.sin(a) * cr.r);
+        coneGeos.push(sc);
+      }
+    }
+    const conesGeo = mergeNonIndexed(coneGeos);
+    conesGeo.computeBoundingBox();
+    conesGeo.computeBoundingSphere();
+    const conesMat = new THREE.MeshStandardMaterial({
+      color: 0x4f301b,
+      roughness: 0.85,
+    });
+
+    variantsByKey.set('Spruce', {
+      key: 'Spruce',
+      url: 'procedural:spruce',
+      category: 'tree',
+      cfg: spCfg,
+      parts: [
+        { geometry: trunkGeo, material: baseBarkMat, isFoliage: false },
+        { geometry: foliageGeo, material: foliageMat, isFoliage: true },
+        { geometry: conesGeo, material: conesMat, isFoliage: true },
+      ],
+      trunkRadius: spCfg.trunkRadius || 0.145,
+      bushMetrics: null,
+      pool: null,
+    });
+    if (!loadedKeysByCategory.has('tree')) loadedKeysByCategory.set('tree', []);
+    loadedKeysByCategory.get('tree').push('Spruce');
+  }
+
+  async function tryLoadOptionalSpruce() {
+    const spCfg = config.spruce;
+    if (spCfg && spCfg.url && typeof fetch === 'function') {
+      try {
+        const res = await fetch(spCfg.url, { method: 'HEAD' });
+        if (res && res.ok) {
+          const ok = await loadVariant('tree', { key: 'Spruce', url: spCfg.url }, spCfg);
+          if (ok) return;
+        }
+      } catch {
+        // Нет ./assets/Spruce.glb — используем многоярусную процедурную ель без шума в консоли
+      }
+    }
+    registerProceduralSpruce();
+  }
+
   async function preloadAll(onProgress = null) {
     const items = [];
     for (const [category, cfg] of Object.entries(config)) {
-      for (const variant of cfg.variants || []) {
+      if (!Array.isArray(cfg.variants)) continue;
+      for (const variant of cfg.variants) {
         items.push({ category, variant, cfg });
       }
     }
     let done = 0;
-    const total = Math.max(1, items.length);
-    await Promise.all(
-      items.map(async ({ category, variant, cfg }) => {
+    const total = Math.max(1, items.length + 1);
+    await Promise.all([
+      ...items.map(async ({ category, variant, cfg }) => {
         await loadVariant(category, variant, cfg);
         done++;
         if (typeof onProgress === 'function') {
           onProgress(done / total, variant.key);
         }
-      })
-    );
+      }),
+      tryLoadOptionalSpruce().then(() => {
+        done++;
+        if (typeof onProgress === 'function') onProgress(done / total, 'Spruce');
+      }),
+    ]);
+
+    // Регистрируем выделенную белую берёзу (клон материала ствола Tree2/Tree3 с белой берестой)
+    registerBirchVariant();
 
     // Делимся родной WebP PBR-текстурой Rock2 (или worldMaterials.rocks.granite как фоллбэк)
-    // с камнями Rock1/Rock3/Rock4, у которых при экспорте UDIM отсутствовал BaseColor-слот
+    // с камнями Rock1/Rock3/Rock4 и осветляем их, чтобы в тени не выглядели чёрным углём
     const rock2 = variantsByKey.get('Rock2');
     const rock2Mat =
       rock2 && rock2.parts[0] && rock2.parts[0].material && rock2.parts[0].material.map
@@ -573,19 +912,20 @@ export function createEnvModelsManager({
         : null;
     const donorMat =
       rock2Mat || (worldMaterials && worldMaterials.rocks ? worldMaterials.rocks.granite : null);
-    if (donorMat) {
-      for (const key of loadedKeysByCategory.get('rock') || []) {
-        const entry = variantsByKey.get(key);
-        if (!entry) continue;
-        for (const p of entry.parts) {
-          const m = p.material;
-          if (m && !m.map) {
-            if (donorMat.map) m.map = donorMat.map;
-            if (!m.normalMap && donorMat.normalMap) m.normalMap = donorMat.normalMap;
-            if (m.roughness !== undefined) m.roughness = Math.max(0.82, m.roughness);
-            m.needsUpdate = true;
-          }
+    for (const key of loadedKeysByCategory.get('rock') || []) {
+      const entry = variantsByKey.get(key);
+      if (!entry) continue;
+      for (const p of entry.parts) {
+        const m = p.material;
+        if (!m) continue;
+        if (!m.map && donorMat) {
+          if (donorMat.map) m.map = donorMat.map;
+          if (!m.normalMap && donorMat.normalMap) m.normalMap = donorMat.normalMap;
         }
+        if (m.color) m.color.setHex(0xe2e6de);
+        if (m.emissive) m.emissive.setHex(0x0c0e0c);
+        if (m.roughness !== undefined) m.roughness = Math.max(0.84, m.roughness);
+        m.needsUpdate = true;
       }
     }
 

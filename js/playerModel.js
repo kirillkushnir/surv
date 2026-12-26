@@ -255,15 +255,25 @@ export function createPlayerModel({
       // Компактная нагрудная сумка плотно прижата к груди и движется вместе с костью Chest
       bindSlot(chest, ud.frontPack, [0, -0.05, 0.145], [0.06, 0, 0]);
       bindSlot(chest, ud.shelterRoll, [0, 0.34, -0.25], [0, 0, Math.PI / 2]);
-      bindSlot(chest, ud.bowBackSlot, [0, -0.05, -0.23], [0, Math.PI / 2, -0.52]);
-      bindSlot(chest, ud.shoulderSlotA, [-0.14, -0.1, -0.22], [0.15, 0, -0.45]);
-      bindSlot(chest, ud.shoulderSlotB, [0.14, -0.1, -0.22], [0.15, 0, 0.45]);
+      // Лук и длинномер за спиной плотно по одной аккуратной диагонали к рюкзаку (без «рогатки» V)
+      bindSlot(chest, ud.bowBackSlot, [0.02, -0.04, -0.26], [0, Math.PI / 2, -0.36]);
+      if (ud.bowBackSlot) ud.bowBackSlot.scale.setScalar(0.88);
+
+      bindSlot(chest, ud.shoulderSlotA, [-0.07, -0.22, -0.25], [0.06, 0, -0.30]);
+      if (ud.shoulderSlotA) ud.shoulderSlotA.scale.setScalar(0.84);
+
+      bindSlot(chest, ud.shoulderSlotB, [-0.13, -0.25, -0.27], [0.06, 0, -0.30]);
+      if (ud.shoulderSlotB) ud.shoulderSlotB.scale.setScalar(0.84);
+
       bindSlot(chest, ud.furCloak, [0, -1.2, 0], [0, 0, 0]);
     }
 
     if (hips) {
-      bindSlot(hips, ud.beltSlotR, [-0.22, -0.02, 0.02], [0.15, 0, -0.2]);
-      bindSlot(hips, ud.beltSlotL, [0.22, -0.02, 0.02], [0.15, 0, 0.2]);
+      // Инструменты на поясе (топор/нож) висят вертикально и плотно у бедра, а не в воздухе сбоку
+      bindSlot(hips, ud.beltSlotR, [-0.18, -0.08, 0.03], [0.06, 0, -0.06]);
+      if (ud.beltSlotR) ud.beltSlotR.scale.setScalar(0.72);
+      bindSlot(hips, ud.beltSlotL, [0.18, -0.08, 0.03], [0.06, 0, 0.06]);
+      if (ud.beltSlotL) ud.beltSlotL.scale.setScalar(0.72);
     }
   }
 
