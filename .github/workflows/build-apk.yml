@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Версия приложения (например, 1.8.0)'
+        description: 'Версия приложения (например, 1.8.5)'
         required: false
-        default: '1.8.0'
+        default: '1.8.5'
 
 permissions:
   contents: write
@@ -34,7 +34,7 @@ jobs:
 
       - name: Собрать веб-папку www и OTA-архив
         env:
-          VER_NAME: ${{ github.event.inputs.version_name || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '1.8.0' }}
+          VER_NAME: ${{ github.event.inputs.version_name || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '1.8.5' }}
         run: |
           CLEAN_VER="${VER_NAME#v}"
           echo "APK_VER=$CLEAN_VER" >> $GITHUB_ENV
