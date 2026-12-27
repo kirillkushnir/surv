@@ -5,7 +5,7 @@ import {
   installOtaUpdate,
 } from './updater.js';
 
-const APP_VERSION = '1.8.6';
+const APP_VERSION = '1.8.7';
 
 function injectUpdaterStyles() {
   if (document.getElementById('wild-ota-styles')) return;
@@ -201,6 +201,8 @@ export function createMenuSystem({
     installOtaUpdate({
       url: info.bundleUrl,
       version: info.latestVersion,
+      checksum: info.bundleChecksum,
+      checksumUrl: info.bundleChecksumUrl,
       onProgress: (pct) => {
         if (fillEl) fillEl.style.width = `${pct}%`;
         if (pctEl) pctEl.textContent = `${pct}%`;

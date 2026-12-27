@@ -42,8 +42,14 @@ export async function confirmAppReady() {
   }
 }
 
+function extractSha256Hex(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  const match = raw.match(/(?:sha256\s*[:=]\s*)?([0-9a-fA-F]{64})\b/);
+  return match ? match[1].toLowerCase() : '';
+}
+
 /**
- * Проверяет последний релиз на GitHub и находит ссылки на OTA-бандл (.zip) и APK.
+ * Проверяет последний релиз на GitHub и находит ссылки на OTA-бандл (.zip), SHA-256 и APK.
  */
 export async function checkForUpdate(currentVersion) {
   const res = await fetch(RELEASE_API, {
@@ -59,24 +65,48 @@ export async function checkForUpdate(currentVersion) {
   const assets = Array.isArray(rel.assets) ? rel.assets : [];
 
   const zipAsset = assets.find((a) => /\.zip$/i.test(a.name));
+  const shaAsset = assets.find((a) => /\.zip\.sha256$/i.test(a.name));
   const apkAsset = assets.find((a) => /\.apk$/i.test(a.name));
+
+  // @capgo/capacitor-updater >= 6.54 требует SHA-256 checksum для ZIP-бандлов.
+  // 1) GitHub Releases API отдаёт digest: "sha256:<64hex>" прямо на ассете.
+  // 2) Резервно ищем хэш в описании релиза (rel.body).
+  const bundleChecksum =
+    extractSha256Hex(zipAsset?.digest) ||
+    extractSha256Hex(typeof rel.body === 'string' ? rel.body : '') ||
+    '';
 
   return {
     hasUpdate: isNewerVersion(latestVersion, currentVersion),
     latestTag: latestTag || `v${latestVersion}`,
     latestVersion,
     bundleUrl: zipAsset ? zipAsset.browser_download_url : null,
+    bundleChecksum,
+    bundleChecksumUrl: shaAsset ? shaAsset.browser_download_url : null,
     bundleSizeMb: zipAsset ? (zipAsset.size / (1024 * 1024)).toFixed(1) : null,
     apkUrl: apkAsset ? apkAsset.browser_download_url : rel.html_url || null,
     releaseUrl: rel.html_url || `https://github.com/${REPO}/releases/latest`,
   };
 }
 
+async function resolveBundleChecksum(checksum, checksumUrl) {
+  const direct = extractSha256Hex(checksum);
+  if (direct) return direct;
+  if (!checksumUrl) return '';
+  try {
+    const res = await fetch(checksumUrl, { cache: 'no-store' });
+    if (!res.ok) return '';
+    return extractSha256Hex(await res.text());
+  } catch {
+    return '';
+  }
+}
+
 /**
  * Скачивает ZIP-бандл с прогрессом 0..100% (1 автоповтор при сбое),
  * применяет его и перезапускает игру в новой версии.
  */
-export async function installOtaUpdate({ url, version, onProgress, onStatus }) {
+export async function installOtaUpdate({ url, version, checksum, checksumUrl, onProgress, onStatus }) {
   const updater = getNativeUpdater();
   if (!updater) {
     throw new Error('OTA-плагин недоступен в этой сборке');
@@ -94,6 +124,8 @@ export async function installOtaUpdate({ url, version, onProgress, onStatus }) {
     if (onStatus) onStatus('Подключение к серверу…');
     if (onProgress) onProgress(0);
 
+    const resolvedChecksum = await resolveBundleChecksum(checksum, checksumUrl);
+
     if (typeof updater.addListener === 'function') {
       progressHandle = await updater.addListener('download', (info) => {
         const pct = Math.max(0, Math.min(100, Math.round(info?.percent ?? 0)));
@@ -103,9 +135,16 @@ export async function installOtaUpdate({ url, version, onProgress, onStatus }) {
         }
       });
       failHandle = await updater.addListener('downloadFailed', (info) => {
-        nativeFailDetail = info?.error || info?.message || JSON.stringify(info || {});
+        const detail = info?.error || info?.message || '';
+        if (detail) nativeFailDetail = String(detail);
       });
     }
+
+    const downloadOpts = {
+      url,
+      version: cleanVer,
+      ...(resolvedChecksum ? { checksum: resolvedChecksum } : {}),
+    };
 
     let bundle = null;
     let lastErr = null;
@@ -114,10 +153,7 @@ export async function installOtaUpdate({ url, version, onProgress, onStatus }) {
         if (attempt === 2 && onStatus) {
           onStatus('Повторное подключение…');
         }
-        bundle = await updater.download({
-          url,
-          version: cleanVer,
-        });
+        bundle = await updater.download(downloadOpts);
         lastErr = null;
         break;
       } catch (err) {
@@ -129,7 +165,7 @@ export async function installOtaUpdate({ url, version, onProgress, onStatus }) {
     }
 
     if (!bundle) {
-      const msg = lastErr?.message || 'ошибка загрузки';
+      const msg = lastErr?.errorMessage || lastErr?.message || 'ошибка загрузки';
       throw new Error(nativeFailDetail ? `${msg} [${nativeFailDetail}]` : msg);
     }
 
