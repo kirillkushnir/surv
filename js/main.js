@@ -44,6 +44,9 @@ import { createCampSystem } from './camp.js';
 import { createTrackingSystem } from './tracking.js';
 import { createRaftSystem } from './raft.js';
 import { createBowAimSystem, ARROW_GRAVITY, computeArrowVelocity } from './bowAim.js';
+import { initSafeAreaSupport } from './safeArea.js';
+
+initSafeAreaSupport();
 
 // === 1. СЦЕНА, РЕНДЕР И КАМЕРА ===
 const canvas = document.getElementById('game-canvas');

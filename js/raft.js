@@ -39,7 +39,7 @@ function injectRaftStyles() {
     .raft-hud-bar {
       position: fixed;
       left: 50%;
-      bottom: calc(env(safe-area-inset-bottom, 14px) + 18px);
+      bottom: calc(var(--safe-bottom, 0px) + 18px);
       transform: translateX(-50%);
       display: flex;
       flex-direction: row;
@@ -47,7 +47,7 @@ function injectRaftStyles() {
       justify-content: center;
       flex-wrap: nowrap;
       gap: 8px;
-      max-width: calc(100vw - 24px);
+      max-width: calc(100vw - var(--safe-left, 0px) - var(--safe-right, 0px) - 24px);
       z-index: 14;
       pointer-events: auto;
     }
@@ -76,7 +76,7 @@ function injectRaftStyles() {
     /* Портретная ориентация и узкие телефоны (375–430px): поднимаем строго НАД джойстиком, «Бег» и слотами рук (включая доп. кнопки «Попить»/«Факел») */
     @media (orientation: portrait), (max-width: 640px) {
       .raft-hud-bar {
-        bottom: calc(env(safe-area-inset-bottom, 14px) + 230px);
+        bottom: calc(var(--safe-bottom, 0px) + 230px);
         gap: 8px;
       }
       .raft-hud-btn {
@@ -88,7 +88,7 @@ function injectRaftStyles() {
     /* Альбомная ориентация: аккуратно по центру между джойстиком/«Бег» слева и правым блоком кнопок */
     @media (orientation: landscape) {
       .raft-hud-bar {
-        bottom: calc(env(safe-area-inset-bottom, 10px) + 18px);
+        bottom: calc(var(--safe-bottom, 0px) + 18px);
         gap: 8px;
       }
       .raft-hud-btn {

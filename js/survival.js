@@ -72,8 +72,8 @@ export function createSurvivalSystem(ctx) {
     style.textContent = `
       #surv-hud-bar {
         position: fixed;
-        top: 168px;
-        right: max(12px, env(safe-area-inset-right));
+        top: calc(var(--safe-top, 0px) + 168px);
+        right: calc(var(--safe-right, 0px) + 12px);
         z-index: 25;
         display: flex;
         flex-wrap: wrap;
@@ -162,6 +162,7 @@ export function createSurvivalSystem(ctx) {
     }
   }
   window.addEventListener('resize', alignHudBar);
+  window.addEventListener('wild-safe-insets-changed', () => requestAnimationFrame(alignHudBar));
   requestAnimationFrame(alignHudBar);
 
   chipTemp.onclick = (e) => {

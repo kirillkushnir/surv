@@ -1,3 +1,10 @@
+:root {
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--native-safe-top, 0px));
+  --safe-right: max(env(safe-area-inset-right, 0px), var(--native-safe-right, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--native-safe-bottom, 0px));
+  --safe-left: max(env(safe-area-inset-left, 0px), var(--native-safe-left, 0px));
+}
+
 * {
   box-sizing: border-box;
   margin: 0;
@@ -32,9 +39,9 @@ html, body {
 /* Верхний HUD */
 #hud-top {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 12px) + 8px);
-  left: 12px;
-  right: 12px;
+  top: calc(var(--safe-top) + 8px);
+  left: calc(var(--safe-left) + 12px);
+  right: calc(var(--safe-right) + 12px);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -152,10 +159,10 @@ html, body {
 /* Уведомления */
 #toast-box {
   position: fixed;
-  bottom: calc(env(safe-area-inset-bottom, 14px) + 132px);
-  left: 12px;
-  right: 12px;
-  max-width: calc(100vw - 24px);
+  bottom: calc(var(--safe-bottom) + 132px);
+  left: calc(var(--safe-left) + 12px);
+  right: calc(var(--safe-right) + 12px);
+  max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 24px);
   margin: 0 auto;
   box-sizing: border-box;
   display: flex;
@@ -171,7 +178,7 @@ html, body {
   border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 10px;
   padding: 8px 14px;
-  max-width: min(440px, calc(100vw - 24px));
+  max-width: min(440px, calc(100vw - var(--safe-left) - var(--safe-right) - 24px));
   box-sizing: border-box;
   font-size: 13px;
   line-height: 1.3;
@@ -190,8 +197,8 @@ html, body {
 /* Фиксированный джойстик */
 #joy-pad {
   position: fixed;
-  left: 18px;
-  bottom: calc(env(safe-area-inset-bottom, 14px) + 16px);
+  left: calc(var(--safe-left) + 18px);
+  bottom: calc(var(--safe-bottom) + 16px);
   width: 112px;
   height: 112px;
   border-radius: 50%;
@@ -220,8 +227,8 @@ html, body {
 /* Нижние кнопки справа (сетка 2×2) */
 #hud-actions {
   position: fixed;
-  right: 14px;
-  bottom: calc(env(safe-area-inset-bottom, 14px) + 18px);
+  right: calc(var(--safe-right) + 14px);
+  bottom: calc(var(--safe-bottom) + 18px);
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
@@ -263,7 +270,7 @@ html, body {
 /* Всплывающие панели */
 .panel {
   position: fixed;
-  bottom: calc(env(safe-area-inset-bottom, 14px) + 136px);
+  bottom: calc(var(--safe-bottom) + 136px);
   left: 50%;
   transform: translateX(-50%);
   width: min(390px, calc(100% - 24px));
@@ -509,15 +516,15 @@ html, body {
 
 /* Тосты переносим наверх под HUD, чтобы не мешали кнопкам рук */
 #toast-box {
-  top: calc(env(safe-area-inset-top, 12px) + 124px);
+  top: calc(var(--safe-top) + 124px);
   bottom: auto;
 }
 
 /* Кнопки рук и выстрела над правой панелью */
 #hands-hud {
   position: fixed;
-  right: 14px;
-  bottom: calc(env(safe-area-inset-bottom, 14px) + 114px);
+  right: calc(var(--safe-right) + 14px);
+  bottom: calc(var(--safe-bottom) + 114px);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -626,7 +633,7 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 16px;
+  padding: calc(var(--safe-top) + 12px) calc(var(--safe-right) + 16px) calc(var(--safe-bottom) + 12px) calc(var(--safe-left) + 16px);
   z-index: 22;
 }
 
@@ -1006,8 +1013,8 @@ html, body {
 /* Кнопка бега над джойстиком */
 .sprint-btn {
   position: fixed;
-  left: 34px;
-  bottom: calc(env(safe-area-inset-bottom, 14px) + 140px);
+  left: calc(var(--safe-left) + 34px);
+  bottom: calc(var(--safe-bottom) + 140px);
   width: 80px;
   padding: 8px 10px;
   border-radius: 999px;
@@ -1039,7 +1046,7 @@ html, body {
 /* Панель на дереве */
 #climb-hud {
   position: fixed;
-  bottom: calc(env(safe-area-inset-bottom, 14px) + 148px);
+  bottom: calc(var(--safe-bottom) + 148px);
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -1305,7 +1312,7 @@ body.in-main-menu #toast-box {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
+  padding: calc(var(--safe-top) + 16px) calc(var(--safe-right) + 20px) calc(var(--safe-bottom) + 16px) calc(var(--safe-left) + 20px);
 }
 
 .menu-overlay.pause-mode {
@@ -1502,8 +1509,8 @@ body.in-main-menu #toast-box {
 
 #fps-pill {
   position: fixed;
-  left: 12px;
-  top: calc(env(safe-area-inset-top, 12px) + 124px);
+  left: calc(var(--safe-left) + 12px);
+  top: calc(var(--safe-top) + 124px);
   z-index: 26;
   pointer-events: none;
   font-variant-numeric: tabular-nums;
@@ -1598,9 +1605,9 @@ body.gfx-low .sprint-btn {
 /* === АЛЬБОМНАЯ ОРИЕНТАЦИЯ ДЛЯ СМАРТФОНОВ (S25 Ultra / iPhone / Android) === */
 @media (orientation: landscape) and (max-height: 580px) {
   #hud-top {
-    top: 8px;
-    left: calc(env(safe-area-inset-left, 0px) + 12px);
-    right: calc(env(safe-area-inset-right, 0px) + 12px);
+    top: calc(var(--safe-top) + 8px);
+    left: calc(var(--safe-left) + 12px);
+    right: calc(var(--safe-right) + 12px);
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
@@ -1642,32 +1649,32 @@ body.gfx-low .sprint-btn {
   }
 
   #fps-pill {
-    top: 52px;
-    left: calc(env(safe-area-inset-left, 0px) + 12px);
+    top: calc(var(--safe-top) + 52px);
+    left: calc(var(--safe-left) + 12px);
   }
 
   #toast-box {
-    top: 54px;
+    top: calc(var(--safe-top) + 54px);
   }
 
   #joy-pad {
-    left: calc(env(safe-area-inset-left, 0px) + 18px);
-    bottom: 14px;
+    left: calc(var(--safe-left) + 18px);
+    bottom: calc(var(--safe-bottom) + 14px);
     width: 108px;
     height: 108px;
   }
 
   .sprint-btn {
-    left: calc(env(safe-area-inset-left, 0px) + 136px);
-    bottom: 18px;
+    left: calc(var(--safe-left) + 136px);
+    bottom: calc(var(--safe-bottom) + 18px);
     width: 64px;
     padding: 7px 6px;
     font-size: 11px;
   }
 
   #hud-actions {
-    right: calc(env(safe-area-inset-right, 0px) + 14px);
-    bottom: 14px;
+    right: calc(var(--safe-right) + 14px);
+    bottom: calc(var(--safe-bottom) + 14px);
     gap: 6px;
   }
 
@@ -1678,8 +1685,8 @@ body.gfx-low .sprint-btn {
   }
 
   #hands-hud {
-    right: calc(env(safe-area-inset-right, 0px) + 14px);
-    bottom: 96px;
+    right: calc(var(--safe-right) + 14px);
+    bottom: calc(var(--safe-bottom) + 96px);
     gap: 6px;
   }
 
@@ -1694,7 +1701,7 @@ body.gfx-low .sprint-btn {
   }
 
   .radial-card {
-    max-height: 94vh;
+    max-height: calc(100vh - var(--safe-top) - var(--safe-bottom) - 20px);
     padding: 10px 12px;
     gap: 8px;
     overflow-y: auto;
@@ -1724,7 +1731,7 @@ body.in-main-menu #minimap-wrap {
 
 #compass-bar {
   position: fixed;
-  top: calc(env(safe-area-inset-top, 10px) + 52px);
+  top: calc(var(--safe-top) + 52px);
   left: 50%;
   transform: translateX(-50%);
   padding: 2px 10px;
@@ -1743,8 +1750,8 @@ body.in-main-menu #minimap-wrap {
 
 #minimap-wrap {
   position: fixed;
-  left: calc(env(safe-area-inset-left, 0px) + 14px);
-  top: calc(env(safe-area-inset-top, 10px) + 86px);
+  left: calc(var(--safe-left) + 14px);
+  top: calc(var(--safe-top) + 86px);
   width: 96px;
   height: 96px;
   border-radius: 18px;
@@ -1764,11 +1771,11 @@ body.in-main-menu #minimap-wrap {
 
 @media (orientation: landscape) and (max-height: 580px) {
   #compass-bar {
-    top: 46px;
+    top: calc(var(--safe-top) + 46px);
   }
   #minimap-wrap {
-    top: 52px;
-    left: calc(env(safe-area-inset-left, 0px) + 14px);
+    top: calc(var(--safe-top) + 52px);
+    left: calc(var(--safe-left) + 14px);
     width: 82px;
     height: 82px;
     border-radius: 14px;
@@ -1825,65 +1832,70 @@ body.in-main-menu #minimap-wrap {
 
 /* === ФИКС ПОЗИЦИЙ КОМПАСА, МИНИКАРТЫ, FPS И УВЕДОМЛЕНИЙ === */
 #compass-bar {
-  top: calc(env(safe-area-inset-top, 0px) + 94px);
+  top: calc(var(--safe-top) + 94px);
 }
 
 #minimap-wrap {
-  top: calc(env(safe-area-inset-top, 0px) + 94px);
-  left: calc(env(safe-area-inset-left, 0px) + 14px);
+  top: calc(var(--safe-top) + 94px);
+  left: calc(var(--safe-left) + 14px);
   width: 96px;
   height: 96px;
 }
 
 #fps-pill {
-  top: calc(env(safe-area-inset-top, 0px) + 198px);
-  left: calc(env(safe-area-inset-left, 0px) + 14px);
+  top: calc(var(--safe-top) + 198px);
+  left: calc(var(--safe-left) + 14px);
 }
 
 #toast-box {
-  top: calc(env(safe-area-inset-top, 0px) + 132px);
+  top: calc(var(--safe-top) + 132px);
 }
 
 /* Книжный экран смартфона */
 @media (max-width: 520px) {
   #minimap-wrap {
-    top: calc(env(safe-area-inset-top, 0px) + 122px);
+    top: calc(var(--safe-top) + 122px);
+    left: calc(var(--safe-left) + 14px);
     width: 78px;
     height: 78px;
   }
   #compass-bar {
-    top: calc(env(safe-area-inset-top, 0px) + 166px);
+    top: calc(var(--safe-top) + 166px);
+  }
+  #compass-canvas {
+    width: 164px;
   }
   #fps-pill {
-    top: calc(env(safe-area-inset-top, 0px) + 206px);
+    top: calc(var(--safe-top) + 206px);
+    left: calc(var(--safe-left) + 14px);
   }
   #toast-box {
-    top: calc(env(safe-area-inset-top, 0px) + 238px);
-    left: 12px;
-    right: 12px;
-    max-width: calc(100vw - 24px);
+    top: calc(var(--safe-top) + 238px);
+    left: calc(var(--safe-left) + 12px);
+    right: calc(var(--safe-right) + 12px);
+    max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 24px);
   }
 }
 
 /* Альбомный экран смартфона */
 @media (orientation: landscape) and (max-height: 580px) {
   #compass-bar {
-    top: 54px;
+    top: calc(var(--safe-top) + 54px);
   }
   #minimap-wrap {
-    top: 54px;
-    left: calc(env(safe-area-inset-left, 0px) + 14px);
+    top: calc(var(--safe-top) + 54px);
+    left: calc(var(--safe-left) + 14px);
     width: 82px;
     height: 82px;
   }
   #fps-pill {
-    top: 142px;
-    left: calc(env(safe-area-inset-left, 0px) + 14px);
+    top: calc(var(--safe-top) + 142px);
+    left: calc(var(--safe-left) + 14px);
   }
   #toast-box {
-    top: 86px;
-    left: calc(env(safe-area-inset-left, 0px) + 118px);
-    right: calc(env(safe-area-inset-right, 0px) + 118px);
-    max-width: calc(100vw - 236px);
+    top: calc(var(--safe-top) + 86px);
+    left: calc(var(--safe-left) + 118px);
+    right: calc(var(--safe-right) + 118px);
+    max-width: calc(100vw - var(--safe-left) - var(--safe-right) - 236px);
   }
 }

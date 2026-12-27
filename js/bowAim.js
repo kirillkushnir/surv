@@ -163,7 +163,7 @@ function injectBowAimStyles() {
     .bow-cancel-btn {
       position: fixed;
       left: 50%;
-      bottom: calc(env(safe-area-inset-bottom, 14px) + 190px);
+      bottom: calc(var(--safe-bottom, 0px) + 190px);
       transform: translateX(-50%);
       padding: 8px 18px;
       border-radius: 999px;
@@ -189,7 +189,7 @@ function injectBowAimStyles() {
     }
     @media (orientation: landscape) {
       .bow-cancel-btn {
-        bottom: calc(env(safe-area-inset-bottom, 10px) + 22px);
+        bottom: calc(var(--safe-bottom, 0px) + 22px);
       }
     }
     .shoot-btn.aiming {

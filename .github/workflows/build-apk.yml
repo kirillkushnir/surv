@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: 'Версия приложения (например, 1.8.5)'
+        description: 'Версия приложения (например, 1.8.6)'
         required: false
-        default: '1.8.5'
+        default: '1.8.6'
 
 permissions:
   contents: write
@@ -34,7 +34,7 @@ jobs:
 
       - name: Собрать веб-папку www и OTA-архив
         env:
-          VER_NAME: ${{ github.event.inputs.version_name || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '1.8.5' }}
+          VER_NAME: ${{ github.event.inputs.version_name || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '1.8.6' }}
         run: |
           CLEAN_VER="${VER_NAME#v}"
           echo "APK_VER=$CLEAN_VER" >> $GITHUB_ENV
@@ -50,7 +50,7 @@ jobs:
       - name: Инициализировать Capacitor 6 и OTA-плагин для Android
         run: |
           npm init -y
-          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capgo/capacitor-updater@lts-v6
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/status-bar@6 @capgo/capacitor-updater@lts-v6
           cat << EOF > capacitor.config.json
           {
             "appId": "com.wild.survival",
@@ -75,11 +75,165 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Включить альбомный режим и прописать версию APK
+      - name: Включить Immersive Fullscreen, прокидывание выреза камеры, альбомный режим и версию APK
         env:
           VER_CODE: ${{ github.run_number }}
         run: |
           FINAL_CODE=$((VER_CODE + 10))
+
+          # Патчим MainActivity.java: Immersive Fullscreen (ColorOS/Edge-to-Edge) + передача displayCutout в WebView
+          cat << 'JAVA_EOF' > android/app/src/main/java/com/wild/survival/MainActivity.java
+          package com.wild.survival;
+
+          import android.graphics.Color;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.view.View;
+          import android.view.Window;
+          import android.view.WindowManager;
+          import android.webkit.WebView;
+          import androidx.core.graphics.Insets;
+          import androidx.core.view.ViewCompat;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+          import com.getcapacitor.WebViewListener;
+
+          public class MainActivity extends BridgeActivity {
+              private final Handler mainHandler = new Handler(Looper.getMainLooper());
+              private int lastTopCss = 0;
+              private int lastRightCss = 0;
+              private int lastBottomCss = 0;
+              private int lastLeftCss = 0;
+
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  applyImmersiveMode();
+                  setupInsetsForwarding();
+                  if (getBridge() != null) {
+                      getBridge().addWebViewListener(new WebViewListener() {
+                          @Override
+                          public void onPageLoaded(WebView webView) {
+                              applyImmersiveMode();
+                              requestInsetsAndInject();
+                              mainHandler.postDelayed(() -> injectSafeInsetsToWebView(), 300);
+                              mainHandler.postDelayed(() -> injectSafeInsetsToWebView(), 900);
+                          }
+                      });
+                  }
+              }
+
+              @Override
+              public void onResume() {
+                  super.onResume();
+                  applyImmersiveMode();
+                  requestInsetsAndInject();
+                  mainHandler.postDelayed(() -> {
+                      applyImmersiveMode();
+                      injectSafeInsetsToWebView();
+                  }, 250);
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean hasFocus) {
+                  super.onWindowFocusChanged(hasFocus);
+                  if (hasFocus) {
+                      applyImmersiveMode();
+                      requestInsetsAndInject();
+                      mainHandler.postDelayed(() -> injectSafeInsetsToWebView(), 200);
+                  }
+              }
+
+              private void applyImmersiveMode() {
+                  Window window = getWindow();
+                  if (window == null) return;
+
+                  WindowCompat.setDecorFitsSystemWindows(window, false);
+                  window.setStatusBarColor(Color.TRANSPARENT);
+                  window.setNavigationBarColor(Color.TRANSPARENT);
+
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                      WindowManager.LayoutParams lp = window.getAttributes();
+                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+                      window.setAttributes(lp);
+                  } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                      WindowManager.LayoutParams lp = window.getAttributes();
+                      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                      window.setAttributes(lp);
+                  }
+
+                  View decor = window.getDecorView();
+                  WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decor);
+                  if (controller != null) {
+                      controller.setSystemBarsBehavior(
+                          WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                      );
+                      controller.hide(WindowInsetsCompat.Type.systemBars());
+                  }
+              }
+
+              private void setupInsetsForwarding() {
+                  Window window = getWindow();
+                  if (window == null) return;
+                  View rootView = window.getDecorView();
+                  ViewCompat.setOnApplyWindowInsetsListener(rootView, (view, insets) -> {
+                      Insets cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout());
+                      Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+                      boolean statusVisible = insets.isVisible(WindowInsetsCompat.Type.statusBars());
+                      boolean navVisible = insets.isVisible(WindowInsetsCompat.Type.navigationBars());
+
+                      int topPx = Math.max(cutout.top, statusVisible ? sys.top : 0);
+                      int rightPx = Math.max(cutout.right, (statusVisible || navVisible) ? sys.right : 0);
+                      int bottomPx = Math.max(cutout.bottom, navVisible ? sys.bottom : 0);
+                      int leftPx = Math.max(cutout.left, (statusVisible || navVisible) ? sys.left : 0);
+
+                      float density = getResources().getDisplayMetrics().density;
+                      if (density <= 0f) density = 1f;
+
+                      lastTopCss = Math.round(topPx / density);
+                      lastRightCss = Math.round(rightPx / density);
+                      lastBottomCss = Math.round(bottomPx / density);
+                      lastLeftCss = Math.round(leftPx / density);
+
+                      injectSafeInsetsToWebView();
+                      return ViewCompat.onApplyWindowInsets(view, insets);
+                  });
+                  ViewCompat.requestApplyInsets(rootView);
+              }
+
+              private void requestInsetsAndInject() {
+                  Window window = getWindow();
+                  if (window != null) {
+                      ViewCompat.requestApplyInsets(window.getDecorView());
+                  }
+                  injectSafeInsetsToWebView();
+              }
+
+              private void injectSafeInsetsToWebView() {
+                  runOnUiThread(() -> {
+                      if (getBridge() == null) return;
+                      WebView webView = getBridge().getWebView();
+                      if (webView == null) return;
+                      String js =
+                          "(function(){"
+                              + "var r=document.documentElement;"
+                              + "if(!r)return;"
+                              + "r.dataset.nativeInsets='1';"
+                              + "r.style.setProperty('--native-safe-top','" + lastTopCss + "px');"
+                              + "r.style.setProperty('--native-safe-right','" + lastRightCss + "px');"
+                              + "r.style.setProperty('--native-safe-bottom','" + lastBottomCss + "px');"
+                              + "r.style.setProperty('--native-safe-left','" + lastLeftCss + "px');"
+                              + "window.dispatchEvent(new Event('wild-safe-insets-changed'));"
+                              + "})();";
+                      webView.evaluateJavascript(js, null);
+                  });
+              }
+          }
+          JAVA_EOF
 
           # Фиксируем горизонтальную ориентацию (sensorLandscape)
           sed -i 's/android:name=".MainActivity"/android:name=".MainActivity"\n            android:screenOrientation="sensorLandscape"/' android/app/src/main/AndroidManifest.xml
