@@ -406,7 +406,10 @@ export function createTacticalInventoryUI(ctx) {
         add('Съесть из рюкзака', () => packStash.eatFromPack(pack, name), 'primary');
       }
       if (packStash && typeof packStash.takeResourceFromPack === 'function') {
-        add('Взять в руки', () => packStash.takeResourceFromPack(pack, name));
+        add('Взять 1 шт', () => packStash.takeResourceFromPack(pack, name));
+      }
+      if (qty > 1 && packStash && typeof packStash.takeAllResourceFromPack === 'function') {
+        add('Взять всё', () => packStash.takeAllResourceFromPack(pack, name), 'primary');
       }
       return { title: name, meta, actions: acts };
     }
@@ -455,6 +458,7 @@ export function createTacticalInventoryUI(ctx) {
   }
 
   function render() {
+    const prevScrolls = Array.from(panelEl.querySelectorAll('.tac-col-body')).map((el) => el.scrollTop);
     const packStash = getPackSys();
     const survival = getSurvSys();
     const nearbyPacks = getNearbyDroppedPacks();
@@ -828,6 +832,13 @@ export function createTacticalInventoryUI(ctx) {
     // Закрытие
     const closeBtn = panelEl.querySelector('#tac-inv-close');
     if (closeBtn) closeBtn.onclick = close;
+
+    if (prevScrolls.length) {
+      const cols = panelEl.querySelectorAll('.tac-col-body');
+      cols.forEach((el, idx) => {
+        if (typeof prevScrolls[idx] === 'number') el.scrollTop = prevScrolls[idx];
+      });
+    }
   }
 
   return {

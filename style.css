@@ -552,6 +552,17 @@ body.is-sleeping #hud-root {
   align-self: end;
   display: flex;
   justify-content: center;
+  transition: opacity 0.14s ease, transform 0.14s ease;
+}
+
+body.is-bow-aiming #hud-bc,
+body.is-bow-aiming #hud-bc * {
+  pointer-events: none !important;
+}
+
+body.is-bow-aiming #hud-bc {
+  opacity: 0;
+  transform: translateY(10px);
 }
 
 #hands-hud {
@@ -2300,6 +2311,51 @@ body.is-sleeping #hud-root {
   gap: 2px;
   padding: 4px;
   cursor: pointer;
+}
+
+.wheel-slot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin: 0;
+  transform: translate(-50%, -50%);
+}
+
+.wheel-slot > .wheel-node {
+  position: relative;
+  left: auto;
+  top: auto;
+  width: 100%;
+  height: 100%;
+  transform: none;
+  padding-bottom: 11px;
+}
+
+.wheel-all-btn {
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  transform: translateX(-50%);
+  z-index: 4;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(235, 190, 96, 0.78);
+  background: rgba(58, 42, 16, 0.96);
+  color: #ffe9b3;
+  font-size: 9px;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48);
+}
+
+.wheel-all-btn:active {
+  transform: translateX(-50%) scale(0.94);
+  background: rgba(184, 41, 36, 0.92);
+  border-color: #ffd0cc;
+  color: #fff;
 }
 
 .wheel-node.can-craft {

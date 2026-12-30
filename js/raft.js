@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGroupByMaterial } from './meshMerge.js';
 import {
   WATER_LEVEL,
   getHeightAt,
@@ -178,6 +179,10 @@ function buildRaftMesh() {
   const hit = new THREE.Mesh(GEO.hit, MATS.hitbox);
   hit.position.y = 0.32;
   g.add(hit);
+
+  mergeGroupByMaterial(g, { skipSet: new Set([paddle, oarPivot, hit]) });
+  mergeGroupByMaterial(paddle);
+  mergeGroupByMaterial(oarPivot);
 
   g.userData.paddle = paddle;
   g.userData.oarPivot = oarPivot;
@@ -737,8 +742,9 @@ export function createRaftSystem(ctx) {
     const entries = Object.entries(state.inventory).filter(([, c]) => c > 0);
     for (const [name, cnt] of entries) {
       if (free <= 0) break;
-      actions.push({
-        label: `Положить: ${name} (у тебя ${cnt})`,
+      const moveAllCount = Math.min(cnt, free);
+      const act = {
+        label: `Положить: ${name} (${cnt})`,
         hint: '1 шт в ящик',
         run: () => {
           if (name === 'Сырая рыба') consumeOldestRawFish();
@@ -748,7 +754,26 @@ export function createRaftSystem(ctx) {
           syncPlayerVisuals();
           openCargoDeposit(raft);
         },
-      });
+      };
+      if (moveAllCount > 1) {
+        act.allLabel = `Всё ×${moveAllCount}`;
+        act.runAll = () => {
+          const curCnt = state.inventory[name] || 0;
+          const curFree = Math.max(0, CARGO_MAX_ITEMS - getCargoCount(raft));
+          const qty = Math.min(curCnt, curFree);
+          if (qty <= 0) return;
+          if (name === 'Сырая рыба') {
+            for (let k = 0; k < qty; k++) consumeOldestRawFish();
+          } else {
+            state.inventory[name] = Math.max(0, curCnt - qty);
+          }
+          raft.cargoItems[name] = (raft.cargoItems[name] || 0) + qty;
+          updateInventoryBadge();
+          syncPlayerVisuals();
+          openCargoDeposit(raft);
+        };
+      }
+      actions.push(act);
     }
 
     if (raft.cargoTools.length < CARGO_MAX_TOOLS) {
@@ -786,7 +811,7 @@ export function createRaftSystem(ctx) {
 
     for (const [name, cnt] of Object.entries(raft.cargoItems || {})) {
       if (cnt <= 0) continue;
-      actions.push({
+      const act = {
         label: `Забрать: ${name} ×${cnt}`,
         hint: 'взять 1 шт',
         accent: true,
@@ -799,7 +824,24 @@ export function createRaftSystem(ctx) {
           addItem(name, 1);
           openCargoWithdraw(raft);
         },
-      });
+      };
+      if (cnt > 1) {
+        act.allLabel = 'Всё';
+        act.runAll = () => {
+          const freeCap = Math.max(0, getResourceCapacity() - getTotalResources());
+          if (freeCap <= 0) {
+            return showToast('В руках и рюкзаке нет места');
+          }
+          const avail = raft.cargoItems[name] || 0;
+          const qty = Math.min(avail, freeCap);
+          if (qty <= 0) return;
+          raft.cargoItems[name] = avail - qty;
+          if (raft.cargoItems[name] <= 0) delete raft.cargoItems[name];
+          addItem(name, qty);
+          openCargoWithdraw(raft);
+        };
+      }
+      actions.push(act);
     }
 
     for (let i = 0; i < raft.cargoTools.length; i++) {

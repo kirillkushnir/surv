@@ -177,7 +177,7 @@ export function createPackStashSystem(ctx) {
     eatItem(itemName);
   }
 
-  function takeResourceFromPack(pack, itemName) {
+  function takeResourceFromPack(pack, itemName, reopenMenu = false) {
     const qty = pack.storedInventory[itemName] || 0;
     if (qty <= 0) return;
 
@@ -200,15 +200,47 @@ export function createPackStashSystem(ctx) {
     recalcCount(pack);
     playerAnim.play('gather');
     showToast(`Достато из рюкзака: ${itemName}`);
+    if (reopenMenu && recalcCount(pack) > 0) openPackContentsMenu(pack);
   }
 
-  function takeToolFromPack(pack, tool) {
+  function takeAllResourceFromPack(pack, itemName, reopenMenu = false) {
+    const avail = pack.storedInventory[itemName] || 0;
+    if (avail <= 0) return;
+
+    const free = Math.max(0, getResourceCapacity() - getTotalResources());
+    if (free <= 0) {
+      showToast('Руки заняты — освободи место, чтобы достать вещи из рюкзака');
+      return;
+    }
+
+    const qty = Math.min(avail, free);
+    pack.storedInventory[itemName] = avail - qty;
+    if (pack.storedInventory[itemName] <= 0) delete pack.storedInventory[itemName];
+
+    if (itemName === 'Сырая рыба') {
+      const freshList = [];
+      for (let i = 0; i < qty; i++) {
+        freshList.push(pack.storedRawFish.length ? pack.storedRawFish.shift() : 80);
+      }
+      addItem('Сырая рыба', qty, freshList);
+    } else {
+      addItem(itemName, qty);
+    }
+
+    recalcCount(pack);
+    playerAnim.play('gather');
+    showToast(`Достато из рюкзака: ${itemName} ×${qty}`);
+    if (reopenMenu && recalcCount(pack) > 0) openPackContentsMenu(pack);
+  }
+
+  function takeToolFromPack(pack, tool, reopenMenu = false) {
     const ok = placeToolIntoBestSlot(tool, false);
     if (!ok) return;
     pack.storedTools = pack.storedTools.filter((t) => t.uid !== tool.uid);
     recalcCount(pack);
     playerAnim.play('gather');
     showToast(`Достато из рюкзака: ${tool.name}`);
+    if (reopenMenu && recalcCount(pack) > 0) openPackContentsMenu(pack);
   }
 
   function openPackContentsMenu(pack) {
@@ -233,7 +265,7 @@ export function createPackStashSystem(ctx) {
       actions.push({
         label: `Взять: ${t.name}`,
         hint: extra,
-        run: () => takeToolFromPack(pack, t),
+        run: () => takeToolFromPack(pack, t, true),
       });
     }
 
@@ -247,11 +279,16 @@ export function createPackStashSystem(ctx) {
           run: () => eatFromPack(pack, name),
         });
       }
-      actions.push({
+      const act = {
         label: `Достать: ${name}`,
         hint: `ост. ×${qty}`,
-        run: () => takeResourceFromPack(pack, name),
-      });
+        run: () => takeResourceFromPack(pack, name, true),
+      };
+      if (qty > 1) {
+        act.allLabel = 'Всё';
+        act.runAll = () => takeAllResourceFromPack(pack, name, true);
+      }
+      actions.push(act);
     }
 
     if (!actions.length) {
@@ -389,6 +426,7 @@ export function createPackStashSystem(ctx) {
     interactWithDroppedPack,
     eatFromPack,
     takeResourceFromPack,
+    takeAllResourceFromPack,
     takeToolFromPack,
     serialize,
     restore,

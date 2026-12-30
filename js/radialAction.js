@@ -25,6 +25,7 @@ export function computeWheelGeometry(nodeCount, reservedVerticalPx = 156) {
 
 export function createRadialActionUI({ overlayEl, state, effectiveStaminaCost, clamp, showToast }) {
   let current = null; // { title, subtitle, actions, page }
+  let activeRunContext = null; // { title, page } — сохраняет страницу при перерисовке того же меню
 
   overlayEl.addEventListener('click', (e) => {
     if (e.target === overlayEl) close();
@@ -35,8 +36,31 @@ export function createRadialActionUI({ overlayEl, state, effectiveStaminaCost, c
     overlayEl.classList.add('hidden');
   }
 
-  function open(title, subtitle, actions) {
-    current = { title, subtitle, actions: actions || [], page: 0 };
+  function open(title, subtitle, actions, opts = {}) {
+    const list = actions || [];
+    const perPage = list.length > 7 ? 6 : 7;
+    const totalPages = Math.max(1, Math.ceil(list.length / perPage));
+
+    let nextPage = 0;
+    const keepSameMenu =
+      opts.preservePage === true ||
+      (activeRunContext && activeRunContext.title === title) ||
+      (current && current.title === title);
+
+    if (keepSameMenu) {
+      const prevPage =
+        typeof opts.page === 'number'
+          ? opts.page
+          : activeRunContext && activeRunContext.title === title
+            ? activeRunContext.page
+            : current
+              ? current.page
+              : 0;
+      // Остаёмся на текущей странице; уменьшаем индекс на 1 только если текущая страница полностью опустела
+      nextPage = Math.max(0, Math.min(prevPage, totalPages - 1));
+    }
+
+    current = { title, subtitle, actions: list, page: nextPage };
     overlayEl.classList.remove('hidden');
     render();
   }
@@ -50,12 +74,32 @@ export function createRadialActionUI({ overlayEl, state, effectiveStaminaCost, c
       .replace(' у дерева', '');
   }
 
+  function executeAction(act, fn) {
+    if (!current || typeof fn !== 'function') return;
+    const cost = act.staminaCost ? effectiveStaminaCost(act.staminaCost) : 0;
+    if (cost && state.stats.stamina < cost) {
+      showToast('Слишком устал — нужно передохнуть');
+      return;
+    }
+    if (cost) state.stats.stamina = clamp(state.stats.stamina - cost);
+
+    const prevCtx = { title: current.title, page: current.page };
+    activeRunContext = prevCtx;
+    close();
+    try {
+      fn();
+    } finally {
+      activeRunContext = null;
+    }
+  }
+
   function render() {
     if (!current) return;
     const { title, subtitle, actions, page } = current;
     const perPage = actions.length > 7 ? 6 : 7;
     const totalPages = Math.max(1, Math.ceil(actions.length / perPage));
-    const safePage = page % totalPages;
+    const safePage = Math.max(0, Math.min(page, totalPages - 1));
+    current.page = safePage;
     const slice = actions.slice(safePage * perPage, (safePage + 1) * perPage);
 
     const nodes = slice.map((act) => ({ isMore: false, act }));
@@ -94,7 +138,7 @@ export function createRadialActionUI({ overlayEl, state, effectiveStaminaCost, c
     center.className = 'wheel-center';
     center.style.width = `${centerSize}px`;
     center.style.height = `${centerSize}px`;
-    center.innerHTML = `<span>Закрыть</span><small>${actions.length} действ.</small>`;
+    center.innerHTML = `<span>Закрыть</span><small>${totalPages > 1 ? `стр. ${safePage + 1}/${totalPages}` : `${actions.length} действ.`}</small>`;
     center.onclick = close;
     stage.appendChild(center);
 
@@ -103,11 +147,11 @@ export function createRadialActionUI({ overlayEl, state, effectiveStaminaCost, c
       const x = Math.cos(angle) * radius;
       const y = Math.sin(angle) * radius;
 
+      const hasRunAll = !node.isMore && typeof node.act.runAll === 'function';
+
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = `wheel-node action-wheel-node ${node.isMore ? 'more-node' : ''}`;
-      btn.style.width = `${nodeSize}px`;
-      btn.style.height = `${nodeSize}px`;
-      btn.style.transform = `translate(calc(-50% + ${x.toFixed(1)}px), calc(-50% + ${y.toFixed(1)}px))`;
 
       if (node.isMore) {
         btn.innerHTML = `
@@ -129,17 +173,33 @@ export function createRadialActionUI({ overlayEl, state, effectiveStaminaCost, c
           <span class="wheel-lbl">${shortNodeText(act.label)}</span>
           ${act.hint ? `<span class="wheel-sub">${act.hint}</span>` : ''}
         `;
-        btn.onclick = () => {
-          if (cost && state.stats.stamina < cost) {
-            showToast('Слишком устал — нужно передохнуть');
-            return;
-          }
-          if (cost) state.stats.stamina = clamp(state.stats.stamina - cost);
-          close();
-          act.run();
-        };
+        btn.onclick = () => executeAction(act, act.run);
       }
-      stage.appendChild(btn);
+
+      if (hasRunAll) {
+        const slot = document.createElement('div');
+        slot.className = 'wheel-slot';
+        slot.style.width = `${nodeSize}px`;
+        slot.style.height = `${nodeSize}px`;
+        slot.style.transform = `translate(calc(-50% + ${x.toFixed(1)}px), calc(-50% + ${y.toFixed(1)}px))`;
+        slot.appendChild(btn);
+
+        const allBtn = document.createElement('button');
+        allBtn.type = 'button';
+        allBtn.className = 'wheel-all-btn';
+        allBtn.textContent = node.act.allLabel || 'Всё';
+        allBtn.onclick = (e) => {
+          e.stopPropagation();
+          executeAction(node.act, node.act.runAll);
+        };
+        slot.appendChild(allBtn);
+        stage.appendChild(slot);
+      } else {
+        btn.style.width = `${nodeSize}px`;
+        btn.style.height = `${nodeSize}px`;
+        btn.style.transform = `translate(calc(-50% + ${x.toFixed(1)}px), calc(-50% + ${y.toFixed(1)}px))`;
+        stage.appendChild(btn);
+      }
     });
   }
 

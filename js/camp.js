@@ -662,9 +662,10 @@ export function createCampSystem(ctx) {
     const entries = Object.entries(state.inventory).filter(([, c]) => c > 0);
     for (const [name, cnt] of entries) {
       if (free <= 0) break;
-      actions.push({
-        label: `Положить: ${name} (у тебя ${cnt})`,
-        hint: cnt > 1 ? 'переложить 1 шт' : '1 шт',
+      const moveAllCount = Math.min(cnt, free);
+      const act = {
+        label: `Положить: ${name} (${cnt})`,
+        hint: cnt > 1 ? '1 шт · тап' : '1 шт',
         run: () => {
           if (name === 'Сырая рыба') consumeOldestRawFish();
           else state.inventory[name]--;
@@ -673,7 +674,26 @@ export function createCampSystem(ctx) {
           syncPlayerVisuals();
           openStashDepositMenu(s);
         },
-      });
+      };
+      if (moveAllCount > 1) {
+        act.allLabel = `Всё ×${moveAllCount}`;
+        act.runAll = () => {
+          const curCnt = state.inventory[name] || 0;
+          const curFree = Math.max(0, STASH_MAX_ITEMS - getStashItemCount(s));
+          const qty = Math.min(curCnt, curFree);
+          if (qty <= 0) return;
+          if (name === 'Сырая рыба') {
+            for (let k = 0; k < qty; k++) consumeOldestRawFish();
+          } else {
+            state.inventory[name] = Math.max(0, curCnt - qty);
+          }
+          s.stashItems[name] = (s.stashItems[name] || 0) + qty;
+          updateInventoryBadge();
+          syncPlayerVisuals();
+          openStashDepositMenu(s);
+        };
+      }
+      actions.push(act);
     }
 
     if (s.stashTools.length < STASH_MAX_TOOLS) {
@@ -707,9 +727,9 @@ export function createCampSystem(ctx) {
 
     for (const [name, cnt] of Object.entries(s.stashItems || {})) {
       if (cnt <= 0) continue;
-      actions.push({
+      const act = {
         label: `Забрать: ${name} ×${cnt}`,
-        hint: 'взять 1 шт',
+        hint: cnt > 1 ? '1 шт · тап' : '1 шт',
         accent: true,
         run: () => {
           if (getTotalResources() >= getResourceCapacity()) {
@@ -720,7 +740,24 @@ export function createCampSystem(ctx) {
           addItem(name, 1);
           openStashWithdrawMenu(s);
         },
-      });
+      };
+      if (cnt > 1) {
+        act.allLabel = 'Всё';
+        act.runAll = () => {
+          const freeCap = Math.max(0, getResourceCapacity() - getTotalResources());
+          if (freeCap <= 0) {
+            return showToast('В руках и рюкзаке нет места');
+          }
+          const avail = s.stashItems[name] || 0;
+          const qty = Math.min(avail, freeCap);
+          if (qty <= 0) return;
+          s.stashItems[name] = avail - qty;
+          if (s.stashItems[name] <= 0) delete s.stashItems[name];
+          addItem(name, qty);
+          openStashWithdrawMenu(s);
+        };
+      }
+      actions.push(act);
     }
 
     for (let i = 0; i < s.stashTools.length; i++) {

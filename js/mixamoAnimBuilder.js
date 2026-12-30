@@ -129,21 +129,21 @@ function buildClipFromPoses(clipName, root, bonesByShort, restMap, poses) {
 }
 
 /**
- * Базовое опускание рук из T-pose в естественную стойку.
+ * Базовое опускание рук из T-pose в естественную расслабленную стойку без зажима у бёдер и клиппинга с обвесом.
  * В Mixamo T-pose левая рука смотрит по +X, правая по -X:
- * поворот вокруг мировой оси Z на -1.18 для LeftArm опускает её вниз вдоль тела,
- * поворот вокруг мировой оси Z на +1.18 для RightArm опускает её вниз вдоль тела.
+ * поворот вокруг мировой оси Z на -1.10 / +1.10 опускает плечи с естественным зазором от корпуса и разгрузки,
+ * а мягкий сгиб в локтях держит кисти слегка вперёд и готовыми к хвату оружия.
  */
 function relaxedArms(overrides = {}) {
   return {
-    LeftShoulder: [0, 0, -0.08],
-    RightShoulder: [0, 0, 0.08],
-    LeftArm: [0.06, 0.04, -1.18],
-    RightArm: [0.06, -0.04, 1.18],
-    LeftForeArm: [-0.22, 0.06, -0.06],
-    RightForeArm: [-0.22, -0.06, 0.06],
-    LeftHand: [0, 0, -0.05],
-    RightHand: [0, 0, 0.05],
+    LeftShoulder: [0, 0, -0.05],
+    RightShoulder: [0, 0, 0.05],
+    LeftArm: [0.12, 0.08, -1.10],
+    RightArm: [0.12, -0.08, 1.10],
+    LeftForeArm: [-0.36, 0.14, 0.05],
+    RightForeArm: [-0.36, -0.14, -0.05],
+    LeftHand: [0, 0, -0.04],
+    RightHand: [0, 0, 0.04],
     ...overrides,
   };
 }
@@ -195,17 +195,17 @@ export function buildMixamoProceduralClips(root) {
 
   const restMap = buildRestMap(root, foundList);
 
-  // 1. IDLE (спокойная стойка с дыханием и лёгким осмотром)
+  // 1. IDLE (живая расслабленная стойка с дыханием, мягким переносом веса и свободными руками)
   const idle = buildClipFromPoses('Idle', root, bonesByShort, restMap, [
     {
       t: 0.0,
       hipsDy: 0.0,
       bones: {
         ...relaxedArms(),
-        Hips: [0, 0.03, 0],
+        Hips: [0, 0.04, 0.01],
         Spine: [0.02, -0.02, 0],
-        Spine2: [0.02, 0, 0],
-        Head: [0.02, 0.02, 0],
+        Spine2: [0.02, -0.01, 0],
+        Head: [0.01, 0.03, 0],
         LeftUpLeg: [-0.03, 0.04, 0.03],
         LeftLeg: [0.06, 0, 0],
         RightUpLeg: [0.02, -0.04, -0.03],
@@ -217,14 +217,16 @@ export function buildMixamoProceduralClips(root) {
       hipsDy: -0.012,
       bones: {
         ...relaxedArms({
-          LeftArm: [0.09, 0.05, -1.14],
-          RightArm: [0.09, -0.05, 1.14],
-          LeftForeArm: [-0.28, 0.06, -0.06],
-          RightForeArm: [-0.28, -0.06, 0.06],
+          LeftShoulder: [0, 0, -0.03],
+          RightShoulder: [0, 0, 0.03],
+          LeftArm: [0.16, 0.09, -1.07],
+          RightArm: [0.15, -0.09, 1.07],
+          LeftForeArm: [-0.42, 0.15, 0.05],
+          RightForeArm: [-0.40, -0.15, -0.05],
         }),
-        Hips: [0, -0.02, 0],
+        Hips: [0, -0.02, -0.01],
         Spine: [0.04, 0.02, 0],
-        Spine2: [0.04, 0.02, 0],
+        Spine2: [0.05, 0.02, 0],
         Head: [-0.01, -0.04, 0.01],
         LeftUpLeg: [-0.05, 0.04, 0.03],
         LeftLeg: [0.09, 0, 0],
@@ -237,10 +239,10 @@ export function buildMixamoProceduralClips(root) {
       hipsDy: 0.0,
       bones: {
         ...relaxedArms(),
-        Hips: [0, 0.03, 0],
+        Hips: [0, 0.04, 0.01],
         Spine: [0.02, -0.02, 0],
-        Spine2: [0.02, 0, 0],
-        Head: [0.02, 0.02, 0],
+        Spine2: [0.02, -0.01, 0],
+        Head: [0.01, 0.03, 0],
         LeftUpLeg: [-0.03, 0.04, 0.03],
         LeftLeg: [0.06, 0, 0],
         RightUpLeg: [0.02, -0.04, -0.03],
@@ -249,39 +251,39 @@ export function buildMixamoProceduralClips(root) {
     },
   ]);
 
-  // 2. WALK (естественный шаг выжившего)
+  // 2. WALK (мягкий естественный шаг без клиппинга рук о бедра и подсумки)
   const walk = buildClipFromPoses('Walk', root, bonesByShort, restMap, [
     {
       t: 0.0,
-      hipsDy: -0.02,
+      hipsDy: -0.018,
       bones: {
         ...relaxedArms({
-          LeftArm: [0.34, 0.04, -1.16],
-          LeftForeArm: [-0.36, 0.06, -0.05],
-          RightArm: [-0.30, -0.04, 1.16],
-          RightForeArm: [-0.18, -0.05, 0.05],
+          LeftArm: [0.32, 0.08, -1.07],
+          LeftForeArm: [-0.48, 0.14, 0.05],
+          RightArm: [-0.22, -0.07, 1.07],
+          RightForeArm: [-0.24, -0.10, -0.05],
         }),
-        Hips: [0.02, 0.08, 0.02],
+        Hips: [0.02, 0.07, 0.02],
         Spine: [0.05, -0.05, -0.01],
-        Spine2: [0.04, -0.06, 0],
+        Spine2: [0.04, -0.05, 0],
         Head: [-0.03, 0.02, 0],
-        LeftUpLeg: [-0.42, 0, 0.02],
+        LeftUpLeg: [-0.40, 0, 0.02],
         LeftLeg: [0.18, 0, 0],
         LeftFoot: [-0.12, 0, 0],
-        RightUpLeg: [0.36, 0, -0.02],
+        RightUpLeg: [0.34, 0, -0.02],
         RightLeg: [0.32, 0, 0],
         RightFoot: [0.14, 0, 0],
       },
     },
     {
       t: 0.25,
-      hipsDy: 0.015,
+      hipsDy: 0.014,
       bones: {
         ...relaxedArms({
-          LeftArm: [0.05, 0.04, -1.16],
-          LeftForeArm: [-0.26, 0.05, -0.05],
-          RightArm: [0.05, -0.04, 1.16],
-          RightForeArm: [-0.26, -0.05, 0.05],
+          LeftArm: [0.10, 0.08, -1.08],
+          LeftForeArm: [-0.36, 0.13, 0.05],
+          RightArm: [0.10, -0.08, 1.08],
+          RightForeArm: [-0.36, -0.13, -0.05],
         }),
         Hips: [0.01, 0, -0.02],
         Spine: [0.05, 0, 0],
@@ -291,48 +293,48 @@ export function buildMixamoProceduralClips(root) {
         LeftLeg: [0.12, 0, 0],
         LeftFoot: [0.0, 0, 0],
         RightUpLeg: [-0.18, 0, -0.02],
-        RightLeg: [0.62, 0, 0],
+        RightLeg: [0.60, 0, 0],
         RightFoot: [0.08, 0, 0],
       },
     },
     {
       t: 0.5,
-      hipsDy: -0.02,
+      hipsDy: -0.018,
       bones: {
         ...relaxedArms({
-          LeftArm: [-0.30, 0.04, -1.16],
-          LeftForeArm: [-0.18, 0.05, -0.05],
-          RightArm: [0.34, -0.04, 1.16],
-          RightForeArm: [-0.36, -0.06, 0.05],
+          LeftArm: [-0.22, 0.07, -1.07],
+          LeftForeArm: [-0.24, 0.10, 0.05],
+          RightArm: [0.32, -0.08, 1.07],
+          RightForeArm: [-0.48, -0.14, -0.05],
         }),
-        Hips: [0.02, -0.08, -0.02],
+        Hips: [0.02, -0.07, -0.02],
         Spine: [0.05, 0.05, 0.01],
-        Spine2: [0.04, 0.06, 0],
+        Spine2: [0.04, 0.05, 0],
         Head: [-0.03, -0.02, 0],
-        LeftUpLeg: [0.36, 0, 0.02],
+        LeftUpLeg: [0.34, 0, 0.02],
         LeftLeg: [0.32, 0, 0],
         LeftFoot: [0.14, 0, 0],
-        RightUpLeg: [-0.42, 0, -0.02],
+        RightUpLeg: [-0.40, 0, -0.02],
         RightLeg: [0.18, 0, 0],
         RightFoot: [-0.12, 0, 0],
       },
     },
     {
       t: 0.75,
-      hipsDy: 0.015,
+      hipsDy: 0.014,
       bones: {
         ...relaxedArms({
-          LeftArm: [0.05, 0.04, -1.16],
-          LeftForeArm: [-0.26, 0.05, -0.05],
-          RightArm: [0.05, -0.04, 1.16],
-          RightForeArm: [-0.26, -0.05, 0.05],
+          LeftArm: [0.10, 0.08, -1.08],
+          LeftForeArm: [-0.36, 0.13, 0.05],
+          RightArm: [0.10, -0.08, 1.08],
+          RightForeArm: [-0.36, -0.13, -0.05],
         }),
         Hips: [0.01, 0, 0.02],
         Spine: [0.05, 0, 0],
         Spine2: [0.03, 0, 0],
         Head: [-0.02, 0, 0],
         LeftUpLeg: [-0.18, 0, 0.02],
-        LeftLeg: [0.62, 0, 0],
+        LeftLeg: [0.60, 0, 0],
         LeftFoot: [0.08, 0, 0],
         RightUpLeg: [-0.06, 0, -0.02],
         RightLeg: [0.12, 0, 0],
@@ -341,22 +343,22 @@ export function buildMixamoProceduralClips(root) {
     },
     {
       t: 1.0,
-      hipsDy: -0.02,
+      hipsDy: -0.018,
       bones: {
         ...relaxedArms({
-          LeftArm: [0.34, 0.04, -1.16],
-          LeftForeArm: [-0.36, 0.06, -0.05],
-          RightArm: [-0.30, -0.04, 1.16],
-          RightForeArm: [-0.18, -0.05, 0.05],
+          LeftArm: [0.32, 0.08, -1.07],
+          LeftForeArm: [-0.48, 0.14, 0.05],
+          RightArm: [-0.22, -0.07, 1.07],
+          RightForeArm: [-0.24, -0.10, -0.05],
         }),
-        Hips: [0.02, 0.08, 0.02],
+        Hips: [0.02, 0.07, 0.02],
         Spine: [0.05, -0.05, -0.01],
-        Spine2: [0.04, -0.06, 0],
+        Spine2: [0.04, -0.05, 0],
         Head: [-0.03, 0.02, 0],
-        LeftUpLeg: [-0.42, 0, 0.02],
+        LeftUpLeg: [-0.40, 0, 0.02],
         LeftLeg: [0.18, 0, 0],
         LeftFoot: [-0.12, 0, 0],
-        RightUpLeg: [0.36, 0, -0.02],
+        RightUpLeg: [0.34, 0, -0.02],
         RightLeg: [0.32, 0, 0],
         RightFoot: [0.14, 0, 0],
       },

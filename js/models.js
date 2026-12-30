@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { getItemPbrMaps } from './textures.js';
 import { createFlameEffect } from './fireEffect.js';
+import { mergeGroupByMaterial } from './meshMerge.js';
 
 const PBR = getItemPbrMaps();
 
@@ -375,6 +376,7 @@ export function createToolMesh(toolOrType) {
     head.position.y = 0.63;
     g.add(head);
 
+    let torchFlameGroup = null;
     if (tool.lit) {
       const flameFx = createFlameEffect({
         scale: 0.30,
@@ -389,8 +391,11 @@ export function createToolMesh(toolOrType) {
       });
       flameFx.group.position.y = 0.70;
       flameFx.group.userData.torchFlameFx = flameFx;
+      torchFlameGroup = flameFx.group;
       g.add(flameFx.group);
     }
+    mergeGroupByMaterial(g, { skipSet: torchFlameGroup ? new Set([torchFlameGroup]) : null });
+    return g;
   } else {
     // Фильтр для воды
     const cone = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.3, 6), MATS.bark);
@@ -400,6 +405,7 @@ export function createToolMesh(toolOrType) {
     band.position.y = 0.09;
     g.add(band);
   }
+  mergeGroupByMaterial(g);
   return g;
 }
 

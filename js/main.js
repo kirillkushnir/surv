@@ -46,18 +46,23 @@ import { createTrackingSystem } from './tracking.js';
 import { createRaftSystem } from './raft.js';
 import { createBowAimSystem, ARROW_GRAVITY, computeArrowVelocity } from './bowAim.js';
 import { initSafeAreaSupport } from './safeArea.js';
+import { disposeOwnedGeometries } from './meshMerge.js';
 
 initSafeAreaSupport();
 
 // === 1. СЦЕНА, РЕНДЕР И КАМЕРА ===
 const canvas = document.getElementById('game-canvas');
+const isMobileDevice =
+  /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') ||
+  (/Macintosh/i.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1);
+const rawDpr = window.devicePixelRatio || 1;
 const renderer = new THREE.WebGLRenderer({
   canvas,
-  antialias: true,
+  // На Retina-смартфонах (DPR >= 2) отключение 4× MSAA экономит ~35–50 МБ VRAM в iOS Safari без заметной потери чёткости
+  antialias: !(isMobileDevice && rawDpr >= 2),
   powerPreference: 'high-performance',
 });
-const isMobileDevice = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMobileDevice ? 1.5 : 2));
+renderer.setPixelRatio(Math.min(rawDpr, isMobileDevice ? 1.5 : 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -102,6 +107,9 @@ function positionCamera(targetX, targetY, targetZ, distOverride = null, pitchOve
 }
 
 window.addEventListener('resize', () => {
+  if (isMobileDevice) {
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  }
   renderer.setSize(window.innerWidth, window.innerHeight);
   const aspect = window.innerWidth / Math.max(1, window.innerHeight);
   if (typeof bowAim === 'undefined' || !bowAim || !bowAim.isActive()) {
@@ -760,8 +768,14 @@ function syncPlayerVisuals() {
   playerModel.equipRightHand(rightHandState);
   playerModel.equipLeftHand(infoL);
 
-  ud.handSlotR.clear();
-  ud.handSlotL.clear();
+  const clearSlotAndDispose = (slotGroup) => {
+    if (!slotGroup) return;
+    disposeOwnedGeometries(slotGroup, { all: true });
+    slotGroup.clear();
+  };
+
+  clearSlotAndDispose(ud.handSlotR);
+  clearSlotAndDispose(ud.handSlotL);
   if (!glbLoaded) {
     if (rightHandState.kind === 'tool') ud.handSlotR.add(createToolMesh(rightHandState.tool));
     else if (rightHandState.occupied && rightHandState.itemName) ud.handSlotR.add(createResourceMesh(rightHandState.itemName));
@@ -771,25 +785,29 @@ function syncPlayerVisuals() {
   }
 
   // Пояс
-  ud.beltSlotR.clear();
-  ud.beltSlotL.clear();
+  clearSlotAndDispose(ud.beltSlotR);
+  clearSlotAndDispose(ud.beltSlotL);
   const beltTools = getToolsInSlot('belt');
   if (beltTools[0]) ud.beltSlotR.add(createToolMesh(beltTools[0]));
   if (beltTools[1]) ud.beltSlotL.add(createToolMesh(beltTools[1]));
 
   // Лямка (компактно параллельно вдоль одного края рюкзака, без «рогатки»)
-  ud.shoulderSlotA.clear();
-  ud.shoulderSlotB.clear();
+  clearSlotAndDispose(ud.shoulderSlotA);
+  clearSlotAndDispose(ud.shoulderSlotB);
   const backZ = state.hasBigBackpack ? -0.34 : state.hasBackpack ? -0.30 : -0.22;
-  ud.shoulderSlotA.position.z = backZ;
-  ud.shoulderSlotB.position.z = backZ - 0.03;
+  if (!glbLoaded) {
+    ud.shoulderSlotA.position.z = backZ;
+    ud.shoulderSlotB.position.z = backZ - 0.03;
+  }
   const shoulderTools = getToolsInSlot('shoulder');
   if (shoulderTools[0]) ud.shoulderSlotA.add(createToolMesh(shoulderTools[0]));
   if (shoulderTools[1]) ud.shoulderSlotB.add(createToolMesh(shoulderTools[1]));
 
   // Лук за спиной
-  ud.bowBackSlot.clear();
-  ud.bowBackSlot.position.z = backZ - 0.02;
+  clearSlotAndDispose(ud.bowBackSlot);
+  if (!glbLoaded) {
+    ud.bowBackSlot.position.z = backZ - 0.02;
+  }
   const backBows = getToolsInSlot('bow_back');
   if (backBows[0]) ud.bowBackSlot.add(createToolMesh(backBows[0]));
 
@@ -1724,9 +1742,9 @@ const radialAction = createRadialActionUI({
   showToast,
 });
 
-function openActionMenu(title, subtitle, actions) {
+function openActionMenu(title, subtitle, actions, opts) {
   closeAllPanels();
-  radialAction.open(title, subtitle, actions);
+  radialAction.open(title, subtitle, actions, opts);
 }
 
 const radialInv = createTacticalInventoryUI({

@@ -1787,8 +1787,13 @@ export function createChunkManager({
     const pcx = Math.max(MIN_CHUNK, Math.min(MAX_CHUNK, Math.floor(px / CHUNK_SIZE)));
     const pcz = Math.max(MIN_CHUNK, Math.min(MAX_CHUNK, Math.floor(pz / CHUNK_SIZE)));
 
-    // Максимум loadR = 3 (7×7 чанков = 280×280м) даже на «Ультра», чтобы не дублировать сотни объектов за туманом
-    const loadR = Math.max(2, Math.min(3, Math.ceil((viewDist + 12) / CHUNK_SIZE)));
+    // На мобильных держим loadR = 2 (5×5 чанков = 200×200м, покрывает viewDist до 96м и экономит ~50% RAM в Safari)
+    const isMobileEnv =
+      typeof navigator !== 'undefined' &&
+      (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') ||
+        (/Macintosh/i.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1));
+    const maxLoadR = isMobileEnv ? 2 : 3;
+    const loadR = Math.max(2, Math.min(maxLoadR, Math.ceil((viewDist + 12) / CHUNK_SIZE)));
     const unloadR = loadR + 1;
 
     // 1. Ставим недостающие чанки в очередь

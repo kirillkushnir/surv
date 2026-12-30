@@ -86,6 +86,7 @@ export function mergeGroupByMaterial(
     const mergedGeo = mergeGeometries(bucket.geos, false);
     for (const g of bucket.geos) g.dispose();
     if (!mergedGeo) continue;
+    mergedGeo.userData = { ...(mergedGeo.userData || {}), owned: true };
 
     const mergedMesh = new THREE.Mesh(mergedGeo, bucket.material);
     mergedMesh.castShadow = forceCastShadow !== null ? forceCastShadow : bucket.castShadow;
@@ -94,4 +95,23 @@ export function mergeGroupByMaterial(
   }
 
   return root;
+}
+
+/**
+ * Безопасно освобождает GPU-буферы геометрий внутри удаляемого поддерева.
+ * По умолчанию удаляет только уникально созданные/смерженные геометрии (userData.owned === true),
+ * не трогая общие переиспользуемые шаблоны. При all = true освобождает все геометрии внутри группы.
+ */
+export function disposeOwnedGeometries(root, { all = false } = {}) {
+  if (!root) return;
+  const seen = new Set();
+  root.traverse((obj) => {
+    if (!obj.isMesh || !obj.geometry) return;
+    const g = obj.geometry;
+    if (seen.has(g)) return;
+    if (all || (g.userData && g.userData.owned)) {
+      seen.add(g);
+      g.dispose();
+    }
+  });
 }

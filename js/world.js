@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from './utils/BufferGeometryUtils.js';
 import { createPickupVisual } from './models.js';
 import { createWorldMaterials } from './textures.js';
-import { mergeGroupByMaterial } from './meshMerge.js';
+import { mergeGroupByMaterial, disposeOwnedGeometries } from './meshMerge.js';
 import {
   WORLD_SIZE,
   HALF_WORLD,
@@ -231,6 +231,15 @@ export function createWorld(scene) {
     pickupRingsInst.instanceMatrix.needsUpdate = true;
   }
   const digGeo = new THREE.CylinderGeometry(0.45, 0.65, 0.16, 8);
+  const MAX_DIG_SPOTS = 60;
+  const digInstMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94 });
+  const digSpotsInst = new THREE.InstancedMesh(digGeo, digInstMat, MAX_DIG_SPOTS);
+  digSpotsInst.count = 0;
+  digSpotsInst.frustumCulled = false;
+  digSpotsInst.castShadow = false;
+  digSpotsInst.receiveShadow = true;
+  scene.add(digSpotsInst);
+
   // Открытые тонкие кольца без крышек (единичный радиус; масштабируются под реальный ствол Tree1-4.glb)
   const notchGeo = new THREE.CylinderGeometry(1, 1, 0.14, 14, 1, true);
   const bareBarkGeo = new THREE.CylinderGeometry(1, 1, 0.32, 14, 1, true);
@@ -241,13 +250,59 @@ export function createWorld(scene) {
   stumpCapGeo.rotateX(-Math.PI / 2);
   stumpCapGeo.translate(0, 0.322, 0);
 
+  // Глобальные InstancedMesh-пулы для всех срубленных пней (3 draw calls на всю карту вместо 2×N)
+  const MAX_STUMPS = 160;
+  const stumpBarkInst = new THREE.InstancedMesh(stumpBodyGeo, mats.bark.pine, MAX_STUMPS);
+  const stumpBirchInst = new THREE.InstancedMesh(stumpBodyGeo, mats.bark.birch || mats.bark.pine, MAX_STUMPS);
+  const stumpCapInst = new THREE.InstancedMesh(stumpCapGeo, mats.woodCut, MAX_STUMPS);
+  for (const inst of [stumpBarkInst, stumpBirchInst, stumpCapInst]) {
+    inst.count = 0;
+    inst.frustumCulled = false;
+    inst.castShadow = false;
+    inst.receiveShadow = true;
+    scene.add(inst);
+  }
+  const _stumpObj = new THREE.Object3D();
+  const _digCol = new THREE.Color();
+
   const interactables = [];
   const colliders = [];
   const campfires = [];
   const pickups = [];
   const fallingTrees = [];
-  const digSpots = [];
+  const digSpots = []; // { x, y, z, colorHex }
   let envModelsMgr = null;
+
+  function syncDigSpotsInst() {
+    let idx = 0;
+    for (let i = 0; i < digSpots.length && idx < MAX_DIG_SPOTS; i++) {
+      const d = digSpots[i];
+      _ringMat4.makeTranslation(d.x, d.y + 0.04, d.z);
+      digSpotsInst.setMatrixAt(idx, _ringMat4);
+      _digCol.setHex(d.colorHex);
+      digSpotsInst.setColorAt(idx, _digCol);
+      idx++;
+    }
+    digSpotsInst.count = idx;
+    digSpotsInst.instanceMatrix.needsUpdate = true;
+    if (digSpotsInst.instanceColor) digSpotsInst.instanceColor.needsUpdate = true;
+  }
+
+  function addInstancedStump(x, y, z, stumpR, stumpH, treeType) {
+    _stumpObj.position.set(x, y, z);
+    _stumpObj.rotation.set(0, 0, 0);
+    _stumpObj.scale.set(stumpR, stumpH, stumpR);
+    _stumpObj.updateMatrix();
+    const barkInst = treeType === 'birch' ? stumpBirchInst : stumpBarkInst;
+    if (barkInst.count < MAX_STUMPS) {
+      barkInst.setMatrixAt(barkInst.count++, _stumpObj.matrix);
+      barkInst.instanceMatrix.needsUpdate = true;
+    }
+    if (stumpCapInst.count < MAX_STUMPS) {
+      stumpCapInst.setMatrixAt(stumpCapInst.count++, _stumpObj.matrix);
+      stumpCapInst.instanceMatrix.needsUpdate = true;
+    }
+  }
 
   // Чанковый менеджер (640×640, чанки 40×40)
   const chunks = createChunkManager({
@@ -511,30 +566,12 @@ export function createWorld(scene) {
       getHeightAt(tree.x, tree.z + 0.35),
       getHeightAt(tree.x, tree.z - 0.35)
     );
-    const stumpGroup = new THREE.Group();
-    stumpGroup.position.set(tree.x, y, tree.z);
-    stumpGroup.scale.set(stumpR, stumpH, stumpR);
+    addInstancedStump(tree.x, y, tree.z, stumpR, stumpH, tree.treeType);
 
-    const stumpBody = new THREE.Mesh(
-      stumpBodyGeo,
-      mats.bark[tree.treeType] || mats.bark.pine
-    );
-    stumpBody.castShadow = false;
-    stumpBody.receiveShadow = true;
-    stumpGroup.add(stumpBody);
-
-    const cutCap = new THREE.Mesh(stumpCapGeo, mats.woodCut);
-    cutCap.receiveShadow = true;
-    stumpGroup.add(cutCap);
-
-    const stumpCol = { x: tree.x, z: tree.z, radius: Math.max(0.18, stumpR * 1.35), ref: stumpGroup };
+    const stumpCol = { x: tree.x, z: tree.z, radius: Math.max(0.18, stumpR * 1.35), ref: tree };
     colliders.push(stumpCol);
-
     if (chunk) {
-      chunk.group.add(stumpGroup);
       chunk.colliders.push(stumpCol);
-    } else {
-      scene.add(stumpGroup);
     }
 
     if (instant) {
@@ -676,7 +713,10 @@ export function createWorld(scene) {
   }
 
   function removePickup(p) {
-    if (p.mesh && p.mesh.parent) p.mesh.parent.remove(p.mesh);
+    if (p.mesh) {
+      if (p.mesh.parent) p.mesh.parent.remove(p.mesh);
+      disposeOwnedGeometries(p.mesh);
+    }
     const i1 = interactables.indexOf(p);
     if (i1 !== -1) interactables.splice(i1, 1);
     const i2 = pickups.indexOf(p);
@@ -842,19 +882,19 @@ export function createWorld(scene) {
   function addDigSpot(x, z, soilId) {
     const y = getHeightAt(x, z);
     const mat = mats.dig[soilId] || mats.dig.loam;
-    const mound = new THREE.Mesh(digGeo, mat);
-    mound.position.set(x, y + 0.04, z);
-    mound.receiveShadow = true;
-    scene.add(mound);
-    digSpots.push(mound);
-    if (digSpots.length > 60) {
-      const old = digSpots.shift();
-      scene.remove(old);
+    const colorHex = mat && mat.color ? mat.color.getHex() : 0x5c4632;
+    digSpots.push({ x, y, z, colorHex });
+    if (digSpots.length > MAX_DIG_SPOTS) {
+      digSpots.shift();
     }
+    syncDigSpotsInst();
   }
 
   function removeInteractable(item) {
-    if (item.mesh && item.mesh.parent) item.mesh.parent.remove(item.mesh);
+    if (item.mesh) {
+      if (item.mesh.parent) item.mesh.parent.remove(item.mesh);
+      disposeOwnedGeometries(item.mesh);
+    }
 
     const idx = interactables.indexOf(item);
     if (idx !== -1) interactables.splice(idx, 1);

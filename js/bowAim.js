@@ -440,6 +440,12 @@ export function createBowAimSystem(ctx) {
     lastImpactHitTarget = false;
   }
 
+  function syncBodyAimingState(active) {
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.classList.toggle('is-bow-aiming', !!active);
+    }
+  }
+
   function startAim(pointerId, clientX, clientY) {
     if (isBlocked && isBlocked()) return false;
     const bow = getHandBow();
@@ -464,6 +470,7 @@ export function createBowAimSystem(ctx) {
     fpBow.arrowGroup.visible = true;
     fpBow.arrowVenom.visible = !!(isPoisonArrowNext && isPoisonArrowNext());
 
+    syncBodyAimingState(true);
     if (boundBtn) boundBtn.classList.add('aiming');
     if (cancelBtnEl) {
       cancelBtnEl.classList.remove('hidden', 'hot');
@@ -472,15 +479,22 @@ export function createBowAimSystem(ctx) {
   }
 
   function cancelAim(silent = false) {
-    if (mode === 'idle') return;
+    if (mode === 'idle') {
+      syncBodyAimingState(false);
+      return;
+    }
     mode = 'idle';
     draw = 0;
     releaseTimer = 0;
     activePointerId = null;
     cancelHovered = false;
     hideTrajectory();
+    syncBodyAimingState(false);
     if (boundBtn) boundBtn.classList.remove('aiming');
-    if (cancelBtnEl) cancelBtnEl.classList.add('hidden', 'hot');
+    if (cancelBtnEl) {
+      cancelBtnEl.classList.add('hidden');
+      cancelBtnEl.classList.remove('hot');
+    }
     if (!silent) showToast('Выстрел отменён');
   }
 
@@ -488,8 +502,12 @@ export function createBowAimSystem(ctx) {
     if (mode !== 'drawing') return;
     activePointerId = null;
     hideTrajectory();
+    syncBodyAimingState(false);
     if (boundBtn) boundBtn.classList.remove('aiming');
-    if (cancelBtnEl) cancelBtnEl.classList.add('hidden', 'hot');
+    if (cancelBtnEl) {
+      cancelBtnEl.classList.add('hidden');
+      cancelBtnEl.classList.remove('hot');
+    }
 
     if (cancelHovered || (Number.isFinite(clientX) && isPointOverCancel(clientX, clientY))) {
       cancelHovered = false;

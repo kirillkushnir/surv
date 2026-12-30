@@ -17,55 +17,18 @@ export const PLAYER_MODEL_CONFIG = {
 };
 
 /**
- * Локальные смещения и повороты предметов внутри сокета кисти.
- * Ключи соответствуют tool.toolType из js/models.js или 'resource' для ресурсов в руке.
+ * Локальные смещения и повороты предметов внутри сокета кисти для survivor.glb (Weapon_Socket).
  */
 export const WEAPON_SOCKET_TRANSFORMS = {
-  axe: {
-    position: [0, 0.04, 0],
-    rotation: [0, Math.PI / 2, 0],
-    scale: 1,
-  },
-  spear: {
-    position: [0, -0.1, 0],
-    rotation: [0, 0, 0],
-    scale: 1,
-  },
-  knife: {
-    position: [0, 0.02, 0],
-    rotation: [0, 0, 0],
-    scale: 1,
-  },
-  bow: {
-    position: [0, -0.05, 0],
-    rotation: [-Math.PI / 2, 0, 0],
-    scale: 1,
-  },
-  torch: {
-    position: [0, 0.02, 0.02],
-    rotation: [0.85, 0, 0],
-    scale: 1,
-  },
-  rod: {
-    position: [0, 0.02, 0],
-    rotation: [0.35, 0, 0],
-    scale: 1,
-  },
-  vessel: {
-    position: [0, 0.02, 0.06],
-    rotation: [Math.PI / 2, 0, 0],
-    scale: 1,
-  },
-  filter: {
-    position: [0, 0.02, 0.04],
-    rotation: [Math.PI / 2, 0, 0],
-    scale: 1,
-  },
-  resource: {
-    position: [0, 0.03, 0],
-    rotation: [0, 0, 0],
-    scale: 0.9,
-  },
+  axe: { position: [0, 0.04, 0], rotation: [0, Math.PI / 2, 0], scale: 1 },
+  spear: { position: [0, -0.1, 0], rotation: [0, 0, 0], scale: 1 },
+  knife: { position: [0, 0.02, 0], rotation: [0, 0, 0], scale: 1 },
+  bow: { position: [0, -0.05, 0], rotation: [-Math.PI / 2, 0, 0], scale: 1 },
+  torch: { position: [0, 0.02, 0.02], rotation: [0.85, 0, 0], scale: 1 },
+  rod: { position: [0, 0.02, 0], rotation: [0.35, 0, 0], scale: 1 },
+  vessel: { position: [0, 0.02, 0.06], rotation: [Math.PI / 2, 0, 0], scale: 1 },
+  filter: { position: [0, 0.02, 0.04], rotation: [Math.PI / 2, 0, 0], scale: 1 },
+  resource: { position: [0, 0.03, 0], rotation: [0, 0, 0], scale: 0.9 },
   resources: {
     'Ветка': { position: [0, 0.08, 0], rotation: [0, 0, 0], scale: 0.95 },
     'Дрова': { position: [0, 0.05, 0], rotation: [0, 0, 0], scale: 0.9 },
@@ -74,6 +37,67 @@ export const WEAPON_SOCKET_TRANSFORMS = {
     'Сложенный шалаш': { position: [0, 0.04, 0], rotation: [0.4, 0, 0], scale: 0.85 },
   },
 };
+
+/**
+ * Откалиброванные трансформы для Mixamo-сокетов (tressa-pin-small.glb):
+ * В канонической системе сокета: +Y = вперёд-вверх по направлению кулака, +X = вверх, (0,0,0) = центр ладони.
+ */
+export const MIXAMO_WEAPON_SOCKET_TRANSFORMS = {
+  axe: { position: [0, -0.02, 0], rotation: [0, Math.PI, 0], scale: 0.95 },
+  spear: { position: [0, -0.34, 0], rotation: [0, 0, 0], scale: 0.95 },
+  knife: { position: [0, 0.0, 0], rotation: [0, 0, 0], scale: 0.95 },
+  bow: { position: [0, -0.08, 0], rotation: [-Math.PI / 2, 0, -Math.PI / 2], scale: 0.92 },
+  torch: { position: [0, -0.04, 0], rotation: [0, 0, -0.38], scale: 0.95 },
+  rod: { position: [0, -0.05, 0], rotation: [0, 0, -0.22], scale: 0.95 },
+  vessel: { position: [0.02, 0.04, 0], rotation: [0, 0, -Math.PI / 2], scale: 0.92 },
+  filter: { position: [0.02, 0.03, 0], rotation: [0, 0, -Math.PI / 2], scale: 0.92 },
+  resource: { position: [0, 0.02, 0], rotation: [0, 0, 0], scale: 0.85 },
+  resources: {
+    'Ветка': { position: [0, -0.06, 0], rotation: [0, 0, 0], scale: 0.92 },
+    'Дрова': { position: [0, -0.04, 0], rotation: [0, 0, 0], scale: 0.88 },
+    'Стрела': { position: [0, -0.10, 0], rotation: [0, 0, 0], scale: 0.95 },
+    'Отравленная стрела': { position: [0, -0.10, 0], rotation: [0, 0, 0], scale: 0.95 },
+    'Сложенный шалаш': { position: [0, 0.02, 0], rotation: [0, 0, -0.35], scale: 0.82 },
+  },
+};
+
+function isMobileBrowser() {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod/i.test(ua)) return true;
+  return /Macintosh/i.test(ua) && navigator.maxTouchPoints > 1;
+}
+
+/**
+ * Ужимает сверхтяжёлые текстуры (например, 4096×4096 из tressa-pin-small.glb = ~200 МБ VRAM)
+ * до 1024×1024 на мобильных устройствах (iOS Safari / Android) ДО первой загрузки в GPU,
+ * чтобы предотвратить аварийную перезагрузку вкладки по лимиту памяти WebKit.
+ */
+function clampTextureResolutionForMobile(tex, maxDim) {
+  if (!tex || !tex.image || typeof document === 'undefined') return;
+  const img = tex.image;
+  const w = img.naturalWidth || img.width || 0;
+  const h = img.naturalHeight || img.height || 0;
+  if (w <= maxDim && h <= maxDim) return;
+  const scale = maxDim / Math.max(w, h);
+  const nw = Math.max(64, Math.round(w * scale));
+  const nh = Math.max(64, Math.round(h * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = nw;
+  canvas.height = nh;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.drawImage(img, 0, 0, nw, nh);
+  if (typeof ImageBitmap !== 'undefined' && img instanceof ImageBitmap && typeof img.close === 'function') {
+    try {
+      img.close();
+    } catch {
+      // ignore
+    }
+  }
+  tex.image = canvas;
+  tex.needsUpdate = true;
+}
 
 const ACTION_ALIASES = {
   Attack: 'Attack',
@@ -143,16 +167,17 @@ function buildHandItemKey(handState) {
   return 'empty';
 }
 
-function getTransformForHandState(handState) {
-  if (!handState || !handState.occupied) return WEAPON_SOCKET_TRANSFORMS.resource;
+function getTransformForHandState(handState, useMixamo = false) {
+  const table = useMixamo ? MIXAMO_WEAPON_SOCKET_TRANSFORMS : WEAPON_SOCKET_TRANSFORMS;
+  if (!handState || !handState.occupied) return table.resource;
   if (handState.kind === 'tool' && handState.tool) {
     const tt = handState.tool.toolType;
-    return WEAPON_SOCKET_TRANSFORMS[tt] || WEAPON_SOCKET_TRANSFORMS.filter;
+    return table[tt] || table.filter;
   }
-  if (handState.itemName && WEAPON_SOCKET_TRANSFORMS.resources[handState.itemName]) {
-    return WEAPON_SOCKET_TRANSFORMS.resources[handState.itemName];
+  if (handState.itemName && table.resources[handState.itemName]) {
+    return table.resources[handState.itemName];
   }
-  return WEAPON_SOCKET_TRANSFORMS.resource;
+  return table.resource;
 }
 
 function disposeTransientGeometries(root) {
@@ -183,10 +208,12 @@ export function createPlayerModel({
   const loader = new GLTFLoader();
   const dracoLoader = new DRACOLoader();
   dracoLoader.setDecoderPath(PLAYER_MODEL_CONFIG.dracoDecoderPath);
+  dracoLoader.setWorkerLimit(1);
   loader.setDRACOLoader(dracoLoader);
 
   let loaded = false;
   let loadPromise = null;
+  let usingMixamoRig = false;
   let activeModelUrl = modelUrl;
   let animSourceKind = 'none';
   let boundClipNames = {};
@@ -281,6 +308,7 @@ export function createPlayerModel({
     attachedSlots.length = 0;
 
     const isMixamo = isMixamoRig(gltfScene);
+    usingMixamoRig = isMixamo;
 
     const bindSlot = (parent, slot, pos, rot, scaleVal = 1) => {
       if (!parent || !slot) return;
@@ -300,11 +328,12 @@ export function createPlayerModel({
 
     if (chest) {
       if (isMixamo) {
-        bindSlot(chest, ud.frontPack, [0, 0.02, 0.14], [0.06, 0, 0], 0.9);
-        bindSlot(chest, ud.shelterRoll, [0, 0.24, -0.22], [0, 0, Math.PI / 2], 0.88);
-        bindSlot(chest, ud.bowBackSlot, [0.02, -0.02, -0.22], [0, Math.PI / 2, -0.36], 0.84);
-        bindSlot(chest, ud.shoulderSlotA, [-0.07, -0.18, -0.21], [0.06, 0, -0.30], 0.8);
-        bindSlot(chest, ud.shoulderSlotB, [-0.13, -0.21, -0.23], [0.06, 0, -0.30], 0.8);
+        // Откалибровано под реальные оси mixamorig:Spine2 и габариты tressa-pin-small.glb (прилегает вплотную к спине/разгрузке)
+        bindSlot(chest, ud.frontPack, [0, -0.02, 0.135], [0.04, 0, 0], 0.84);
+        bindSlot(chest, ud.shelterRoll, [0, 0.20, -0.155], [0, 0, Math.PI / 2], 0.82);
+        bindSlot(chest, ud.bowBackSlot, [0.0, -0.02, -0.19], [0, 0.28, -0.48], 0.80);
+        bindSlot(chest, ud.shoulderSlotA, [0.14, -0.34, -0.145], [0.02, 0, 0.44], 0.78);
+        bindSlot(chest, ud.shoulderSlotB, [0.19, -0.36, -0.16], [0.02, 0, 0.44], 0.78);
         bindSlot(chest, ud.furCloak, [0, -1.16, 0], [0, 0, 0], 1);
       } else {
         bindSlot(chest, ud.frontPack, [0, -0.05, 0.145], [0.06, 0, 0], 1);
@@ -317,12 +346,15 @@ export function createPlayerModel({
     }
 
     if (hips) {
-      bindSlot(hips, ud.beltSlotR, [-0.18, -0.06, 0.03], [0.06, 0, -0.06], 0.72);
-      bindSlot(hips, ud.beltSlotL, [0.18, -0.06, 0.03], [0.06, 0, 0.06], 0.72);
+      bindSlot(hips, ud.beltSlotR, [-0.17, -0.04, 0.01], [0.04, 0, -0.06], 0.68);
+      bindSlot(hips, ud.beltSlotL, [0.17, -0.04, 0.01], [0.04, 0, 0.06], 0.68);
     }
   }
 
   function setupSockets() {
+    const isMixamo = isMixamoRig(gltfScene);
+    usingMixamoRig = isMixamo;
+
     weaponSocketR = gltfScene.getObjectByName('Weapon_Socket') || null;
     if (!weaponSocketR) {
       const handR = findBoneByPatterns(
@@ -336,8 +368,15 @@ export function createPlayerModel({
         handR.getWorldScale(ws);
         weaponSocketR = new THREE.Group();
         weaponSocketR.name = 'Weapon_Socket_HandR';
-        weaponSocketR.position.set(0, 0.08 / (ws.y || 1), 0.02 / (ws.z || 1));
-        weaponSocketR.rotation.set(Math.PI / 2, 0, 0);
+        if (isMixamo) {
+          // В Mixamo RightHand: +X = вперёд, +Y = вдоль ладони к пальцам, +Z = внутрь ладони.
+          // Поворот Z = -PI/2 переводит +Y сокета (древко) строго вперёд по сжатому кулаку, +X сокета = вверх.
+          weaponSocketR.position.set(0.01 / (ws.x || 1), 0.078 / (ws.y || 1), 0.028 / (ws.z || 1));
+          weaponSocketR.rotation.set(0, 0, -Math.PI / 2);
+        } else {
+          weaponSocketR.position.set(0, 0.08 / (ws.y || 1), 0.02 / (ws.z || 1));
+          weaponSocketR.rotation.set(Math.PI / 2, 0, 0);
+        }
         weaponSocketR.scale.set(1 / (ws.x || 1), 1 / (ws.y || 1), 1 / (ws.z || 1));
         handR.add(weaponSocketR);
       }
@@ -354,8 +393,14 @@ export function createPlayerModel({
       handL.getWorldScale(ws);
       weaponSocketL = new THREE.Group();
       weaponSocketL.name = 'LeftHand_Socket';
-      weaponSocketL.position.set(0, 0.08 / (ws.y || 1), 0.02 / (ws.z || 1));
-      weaponSocketL.rotation.set(Math.PI / 2, 0, 0);
+      if (isMixamo) {
+        // Зеркальная канонизация для mixamorig:LeftHand (+X в Mixamo смотрит назад, поэтому X=PI, Z=+PI/2)
+        weaponSocketL.position.set(-0.01 / (ws.x || 1), 0.078 / (ws.y || 1), 0.028 / (ws.z || 1));
+        weaponSocketL.rotation.set(Math.PI, 0, Math.PI / 2);
+      } else {
+        weaponSocketL.position.set(0, 0.08 / (ws.y || 1), 0.02 / (ws.z || 1));
+        weaponSocketL.rotation.set(Math.PI / 2, 0, 0);
+      }
       weaponSocketL.scale.set(1 / (ws.x || 1), 1 / (ws.y || 1), 1 / (ws.z || 1));
       handL.add(weaponSocketL);
     }
@@ -520,7 +565,7 @@ export function createPlayerModel({
     }
     if (!mesh) return;
 
-    const tf = getTransformForHandState(handState);
+    const tf = getTransformForHandState(handState, usingMixamoRig);
     mesh.position.set(tf.position[0], tf.position[1], tf.position[2]);
     mesh.rotation.set(tf.rotation[0], tf.rotation[1], tf.rotation[2]);
     if (typeof tf.scale === 'number') mesh.scale.setScalar(tf.scale);
@@ -653,6 +698,11 @@ export function createPlayerModel({
     if (modelRotationY) modelRoot.rotation.y = modelRotationY;
     modelRoot.add(gltfScene);
 
+    const mobile = isMobileBrowser();
+    const maxTexDim = mobile ? 1024 : 2048;
+    const aniso = mobile ? 2 : 4;
+    const processedTex = new Set();
+
     modelMeshes.length = 0;
     gltfScene.traverse((obj) => {
       if (!obj.isMesh) return;
@@ -664,8 +714,13 @@ export function createPlayerModel({
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
         if (!m) continue;
-        if (m.map) m.map.anisotropy = 4;
-        if (m.normalMap) m.normalMap.anisotropy = 4;
+        for (const key of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap']) {
+          const tex = m[key];
+          if (!tex || processedTex.has(tex)) continue;
+          processedTex.add(tex);
+          clampTextureResolutionForMobile(tex, maxTexDim);
+          tex.anisotropy = aniso;
+        }
       }
     });
 
@@ -711,17 +766,26 @@ export function createPlayerModel({
       const urlsToTry = [modelUrl];
       if (fallbackUrl && fallbackUrl !== modelUrl) urlsToTry.push(fallbackUrl);
 
-      for (const url of urlsToTry) {
+      try {
+        for (const url of urlsToTry) {
+          try {
+            const gltf = await loadUrl(url);
+            mountLoadedGltf(gltf, url);
+            return true;
+          } catch (err) {
+            console.warn(`[PlayerModel] Не удалось загрузить ${url}:`, err);
+          }
+        }
+        console.warn('[PlayerModel] Используется процедурная модель игрока (фоллбэк)');
+        return false;
+      } finally {
+        // Освобождаем WASM-воркер Draco после загрузки, чтобы не держать десятки МБ RAM в iOS Safari
         try {
-          const gltf = await loadUrl(url);
-          mountLoadedGltf(gltf, url);
-          return true;
-        } catch (err) {
-          console.warn(`[PlayerModel] Не удалось загрузить ${url}:`, err);
+          dracoLoader.dispose();
+        } catch {
+          // ignore
         }
       }
-      console.warn('[PlayerModel] Используется процедурная модель игрока (фоллбэк)');
-      return false;
     })();
 
     return loadPromise;
