@@ -1370,7 +1370,7 @@ export function createChunkManager({
         x,
         z,
         radius: 0.45 * scale,
-        branchesLeft: savedMod ? savedMod.branchesLeft : 3,
+        branchesLeft: savedMod ? savedMod.branchesLeft : 4,
         woodLeft: savedMod ? savedMod.woodLeft : 3,
         barkLeft: savedMod ? savedMod.barkLeft : 2,
         leavesLeft: savedMod ? savedMod.leavesLeft : 3,

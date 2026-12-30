@@ -101,11 +101,19 @@ export function createHudController(ctx) {
       }
     }
     if (bestPickup) {
+      if (bestPickup.itemType === 'tool' && bestPickup.tool && bestPickup.tool.toolType === 'vessel') {
+        const v = bestPickup.tool;
+        const pct = v.waterAmount < v.maxWater && (v.rainProgress || 0) > 0.02
+          ? ` ${Math.round(v.rainProgress * 100)}%`
+          : '';
+        const label = `Вода ${v.waterAmount || 0}/${v.maxWater}${pct}`;
+        return { type: 'pickup', obj: bestPickup, icon: 'water', label, accent: true };
+      }
       const short = bestPickup.name.length > 10 ? `${bestPickup.name.slice(0, 9)}…` : bestPickup.name;
       return { type: 'pickup', obj: bestPickup, icon: 'pickup', label: short, accent: true };
     }
 
-    // 3. Интерактивные объекты мира впереди/рядом (костёр, плот, POI, дерево, камень, куст, травы, грибы, шалаш, ловушка)
+    // 3. Интерактивные объекты мира впереди/рядом (костёр, плот, POI, поваленное дерево, пень, дерево, камень, куст, травы, грибы, шалаш, ловушка)
     let bestObj = null;
     let bestScore = Infinity;
 
@@ -132,6 +140,8 @@ export function createHudController(ctx) {
       if (!it || it.kind === 'dropped_pack') continue;
       if (it.kind === 'poi_loot') consider(it, 3.2, -0.6);
       else if (it.kind === 'raft') consider(it, 4.2, -0.4);
+      else if (it.kind === 'living_stump') consider(it, 2.8, -0.35);
+      else if (it.kind === 'felled_tree') consider(it, 3.6, -0.25);
       else if (it.kind === 'shelter' || it.kind === 'camp_struct' || it.kind === 'trap') consider(it, 3.1, -0.2);
       else if (it.kind === 'herb' || it.kind === 'mushroom') consider(it, 2.7, -0.25);
       else if (it.kind === 'bush') consider(it, 2.9, 0.0);
@@ -147,6 +157,16 @@ export function createHudController(ctx) {
           return { type: 'campfire', obj: bestObj, icon: 'fire', label: 'Костёр', accent: true };
         case 'raft':
           return { type: 'raft', obj: bestObj, icon: 'raft', label: 'Плот', accent: true };
+        case 'living_stump':
+          return {
+            type: 'living_stump',
+            obj: bestObj,
+            icon: 'bush',
+            label: bestObj.stump && bestObj.stump.growth === 'mushroom' ? 'Грибы' : 'Трутовик',
+            accent: true,
+          };
+        case 'felled_tree':
+          return { type: 'felled_tree', obj: bestObj, icon: 'tree', label: 'Ствол', accent: true };
         case 'tree':
           return { type: 'tree', obj: bestObj, icon: 'tree', label: 'Дерево', accent: false };
         case 'rock':

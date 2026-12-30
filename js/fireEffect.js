@@ -340,18 +340,28 @@ export function createFlameEffect({
   const smokePuffs = [];
   let smokePoints = null;
   let smokePos = null;
-  const smokePhases = [0, 0.33, 0.66];
+  let smokeColors = null;
+  const SMOKE_COUNT = 12;
+  const smokePhases = [];
   if (withSmoke) {
     const smokeGeo = new THREE.BufferGeometry();
-    smokePos = new Float32Array(3 * 3);
+    smokePos = new Float32Array(SMOKE_COUNT * 3);
+    smokeColors = new Float32Array(SMOKE_COUNT * 3);
+    for (let i = 0; i < SMOKE_COUNT; i++) {
+      smokePhases.push(i / SMOKE_COUNT);
+      smokeColors[i * 3] = 0.72;
+      smokeColors[i * 3 + 1] = 0.76;
+      smokeColors[i * 3 + 2] = 0.78;
+    }
     smokeGeo.setAttribute('position', new THREE.BufferAttribute(smokePos, 3));
+    smokeGeo.setAttribute('color', new THREE.BufferAttribute(smokeColors, 3));
     const smokeMat = new THREE.PointsMaterial({
       map: res.smokeTex,
-      color: 0xd0d6d4,
-      size: 0.78 * scale,
+      vertexColors: true,
+      size: 2.35 * scale,
       sizeAttenuation: true,
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.34,
       depthWrite: false,
     });
     smokePoints = new THREE.Points(smokeGeo, smokeMat);
@@ -415,15 +425,23 @@ export function createFlameEffect({
       sparkPoints.geometry.attributes.position.needsUpdate = true;
     }
 
-    if (smokePoints && smokePos) {
-      for (let i = 0; i < 3; i++) {
-        smokePhases[i] = (smokePhases[i] + dt * 0.28) % 1;
+    if (smokePoints && smokePos && smokeColors) {
+      // Высокий тонкий столб дыма (~24 м над кронами) как ориентир лагеря издалека (1 draw call)
+      const plumeH = (18 + Math.min(1, fuelRatio + 0.2) * 6.5) * scale;
+      for (let i = 0; i < SMOKE_COUNT; i++) {
+        smokePhases[i] = (smokePhases[i] + dt * 0.095) % 1;
         const p = smokePhases[i];
-        smokePos[i * 3] = (Math.sin(p * 4.5 + phaseOffset) * 0.16 + p * 0.18) * scale;
-        smokePos[i * 3 + 1] = (0.72 + p * 1.95) * scale;
-        smokePos[i * 3 + 2] = Math.cos(p * 3.8 + phaseOffset) * 0.12 * scale;
+        const sway = (0.18 + p * 1.35) * scale;
+        smokePos[i * 3] = (Math.sin(p * 6.2 + tSec * 0.55 + phaseOffset) * sway + p * p * (windX * 14)) * scale;
+        smokePos[i * 3 + 1] = (0.95 + p * plumeH);
+        smokePos[i * 3 + 2] = Math.cos(p * 5.1 + tSec * 0.45 + phaseOffset) * sway * 0.85;
+        const fade = Math.sin(Math.min(1, p * 4.5) * (Math.PI / 2)) * (1 - p * 0.78);
+        smokeColors[i * 3] = 0.78 * fade;
+        smokeColors[i * 3 + 1] = 0.82 * fade;
+        smokeColors[i * 3 + 2] = 0.85 * fade;
       }
       smokePoints.geometry.attributes.position.needsUpdate = true;
+      smokePoints.geometry.attributes.color.needsUpdate = true;
     }
 
     if (light) {

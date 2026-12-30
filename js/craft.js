@@ -1,3 +1,11 @@
+import {
+  WHOLE_BARK_ANY,
+  WHOLE_BARK_GOOD_PLUS,
+  WHOLE_BARK_IDEAL_ONLY,
+  WHOLE_BIRCH_ANY,
+  TINDER_ITEMS,
+} from './barkSystem.js';
+
 export const CRAFT_CATEGORIES = [
   { id: 'tools', name: 'Орудия', subtitle: 'Каменные и костяные инструменты и оружие' },
   { id: 'gear', name: 'Снаряжение', subtitle: 'Верёвки, пояс, рюкзаки и тёплая одежда' },
@@ -19,7 +27,7 @@ export const RECIPES = [
     staminaCost: 4,
     desc: 'Связка для инструментов, пояса, лямок, лука, факела и рюкзака.',
     ingredients: [
-      { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 1 },
+      { items: WHOLE_BARK_ANY, label: 'Цельная кора/береста', qty: 1 },
     ],
   },
   {
@@ -33,7 +41,7 @@ export const RECIPES = [
     staminaCost: 6,
     desc: 'Вмещает до 2 предметов на поясе: фильтр, сосуд, факел, нож или топор.',
     ingredients: [
-      { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 1 },
+      { items: WHOLE_BARK_ANY, label: 'Цельная кора/береста', qty: 1 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
     ],
   },
@@ -62,7 +70,7 @@ export const RECIPES = [
     staminaCost: 12,
     desc: 'Появляется на спине: +24 места под ресурсы, хранит фильтр, сосуд и нож.',
     ingredients: [
-      { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 2 },
+      { items: WHOLE_BARK_ANY, label: 'Цельная кора/береста', qty: 3 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
     ],
   },
@@ -77,7 +85,7 @@ export const RECIPES = [
     staminaCost: 12,
     desc: 'Вешается спереди на грудь: +16 мест дополнительно к основному рюкзаку.',
     ingredients: [
-      { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 2 },
+      { items: WHOLE_BARK_GOOD_PLUS, label: 'Хорошая/Идеал. кора', qty: 2 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
     ],
   },
@@ -92,8 +100,8 @@ export const RECIPES = [
     staminaCost: 18,
     desc: 'Каркасный рюкзак на спину: 44 места и ремни под свёрнутый шалаш.',
     ingredients: [
-      { items: ['Ветка'], label: 'Ветка', qty: 3 },
-      { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 4 },
+      { items: ['Ветка'], label: 'Ветка', qty: 5 },
+      { items: WHOLE_BARK_IDEAL_ONLY, label: 'Идеальная кора/береста', qty: 3 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 4 },
     ],
   },
@@ -125,7 +133,7 @@ export const RECIPES = [
     baseDurability: 12,
     skill: 'crafting',
     staminaCost: 10,
-    desc: 'Снятие коры, разделка и ближний бой со зверями. Носится на поясе или в рюкзаке.',
+    desc: 'Снятие качественной коры/бересты, разделка и ближний бой со зверями.',
     ingredients: [
       { items: ['Кремень', 'Острый скол камня'], label: 'Кремень или Скол', qty: 1 },
       { items: ['Ветка'], label: 'Ветка', qty: 1 },
@@ -144,7 +152,7 @@ export const RECIPES = [
     qualityBonus: 22,
     skill: 'crafting',
     staminaCost: 11,
-    desc: 'Прочнее и острее каменного ножа — вырезан из крупной кости зверя.',
+    desc: 'Прочнее и острее каменного ножа — повышенный шанс снять идеальную кору.',
     ingredients: [
       { items: ['Кость'], label: 'Кость', qty: 2 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 1 },
@@ -160,7 +168,7 @@ export const RECIPES = [
     baseDurability: 14,
     skill: 'crafting',
     staminaCost: 14,
-    desc: 'Рубит дрова, валит деревья и годится для защиты в ближнем бою.',
+    desc: 'Валит деревья, рубит поваленные стволы на дрова и годится для защиты.',
     ingredients: [
       { items: ['Гранит', 'Кремень'], label: 'Гранит или Кремень', qty: 1 },
       { items: ['Ветка'], label: 'Ветка', qty: 2 },
@@ -211,7 +219,7 @@ export const RECIPES = [
     staminaCost: 9,
     desc: 'Боеприпасы для охотничьего лука (наконечник из кремня, скола или кости).',
     ingredients: [
-      { items: ['Ветка'], label: 'Ветка', qty: 1 },
+      { items: ['Ветка'], label: 'Ветка', qty: 2 },
       { items: ['Кремень', 'Острый скол камня', 'Кость'], label: 'Кремень / Скол / Кость', qty: 1 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 1 },
     ],
@@ -280,7 +288,7 @@ export const RECIPES = [
     staminaCost: 8,
     desc: 'Лёгкая петля с упругим прутом: ставится готовой и ловит пробегающих зайцев.',
     ingredients: [
-      { items: ['Ветка'], label: 'Ветка', qty: 2 },
+      { items: ['Ветка'], label: 'Ветка', qty: 3 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
     ],
   },
@@ -315,9 +323,9 @@ export const RECIPES = [
     baseDurability: 10,
     skill: 'crafting',
     staminaCost: 8,
-    desc: 'Вмещает 2 порции воды. Для сбора росы, набора и кипячения на костре.',
+    desc: 'Вмещает 2 порции воды. Поставь на землю в дождь — сам наполнится чистой водой.',
     ingredients: [
-      { items: ['Береста'], label: 'Береста', qty: 2 },
+      { items: WHOLE_BIRCH_ANY, label: 'Цельная береста', qty: 2 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 1 },
     ],
   },
@@ -332,7 +340,7 @@ export const RECIPES = [
     baseDurability: 18,
     skill: 'crafting',
     staminaCost: 11,
-    desc: 'Вмещает 4 порции воды. Прочный сосуд для кипячения воды на костре.',
+    desc: 'Вмещает 4 порции воды. Прочный сосуд для кипячения и сбора дождевой воды.',
     ingredients: [
       { items: ['Сырая глина'], label: 'Сырая глина', qty: 2 },
     ],
@@ -349,7 +357,7 @@ export const RECIPES = [
     staminaCost: 10,
     desc: 'Очищает воду без риска. Хранится на поясе или в рюкзаке.',
     ingredients: [
-      { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 1 },
+      { items: WHOLE_BARK_ANY, label: 'Цельная кора/береста', qty: 1 },
       { items: ['Песок'], label: 'Песок', qty: 1 },
       { items: ['Древесный уголь'], label: 'Древесный уголь', qty: 1 },
     ],
@@ -366,7 +374,7 @@ export const RECIPES = [
     staminaCost: 5,
     desc: 'Мягкая перевязка из внутреннего лыка — быстро останавливает кровотечение.',
     ingredients: [
-      { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 1 },
+      { items: WHOLE_BARK_ANY, label: 'Цельная кора/береста', qty: 1 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 1 },
     ],
   },
@@ -384,7 +392,7 @@ export const RECIPES = [
     ingredients: [
       { items: ['Подорожник'], label: 'Подорожник', qty: 1 },
       { items: ['Тысячелистник'], label: 'Тысячелистник', qty: 1 },
-      { items: ['Бинт из коры', 'Береста'], label: 'Бинт или Береста', qty: 1 },
+      { items: ['Бинт из коры', ...WHOLE_BIRCH_ANY], label: 'Бинт или Береста', qty: 1 },
     ],
   },
 
@@ -399,8 +407,8 @@ export const RECIPES = [
     staminaCost: 14,
     desc: 'Ставится под открытым небом: сам собирает до 6 порций чистой питьевой воды во время дождя.',
     ingredients: [
-      { items: ['Ветка'], label: 'Ветка', qty: 3 },
-      { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 3 },
+      { items: ['Ветка'], label: 'Ветка', qty: 5 },
+      { items: WHOLE_BARK_ANY, label: 'Цельная кора/береста', qty: 3 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
     ],
   },
@@ -414,10 +422,10 @@ export const RECIPES = [
     category: 'place_campfire',
     skill: 'firemaking',
     staminaCost: 12,
-    desc: 'Свет, тепло, жарка еды, кипячение и уголь. С горящим факелом разжигается со 100% шансом.',
+    desc: 'Свет, тепло, высокий столб дыма-ориентира, жарка еды, кипячение и уголь.',
     ingredients: [
-      { items: ['Дрова', 'Ветка'], label: 'Дрова или Ветка', qty: 3, fireDiscount: true },
-      { items: ['Береста', 'Сосновая шишка'], label: 'Береста или Шишка', qty: 1 },
+      { items: ['Дрова', 'Ветка'], label: 'Дрова или Ветка', qty: 4, fireDiscount: true },
+      { items: TINDER_ITEMS, label: 'Труха / Трутовик / Береста / Шишка', qty: 1 },
     ],
   },
   {
@@ -433,7 +441,7 @@ export const RECIPES = [
     desc: 'Освещает лес ночью, согревает руки и отпугивает хищников.',
     ingredients: [
       { items: ['Ветка'], label: 'Ветка', qty: 1 },
-      { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 1 },
+      { items: WHOLE_BARK_ANY, label: 'Цельная кора/береста', qty: 1 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 1 },
     ],
   },
@@ -447,8 +455,8 @@ export const RECIPES = [
     staminaCost: 16,
     desc: 'Укрытие для полноценного сна: бодрость растёт почти вдвое быстрее, согревает и залечивает ушибы.',
     ingredients: [
-      { items: ['Ветка'], label: 'Ветка', qty: 5 },
-      { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 2 },
+      { items: ['Ветка'], label: 'Ветка', qty: 10 },
+      { items: WHOLE_BARK_ANY, label: 'Цельная кора/береста', qty: 2 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
     ],
   },
@@ -464,8 +472,8 @@ export const RECIPES = [
     desc: 'Крыша на столбах: укрывает игрока, костёр и сушилку от ливня.',
     ingredients: [
       { items: ['Дрова'], label: 'Дрова', qty: 3 },
-      { items: ['Ветка'], label: 'Ветка', qty: 4 },
-      { items: ['Береста', 'Кора', 'Сырая шкура', 'Выделанная шкура'], label: 'Кора или Шкура', qty: 2 },
+      { items: ['Ветка'], label: 'Ветка', qty: 8 },
+      { items: [...WHOLE_BARK_ANY, 'Сырая шкура', 'Выделанная шкура'], label: 'Цельная кора или Шкура', qty: 2 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
     ],
   },
@@ -480,7 +488,7 @@ export const RECIPES = [
     staminaCost: 14,
     desc: 'Вялит и коптит мясо/рыбу (не портятся!) и выделывает сырые шкуры. Рядом с костром работает вдвое быстрее.',
     ingredients: [
-      { items: ['Ветка'], label: 'Ветка', qty: 4 },
+      { items: ['Ветка'], label: 'Ветка', qty: 7 },
       { items: ['Дрова'], label: 'Дрова', qty: 2 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
     ],
@@ -513,11 +521,12 @@ export const RECIPES = [
     desc: 'Высокая стена из заострённых брёвен для ограждения лагеря от волков и кабанов.',
     ingredients: [
       { items: ['Дрова'], label: 'Дрова', qty: 4 },
+      { items: ['Ветка'], label: 'Ветка', qty: 6 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
     ],
   },
 
-{
+  {
     id: 'torch_stand',
     group: 'fire',
     short: 'Стойка',
@@ -529,8 +538,8 @@ export const RECIPES = [
     desc: 'Высокий стационарный факел для периметра лагеря — горит намного дольше ручного и отпугивает хищников.',
     ingredients: [
       { items: ['Дрова'], label: 'Дрова', qty: 1 },
-      { items: ['Ветка'], label: 'Ветка', qty: 2 },
-      { items: ['Береста', 'Кора'], label: 'Береста или Кора', qty: 2 },
+      { items: ['Ветка'], label: 'Ветка', qty: 3 },
+      { items: WHOLE_BARK_ANY, label: 'Цельная кора/береста', qty: 2 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 1 },
     ],
   },
@@ -546,7 +555,7 @@ export const RECIPES = [
     desc: 'Заострённая рогатка перед лагерем: ранит, пускает кровь и отбрасывает атакующих волков и кабанов.',
     ingredients: [
       { items: ['Дрова'], label: 'Дрова', qty: 2 },
-      { items: ['Ветка'], label: 'Ветка', qty: 4 },
+      { items: ['Ветка'], label: 'Ветка', qty: 7 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 2 },
     ],
   },
@@ -580,7 +589,7 @@ export const RECIPES = [
     desc: 'Спускается на воду у реки или озера: перевозка груза в ящике (20 мест), рыбалка с глубины и спасение от хищников.',
     ingredients: [
       { items: ['Дрова'], label: 'Дрова', qty: 6 },
-      { items: ['Ветка'], label: 'Ветка', qty: 4 },
+      { items: ['Ветка'], label: 'Ветка', qty: 8 },
       { items: ['Верёвка'], label: 'Верёвка', qty: 4 },
     ],
   },

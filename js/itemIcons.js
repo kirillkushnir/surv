@@ -165,9 +165,63 @@ const RESOURCE_ICONS = {
     <path d="M10 7.2l-.4 9.5M13.8 8l-.3 8.8" stroke="#452c1a" stroke-width="1.3" stroke-linecap="round"/>
   </svg>`,
 
+  'Плохая кора': `<svg viewBox="0 0 24 24" fill="none">
+    <path d="M7 5.5l9.5 1-1.4 4.8 1.2 2.4-1.5 5-8.6-.8 1.1-4.5-1.3-2.5z" fill="#5e402a" stroke="#9e7458" stroke-width="1.3" stroke-linejoin="round"/>
+    <path d="M9.5 8.5l4.2 3-3.4 4" stroke="#3b2515" stroke-width="1.2" stroke-linecap="round"/>
+    <circle cx="18.2" cy="5.8" r="2.2" fill="#b87b4b"/>
+  </svg>`,
+
+  'Хорошая кора': `<svg viewBox="0 0 24 24" fill="none">
+    <path d="M6.5 4.5l11 1.2-.8 13.6-10.8-1z" fill="#754f34" stroke="#bd906c" stroke-width="1.4" stroke-linejoin="round"/>
+    <path d="M10 7.2l-.4 9.5M13.8 8l-.3 8.8" stroke="#452c1a" stroke-width="1.3" stroke-linecap="round"/>
+    <circle cx="18.2" cy="5.8" r="2.2" fill="#7bc96f"/>
+  </svg>`,
+
+  'Идеальная кора': `<svg viewBox="0 0 24 24" fill="none">
+    <path d="M6 4.2l12 1.1-.8 14.2-11.4-1z" fill="#875b39" stroke="#e8c37a" stroke-width="1.5" stroke-linejoin="round"/>
+    <path d="M9.8 7l-.3 10M14 7.5l-.3 9.5" stroke="#4a2e19" stroke-width="1.3" stroke-linecap="round"/>
+    <polygon points="18.2,3.4 19,5.2 21,5.4 19.5,6.7 20,8.6 18.2,7.6 16.4,8.6 16.9,6.7 15.4,5.4 17.4,5.2" fill="#f5d16c"/>
+  </svg>`,
+
   'Береста': `<svg viewBox="0 0 24 24" fill="none">
     <path d="M6.5 5.2c0-1 2.5-1.5 5.5-1.5s5.5.5 5.5 1.5v13.6c0 1-2.5 1.5-5.5 1.5s-5.5-.5-5.5-1.5V5.2z" fill="#f0ece1" stroke="#b8b09e" stroke-width="1.3"/>
     <path d="M8.5 8.5h3.5M13 11.2h2.8M8.8 14.5h4.2M12.2 17h3" stroke="#2c2a26" stroke-width="1.3" stroke-linecap="round"/>
+  </svg>`,
+
+  'Плохая береста': `<svg viewBox="0 0 24 24" fill="none">
+    <path d="M7 5.6l9.6-.4-.9 5.2 1 2.6-1.2 5.4-8.8.4.8-5-1.1-2.4z" fill="#dcd6c8" stroke="#a39a88" stroke-width="1.3" stroke-linejoin="round"/>
+    <path d="M8.8 9.2h3.4M12 13.4h3.2M9.2 16.4h3.6" stroke="#36322d" stroke-width="1.2" stroke-linecap="round"/>
+    <circle cx="18.2" cy="5.8" r="2.2" fill="#b87b4b"/>
+  </svg>`,
+
+  'Хорошая береста': `<svg viewBox="0 0 24 24" fill="none">
+    <path d="M6.5 5.2c0-1 2.5-1.5 5.5-1.5s5.5.5 5.5 1.5v13.6c0 1-2.5 1.5-5.5 1.5s-5.5-.5-5.5-1.5V5.2z" fill="#f2eee4" stroke="#bfb7a6" stroke-width="1.3"/>
+    <path d="M8.5 8.5h3.5M13 11.2h2.8M8.8 14.5h4.2M12.2 17h3" stroke="#2c2a26" stroke-width="1.3" stroke-linecap="round"/>
+    <circle cx="18.2" cy="5.8" r="2.2" fill="#7bc96f"/>
+  </svg>`,
+
+  'Идеальная береста': `<svg viewBox="0 0 24 24" fill="none">
+    <path d="M6.2 5c0-1 2.6-1.5 5.8-1.5s5.8.5 5.8 1.5v14c0 1-2.6 1.5-5.8 1.5S6.2 20 6.2 19V5z" fill="#faf7ef" stroke="#e8c37a" stroke-width="1.5"/>
+    <path d="M8.5 8.5h3.8M13 11.2h2.8M8.8 14.5h4.2M12.2 17h3" stroke="#24221e" stroke-width="1.3" stroke-linecap="round"/>
+    <polygon points="18.2,3.4 19,5.2 21,5.4 19.5,6.7 20,8.6 18.2,7.6 16.4,8.6 16.9,6.7 15.4,5.4 17.4,5.2" fill="#f5d16c"/>
+  </svg>`,
+
+  'Труха': `<svg viewBox="0 0 24 24" fill="none">
+    <path d="M4.5 17.5c1.8-4.2 4.4-6.5 7.5-6.5s5.8 2.3 7.5 6.5c-2.2 1.2-4.8 1.8-7.5 1.8s-5.3-.6-7.5-1.8z" fill="#85633f" stroke="#c49b6c" stroke-width="1.3" stroke-linejoin="round"/>
+    <path d="M7.5 15l2-2.4M12 13.5l1.6 2.5M14.5 13l2.2 1.8M9.5 16.8h4" stroke="#4d341c" stroke-width="1.3" stroke-linecap="round"/>
+    <circle cx="9.2" cy="9.2" r="1.2" fill="#b58d5e"/><circle cx="14.6" cy="8.6" r="1" fill="#c79e6d"/>
+  </svg>`,
+
+  'Трутовик': `<svg viewBox="0 0 24 24" fill="none">
+    <path d="M5 13.5c0-4.2 3.8-7 8.5-7 3.2 0 5.5 1.8 5.5 4.2 0 2.6-2.8 4.4-7 4.4H5z" fill="#a67442" stroke="#dfc090" stroke-width="1.3" stroke-linejoin="round"/>
+    <path d="M7.5 10.5c2.2-1.2 5.4-1.4 8.2-.2M6.8 13h9.8" stroke="#633f1e" stroke-width="1.2" stroke-linecap="round"/>
+    <path d="M6.5 17.8c2-1.6 4.8-2 7.5-1.4 1.6.4 3 1.2 4 2.2-2.5.8-7.8 1-11.5-.8z" fill="#4f7836" stroke="#8ec468" stroke-width="1.1"/>
+  </svg>`,
+
+  'Испорченное мясо': `<svg viewBox="0 0 24 24" fill="none">
+    <path d="M4.8 13.5c0-4.2 3.5-7.4 8.2-7.2 3.8.2 6.4 2.6 6.4 6 0 3.4-2.8 6.2-7.2 6.4-4.2.2-7.4-1.8-7.4-5.2z" fill="#5e6b3d" stroke="#99ab68" stroke-width="1.4"/>
+    <circle cx="14.2" cy="11.2" r="2.2" fill="#c4bfa8" stroke="#6d705c" stroke-width="1"/>
+    <path d="M8.5 5.2c-.6-1 .4-1.6.2-2.5M12.5 4.6c-.6-1 .4-1.6.2-2.5M16.2 5.5c-.5-1 .4-1.5.2-2.3" stroke="#9ad45e" stroke-width="1.2" stroke-linecap="round"/>
   </svg>`,
 
   'Листья': `<svg viewBox="0 0 24 24" fill="none">

@@ -575,6 +575,9 @@ export function createWorld(scene) {
       chunk.colliders.push(stumpCol);
     }
 
+    const fallDir = Math.random() < 0.5 ? 1 : -1;
+    const fallAngle = (tree.rotY || 0) + (fallDir > 0 ? -Math.PI / 2 : Math.PI / 2);
+
     if (instant) {
       if (tree.mesh && tree.mesh.parent) tree.mesh.parent.remove(tree.mesh);
     } else if (variantKey && envModelsMgr) {
@@ -589,7 +592,7 @@ export function createWorld(scene) {
           mesh: fallMesh,
           baseY: y,
           timer: 0,
-          fallDir: Math.random() < 0.5 ? 1 : -1,
+          fallDir,
         });
       }
     } else if (tree.mesh) {
@@ -602,9 +605,19 @@ export function createWorld(scene) {
         mesh: tree.mesh,
         baseY: y,
         timer: 0,
-        fallDir: Math.random() < 0.5 ? 1 : -1,
+        fallDir,
       });
     }
+
+    return {
+      x: tree.x,
+      z: tree.z,
+      logX: tree.x + Math.sin(fallAngle) * 2.35,
+      logZ: tree.z + Math.cos(fallAngle) * 2.35,
+      rotY: fallAngle,
+      treeType: tree.treeType || 'pine',
+      scale: treeScale,
+    };
   }
 
   // 3D-шалаш из веток и коры
@@ -825,7 +838,15 @@ export function createWorld(scene) {
     }
     let activeLights = 0;
     for (const f of litCandidates) {
-      if (f.fuel > 0) f.fuel = Math.max(0, f.fuel - dt * 0.45);
+      const wasAlive = f.fuel > 0;
+      if (wasAlive) {
+        f.fuel = Math.max(0, f.fuel - dt * 0.45);
+        // Когда костёр полностью прогорает — оставляем 1–3 остывших угля в кострище
+        if (f.fuel <= 0) {
+          const burntCoal = 1 + Math.floor(Math.random() * 3);
+          f.coalReady = Math.min(4, Math.max(f.coalReady || 0, burntCoal));
+        }
+      }
       const alive = f.fuel > 0;
       const nearEnough = px === null || pz === null || (f.x - px) * (f.x - px) + (f.z - pz) * (f.z - pz) <= 28 * 28;
       const allowLight = alive && nearEnough && activeLights < maxFireLights;
@@ -995,6 +1016,9 @@ export function createWorld(scene) {
         nextVis = distSq <= (isSmall ? smallFaunaSq : largeFaunaSq);
       } else if (it.kind === 'pickup') {
         nextVis = distSq <= pickupSq;
+      } else if (it.kind === 'campfire' && it.fuel > 0) {
+        const smokeDist = Math.max(viewDist * 1.45, 130);
+        nextVis = distSq <= smokeDist * smokeDist;
       } else {
         const isLarge =
           it.kind === 'shelter' ||

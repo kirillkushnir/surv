@@ -339,8 +339,25 @@ const BAIT_CONFIG = {
   'Дикое яблоко': { group: 'herb', label: 'Дикое яблоко', hint: 'олень, кабан, заяц', mat: MATS.baitApple, geoKey: 'baitBerry' },
   'Съедобный корень': { group: 'herb', label: 'Корень', hint: 'кабан, заяц, олень', mat: MATS.baitRoot, geoKey: 'baitRoot' },
   'Сырое мясо': { group: 'pred', label: 'Сырое мясо', hint: 'волк, медведь, кабан', mat: MATS.baitMeat, geoKey: 'bait' },
+  'Испорченное мясо': {
+    group: 'pred',
+    spoiled: true,
+    attractMult: 1.55,
+    label: 'Тухлое мясо ★',
+    hint: 'лучшая приманка · волк, медведь, кабан',
+    mat: MATS.baitFishSpoiled,
+    geoKey: 'bait',
+  },
   'Сырая рыба': { group: 'pred', label: 'Сырая рыба', hint: 'волк, медведь, кабан', mat: MATS.baitFishRaw, geoKey: 'baitFish' },
-  'Испорченная рыба': { group: 'pred', label: 'Тухлая рыба', hint: 'волк, медведь, кабан', mat: MATS.baitFishSpoiled, geoKey: 'baitFish' },
+  'Испорченная рыба': {
+    group: 'pred',
+    spoiled: true,
+    attractMult: 1.55,
+    label: 'Тухлая рыба ★',
+    hint: 'лучшая приманка · волк, медведь, кабан',
+    mat: MATS.baitFishSpoiled,
+    geoKey: 'baitFish',
+  },
 };
 
 function baitAttracts(baitGroup, animalType, trapType = 'pit') {
@@ -825,6 +842,9 @@ export function createTrapSystem(ctx) {
     if (itemName === 'Сырая рыба' && Array.isArray(state.rawFish) && state.rawFish.length > 0) {
       state.rawFish.shift();
       state.inventory['Сырая рыба'] = state.rawFish.length;
+    } else if (itemName === 'Сырое мясо' && Array.isArray(state.rawMeat) && state.rawMeat.length > 0) {
+      state.rawMeat.shift();
+      state.inventory['Сырое мясо'] = state.rawMeat.length;
     } else {
       state.inventory[itemName]--;
     }
@@ -835,7 +855,11 @@ export function createTrapSystem(ctx) {
     playerAnim.play('gather');
     updateInventoryBadge();
     syncPlayerVisuals();
-    showToast(`Приманка «${itemName}» выложена — отойди подальше`);
+    showToast(
+      cfg.spoiled
+        ? `Тухлая приманка «${itemName}» выложена — сильный запах быстро приманит дичь!`
+        : `Приманка «${itemName}» выложена — отойди подальше`
+    );
   }
 
   function collectCatch(trap) {
@@ -934,7 +958,7 @@ export function createTrapSystem(ctx) {
         ? `Попался ${trap.caught.name}!`
         : trap.status === 'armed'
           ? trap.bait
-            ? `Взведена · Приманка: ${trap.bait}`
+            ? `Взведена · Приманка: ${trap.bait}${BAIT_CONFIG[trap.bait]?.spoiled ? ' (сильный запах ★)' : ''}`
             : trap.trapType === 'snare'
               ? 'Взведён — ловит пробегающих зайцев'
               : trap.trapType === 'jaw_trap'
@@ -962,8 +986,12 @@ export function createTrapSystem(ctx) {
       }
       if (trap.status !== 'armed') continue;
 
-      const attractR = trap.trapType === 'snare' ? 17 : trap.trapType === 'jaw_trap' ? 18 : 14;
-      const triggerR = trap.trapType === 'snare' ? 0.85 : 1.05;
+      const baitCfg = trap.bait ? BAIT_CONFIG[trap.bait] : null;
+      const isSpoiledBait = !!(baitCfg && baitCfg.spoiled);
+      const baseAttractR = trap.trapType === 'snare' ? 17 : trap.trapType === 'jaw_trap' ? 18 : 14;
+      const attractR = baseAttractR * (isSpoiledBait ? (baitCfg.attractMult || 1.55) : 1.0);
+      const triggerR = (trap.trapType === 'snare' ? 0.85 : 1.05) * (isSpoiledBait ? 1.18 : 1.0);
+      const minPlayerDist = isSpoiledBait ? 5.0 : 7.5;
 
       for (const a of animals) {
         const dx = trap.x - a.x;
@@ -973,16 +1001,17 @@ export function createTrapSystem(ctx) {
         if (
           trap.baitGroup &&
           dist < attractR &&
-          dist > 0.9 &&
+          dist > 0.85 &&
           a.fleeTimer <= 0 &&
           a.aggroTimer <= 0 &&
           !(a.trappedTimer > 0) &&
           baitAttracts(trap.baitGroup, a.animalType, trap.trapType)
         ) {
           const playerDist = Math.hypot(state.x - trap.x, state.z - trap.z);
-          if (playerDist > 7.5) {
+          if (playerDist > minPlayerDist) {
             a.wanderAngle = Math.atan2(dx, dz);
-            a.wanderTimer = Math.max(a.wanderTimer, 1.5);
+            a.wanderTimer = Math.max(a.wanderTimer, isSpoiledBait ? 2.4 : 1.5);
+            if (isSpoiledBait) a.baitPullTimer = Math.max(a.baitPullTimer || 0, 2.2);
           }
         }
 

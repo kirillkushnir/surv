@@ -262,6 +262,23 @@ export function createCraftMinigame({ overlayEl }) {
   function initGameData(recipe, opts) {
     const mode = getModeForRecipe(recipe);
 
+    if (mode === 'chop') {
+      const hitsNeeded = opts && opts.hitsNeeded ? opts.hitsNeeded : 5;
+      return {
+        mode,
+        step: 0,
+        totalSteps: hitsNeeded,
+        hits: 0,
+        hitsNeeded,
+        targetSide: 1,
+        targetY: 168,
+        shake: 0,
+        lean: 0,
+        treeType: (opts && opts.treeType) || 'pine',
+        axeFlash: 0,
+      };
+    }
+
     if (mode === 'bow') {
       return {
         mode,
@@ -595,6 +612,32 @@ export function createCraftMinigame({ overlayEl }) {
   function onPointerDown(s, x, y) {
     if (s.done) return;
     const g = s.game;
+
+    if (g.mode === 'chop') {
+      const tx = 160 + g.targetSide * 32;
+      const ty = g.targetY;
+      if (dist(x, y, tx, ty) < 58) {
+        g.hits++;
+        g.step = Math.min(g.hits, g.hitsNeeded);
+        g.shake = 0.24;
+        g.axeFlash = 0.18;
+        g.lean = (g.hits / g.hitsNeeded) * 0.26 * g.targetSide;
+        spawnParticles(s, tx, ty, '#e3c794', 12, 95);
+        spawnParticles(s, tx, ty, g.treeType === 'birch' ? '#edeae0' : '#6e4c30', 6, 75);
+        if (s.opts && typeof s.opts.onHit === 'function') s.opts.onHit(g.hits, g.hitsNeeded);
+        if (g.hits >= g.hitsNeeded) {
+          finishSuccess(s);
+        } else {
+          g.targetSide = -g.targetSide;
+          g.targetY = 152 + Math.round((Math.random() - 0.5) * 34);
+        }
+      } else {
+        g.shake = 0.12;
+        s.mistakes++;
+        spawnParticles(s, x, y, '#d9705b', 6, 55);
+      }
+      return;
+    }
 
     if (g.mode === 'bow') {
       if (g.step === 1 && dist(x, y, 160, 260) < 62) {
@@ -981,6 +1024,10 @@ export function createCraftMinigame({ overlayEl }) {
     } else if (g.mode === 'poison') {
       const doneCnt = g.arrows.filter((a) => a.coated).length;
       setStepText(s, `Смажь наконечники стрел ядом (${doneCnt}/3): тяни в зелёную каплю`);
+    } else if (g.mode === 'chop') {
+      g.shake = Math.max(0, g.shake - dt);
+      g.axeFlash = Math.max(0, g.axeFlash - dt);
+      setStepText(s, `Бей топором по светящейся зарубке на стволе (${g.hits}/${g.hitsNeeded})`);
     }
   }
 
@@ -1022,6 +1069,7 @@ export function createCraftMinigame({ overlayEl }) {
     else if (g.mode === 'clay') drawClay(c, g, s.time);
     else if (g.mode === 'layers') drawLayers(c, g, s.time);
     else if (g.mode === 'poison') drawPoison(c, g, s.time);
+    else if (g.mode === 'chop') drawChop(c, g, s.time);
 
     for (const p of s.particles) {
       c.save();
@@ -1032,6 +1080,108 @@ export function createCraftMinigame({ overlayEl }) {
       c.fill();
       c.restore();
     }
+  }
+
+  function drawChop(c, g, t) {
+    const shX = g.shake > 0 ? Math.sin(t * 95) * 6 : 0;
+    const isBirch = g.treeType === 'birch';
+    const progress = g.hits / Math.max(1, g.hitsNeeded);
+
+    // Земля и основание пня
+    c.fillStyle = '#2c3825';
+    c.beginPath();
+    c.ellipse(160, 272, 92, 20, 0, 0, Math.PI * 2);
+    c.fill();
+
+    // Нижняя часть ствола (пень)
+    c.save();
+    c.translate(160 + shX * 0.4, 272);
+    c.fillStyle = isBirch ? '#e5e0d4' : '#5e4129';
+    roundRectPath(c, -34, -96, 68, 96, 8);
+    c.fill();
+    if (isBirch) {
+      c.strokeStyle = '#292723';
+      c.lineWidth = 3;
+      for (const yy of [-75, -52, -30, -14]) {
+        c.beginPath();
+        c.moveTo(-24, yy);
+        c.lineTo(14, yy + 2);
+        c.stroke();
+      }
+    }
+    c.restore();
+
+    // Верхняя часть ствола (наклоняется по мере рубки)
+    c.save();
+    c.translate(160 + shX, 178);
+    c.rotate(g.lean);
+    c.fillStyle = isBirch ? '#ece8dc' : '#6b4a2f';
+    roundRectPath(c, -32, -142, 64, 146, 8);
+    c.fill();
+    if (isBirch) {
+      c.strokeStyle = '#292723';
+      c.lineWidth = 3;
+      for (const yy of [-120, -94, -66, -40, -18]) {
+        c.beginPath();
+        c.moveTo(-22, yy);
+        c.lineTo(18, yy - 1);
+        c.stroke();
+      }
+    } else {
+      c.strokeStyle = '#472f1d';
+      c.lineWidth = 2.5;
+      for (const xx of [-16, 0, 16]) {
+        c.beginPath();
+        c.moveTo(xx, -135);
+        c.lineTo(xx + 2, -6);
+        c.stroke();
+      }
+    }
+    c.restore();
+
+    // Клиновидный заруб в древесине (растёт с каждым ударом)
+    const cutDepth = 10 + progress * 34;
+    c.fillStyle = '#dec08c';
+    c.beginPath();
+    c.moveTo(160 + shX + 34, 162);
+    c.lineTo(160 + shX + 34 - cutDepth, 176);
+    c.lineTo(160 + shX + 34, 190);
+    c.closePath();
+    c.fill();
+
+    c.beginPath();
+    c.moveTo(160 + shX - 34, 164);
+    c.lineTo(160 + shX - 34 + cutDepth * 0.82, 176);
+    c.lineTo(160 + shX - 34, 188);
+    c.closePath();
+    c.fill();
+
+    // Светящаяся точка удара топором
+    const tx = 160 + g.targetSide * 32;
+    const ty = g.targetY;
+    c.fillStyle = 'rgba(242, 200, 110, 0.25)';
+    c.beginPath();
+    c.arc(tx, ty, 24, 0, Math.PI * 2);
+    c.fill();
+    drawPulseRing(c, tx, ty, 26, t, '#f2da8d');
+
+    // Вспышка удара
+    if (g.axeFlash > 0) {
+      c.strokeStyle = 'rgba(255, 240, 195, 0.9)';
+      c.lineWidth = 4;
+      c.beginPath();
+      c.moveTo(tx + g.targetSide * 34, ty - 28);
+      c.lineTo(tx - g.targetSide * 10, ty + 10);
+      c.stroke();
+    }
+
+    // Полоса прогресса валки
+    c.fillStyle = 'rgba(255,255,255,0.14)';
+    roundRectPath(c, 58, 294, 204, 11, 6);
+    c.fill();
+    c.fillStyle = '#9ce072';
+    roundRectPath(c, 58, 294, progress * 204, 11, 6);
+    c.fill();
   }
 
   function drawBow(c, g, t) {

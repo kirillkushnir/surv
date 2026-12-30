@@ -1,4 +1,5 @@
 import { syncGridLayout } from './inventoryGrid.js';
+import { migrateLegacyBarkInventory } from './barkSystem.js';
 
 const SAVE_KEY = 'wild_save_v1';
 
@@ -63,6 +64,7 @@ export function createSaveSystem(ctx) {
     raft = null,
     fauna = null,
     wildlife = null,
+    forestry = null,
   } = ctx;
 
   let autoTimer = 25;
@@ -125,6 +127,7 @@ export function createSaveSystem(ctx) {
       qty: p.qty,
       tool: p.tool || null,
       fishFreshness: p.fishFreshness || null,
+      meatFreshness: p.meatFreshness || null,
     }));
 
     const savedTraps = traps.traps.map((t) => ({
@@ -162,6 +165,7 @@ export function createSaveSystem(ctx) {
         skills: { ...state.skills },
         inventory: { ...state.inventory },
         rawFish: [...state.rawFish],
+        rawMeat: Array.isArray(state.rawMeat) ? [...state.rawMeat] : [],
         tools: state.tools.map((t) => ({ ...t })),
         gridLayout: state.gridLayout ? { ...state.gridLayout } : {},
         fishRecords: state.fishRecords ? { ...state.fishRecords } : null,
@@ -177,6 +181,7 @@ export function createSaveSystem(ctx) {
         navMap: navigation ? navigation.serialize() : null,
         campStructs: camp ? camp.serialize() : [],
         rafts: raft ? raft.serialize() : null,
+        forestry: forestry ? forestry.serialize() : null,
       },
     };
 
@@ -198,6 +203,7 @@ export function createSaveSystem(ctx) {
     for (const p of [...world.pickups]) world.removePickup(p);
     for (const tr of [...traps.traps]) world.removeInteractable(tr);
     traps.traps.length = 0;
+    if (forestry && forestry.clearAll) forestry.clearAll();
   }
 
   function load() {
@@ -233,9 +239,17 @@ export function createSaveSystem(ctx) {
     Object.assign(state.stats, s.stats || {});
     Object.assign(state.skills, s.skills || {});
     state.inventory = { ...(s.inventory || {}) };
-    state.rawFish = Array.isArray(s.rawFish) ? [...s.rawFish] : [];
-    state.tools = Array.isArray(s.tools) ? s.tools.map((t) => ({ ...t })) : [];
     state.gridLayout = s.gridLayout && typeof s.gridLayout === 'object' ? { ...s.gridLayout } : {};
+    // Конвертация старой коры/бересты в «Хорошая кора» / «Хорошая береста» для старых сейвов
+    migrateLegacyBarkInventory(state.inventory, state.handItem, state.gridLayout);
+
+    state.rawFish = Array.isArray(s.rawFish) ? [...s.rawFish] : [];
+    const savedMeatQty = Math.max(0, state.inventory['Сырое мясо'] || 0);
+    state.rawMeat = Array.isArray(s.rawMeat) ? [...s.rawMeat] : Array(savedMeatQty).fill(85);
+    while (state.rawMeat.length < savedMeatQty) state.rawMeat.push(85);
+    if (state.rawMeat.length > savedMeatQty) state.rawMeat.length = savedMeatQty;
+
+    state.tools = Array.isArray(s.tools) ? s.tools.map((t) => ({ ...t })) : [];
     syncGridLayout(state);
     if (s.fishRecords) state.fishRecords = { ...s.fishRecords };
 
@@ -259,24 +273,49 @@ export function createSaveSystem(ctx) {
     }
 
     for (const pk of w.pickups || []) {
+      let itemName = pk.itemName;
+      if (itemName === 'Береста') itemName = 'Хорошая береста';
+      else if (itemName === 'Кора') itemName = 'Хорошая кора';
       const p = world.createPickup(pk.x, pk.z, {
         itemType: pk.itemType,
-        itemName: pk.itemName,
+        itemName,
         qty: pk.qty,
         tool: pk.tool,
       });
       if (pk.fishFreshness) p.fishFreshness = pk.fishFreshness;
+      if (pk.meatFreshness) p.meatFreshness = pk.meatFreshness;
     }
 
     for (const tr of w.traps || []) {
       if (traps.restoreTrap) traps.restoreTrap(tr);
     }
     if (packStash && Array.isArray(w.droppedPacks)) {
-      packStash.restore(w.droppedPacks);
+      const migratedPacks = w.droppedPacks.map((dp) => {
+        if (dp && dp.storedInventory) {
+          const copy = { ...dp, storedInventory: { ...dp.storedInventory } };
+          migrateLegacyBarkInventory(copy.storedInventory);
+          return copy;
+        }
+        return dp;
+      });
+      packStash.restore(migratedPacks);
     }
     if (navigation) navigation.restore(w.navMap || null);
     if (survival) survival.restore(s.survival || null);
-    if (camp) camp.restore(w.campStructs || []);
+    if (camp) {
+      const migratedStructs = (w.campStructs || []).map((cs) => {
+        if (cs && cs.stashItems) {
+          const copy = { ...cs, stashItems: { ...cs.stashItems } };
+          migrateLegacyBarkInventory(copy.stashItems);
+          return copy;
+        }
+        return cs;
+      });
+      camp.restore(migratedStructs);
+    }
+    if (forestry && forestry.restore) {
+      forestry.restore(w.forestry || null);
+    }
 
     const py = world.getHeightAt(state.x, state.z);
     if (raft) raft.restore(w.rafts || null);

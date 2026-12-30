@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { WATER_LEVEL, getHeightAt, getPondFactor } from './world.js';
 import { createFlameEffect } from './fireEffect.js';
 import { mergeGroupByMaterial } from './meshMerge.js';
+import { hasTinderInInventory, consumeOneTinder } from './barkSystem.js';
 
 // === ПОСТРОЙКИ ЛАГЕРЯ v1.7: НАВЕС, СУШИЛКА, СХРОН, ЧАСТОКОЛ, ВОДОСБОР, ФАКЕЛЬНАЯ СТОЙКА, КОЛЬЯ ===
 
@@ -882,10 +883,10 @@ export function createCampSystem(ctx) {
 
     actions.push({
       label: 'Разобрать водосбор',
-      hint: '+Ветка ×2, Береста ×1',
+      hint: '+Ветка ×2, Хорошая береста ×1',
       staminaCost: 6,
       run: () => {
-        removeStructure(s, [['Ветка', 2], ['Береста', 1]]);
+        removeStructure(s, [['Ветка', 2], ['Хорошая береста', 1]]);
         showToast('Сборщик воды разобран');
       },
     });
@@ -917,19 +918,17 @@ export function createCampSystem(ctx) {
         const freeLight = !!(litHand || nearFire);
         actions.push({
           label: 'Зажечь факельную стойку',
-          hint: freeLight ? 'от огня · бесплатно' : 'кремень + береста/шишка',
+          hint: freeLight ? 'от огня · бесплатно' : 'кремень + труха/трутовик/береста',
           accent: true,
           run: () => {
             if (!freeLight) {
               const hasFlint =
                 (state.inventory['Кремень'] || 0) > 0 || (state.inventory['Острый скол камня'] || 0) > 0;
-              const hasTinder =
-                (state.inventory['Береста'] || 0) > 0 || (state.inventory['Сосновая шишка'] || 0) > 0;
+              const hasTinder = hasTinderInInventory(state.inventory);
               if (!hasFlint || !hasTinder) {
-                return showToast('Нужен горящий факел/костёр рядом или кремень + береста/шишка');
+                return showToast('Нужен горящий факел/костёр рядом или кремень + труха/трутовик/береста');
               }
-              if ((state.inventory['Береста'] || 0) > 0) state.inventory['Береста']--;
-              else state.inventory['Сосновая шишка']--;
+              consumeOneTinder(state.inventory);
               updateInventoryBadge();
               syncPlayerVisuals();
             }
@@ -969,10 +968,10 @@ export function createCampSystem(ctx) {
       const hasFuel =
         (state.inventory['Дрова'] || 0) > 0 ||
         (state.inventory['Ветка'] || 0) > 0 ||
-        (state.inventory['Береста'] || 0) > 0;
+        hasTinderInInventory(state.inventory);
       actions.push({
         label: 'Подложить топливо',
-        hint: hasFuel ? 'дрова / ветка / береста' : 'нет топлива',
+        hint: hasFuel ? 'дрова / ветка / растопка' : 'нет топлива',
         run: () => {
           if ((state.inventory['Дрова'] || 0) > 0) {
             state.inventory['Дрова']--;
@@ -980,11 +979,10 @@ export function createCampSystem(ctx) {
           } else if ((state.inventory['Ветка'] || 0) > 0) {
             state.inventory['Ветка']--;
             s.fuel = Math.min(100, (s.fuel || 0) + 35);
-          } else if ((state.inventory['Береста'] || 0) > 0) {
-            state.inventory['Береста']--;
-            s.fuel = Math.min(100, (s.fuel || 0) + 30);
+          } else if (consumeOneTinder(state.inventory)) {
+            s.fuel = Math.min(100, (s.fuel || 0) + 28);
           } else {
-            return showToast('Нужны дрова, ветки или береста');
+            return showToast('Нужны дрова, ветки или растопка');
           }
           updateInventoryBadge();
           syncPlayerVisuals();

@@ -426,15 +426,33 @@ export function createResourceMesh(name) {
     endA.rotation.x = -Math.PI / 2;
     endA.position.y = 0.272;
     g.add(endA);
-  } else if (name === 'Береста') {
+  } else if (
+    name === 'Береста' ||
+    name === 'Плохая береста' ||
+    name === 'Хорошая береста' ||
+    name === 'Идеальная береста'
+  ) {
     const roll = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.28, 7), MATS.birch);
     g.add(roll);
     const mark = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.035, 0.04), MATS.coal);
     mark.position.y = 0.04;
     g.add(mark);
-  } else if (name === 'Кора') {
+  } else if (
+    name === 'Кора' ||
+    name === 'Плохая кора' ||
+    name === 'Хорошая кора' ||
+    name === 'Идеальная кора'
+  ) {
     const piece = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.26, 0.055), MATS.bark);
     g.add(piece);
+  } else if (name === 'Труха' || name === 'Трутовик') {
+    const pile = new THREE.Mesh(new THREE.DodecahedronGeometry(0.12, 0), name === 'Трутовик' ? MATS.woodLight : MATS.bark);
+    pile.scale.set(1.25, 0.65, 1.15);
+    g.add(pile);
+  } else if (name === 'Испорченное мясо') {
+    const steak = new THREE.Mesh(new THREE.DodecahedronGeometry(0.13, 0), MATS.fishSpoiled);
+    steak.scale.set(1.3, 0.45, 0.95);
+    g.add(steak);
   } else if (name === 'Верёвка') {
     const coil = new THREE.Mesh(new THREE.TorusGeometry(0.1, 0.032, 5, 10), MATS.rope);
     g.add(coil);
@@ -656,6 +674,9 @@ const LAY_FLAT_RESOURCES = new Set([
   'Ветка',
   'Дрова',
   'Береста',
+  'Плохая береста',
+  'Хорошая береста',
+  'Идеальная береста',
   'Кость',
   'Стрела',
   'Отравленная стрела',

@@ -653,7 +653,7 @@ function buildPoiList() {
       rotY: 0.7,
       loot: [
         { item: 'Кремень', qty: 2 },
-        { item: 'Береста', qty: 2 },
+        { item: 'Хорошая береста', qty: 2 },
         { item: 'Ветка', qty: 3 },
       ],
     },
@@ -745,7 +745,7 @@ function buildPoiList() {
       loot: [
         { item: 'Дрова', qty: 3 },
         { item: 'Личинка', qty: 3 },
-        { item: 'Кора', qty: 2 },
+        { item: 'Хорошая кора', qty: 2 },
       ],
     },
     {
@@ -773,7 +773,7 @@ function buildPoiList() {
       radius: 5.5,
       rotY: -0.9,
       loot: [
-        { item: 'Кора', qty: 3 },
+        { item: 'Хорошая кора', qty: 3 },
         { item: 'Личинка', qty: 3 },
         { item: 'Ветка', qty: 3 },
       ],

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getSpoiledScentInfo } from './barkSystem.js';
 import {
   WATER_LEVEL,
   ANIMAL_HALF_LIMIT,
@@ -1527,7 +1528,10 @@ export function createFaunaSystem(ctx) {
       } else if (a.hostile) {
         const baseDetect = a.animalType === 'wolf' && isNight ? spec.detectDist * 1.3 : spec.detectDist;
         const satiatedMult = a.satiatedTimer > 0 ? 0.42 : 1.0;
-        const detect = baseDetect * noiseMult * satiatedMult;
+        const scentInfo = getSpoiledScentInfo(state);
+        const scentMult =
+          (a.animalType === 'wolf' || a.animalType === 'bear') ? scentInfo.detectMult : 1.0;
+        const detect = baseDetect * noiseMult * satiatedMult * scentMult;
 
         const canUnprovokedAggro =
           !playerSafe &&
@@ -1759,6 +1763,13 @@ export function createFaunaSystem(ctx) {
             }
           }
           targetAngle = a.wanderAngle;
+        }
+      }
+
+      if (a.baitPullTimer > 0) {
+        a.baitPullTimer = Math.max(0, a.baitPullTimer - dt);
+        if (a.aggroTimer <= 0 && a.fleeTimer <= 0 && speed > 0.05) {
+          speed = Math.min(spec.runSpeed * 0.85, speed * 1.32);
         }
       }
 

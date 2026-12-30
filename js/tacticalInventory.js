@@ -8,6 +8,7 @@ import {
   tryRotateGridItem,
   buildExternalContainerGrid,
 } from './inventoryGrid.js';
+import { getCrumbleResult, crumbleBarkItem, getSpoiledScentInfo } from './barkSystem.js';
 
 /**
  * Полноценный DayZ-инвентарь (v1.9.0 Beta, стиль Alder County Winter):
@@ -21,7 +22,7 @@ import {
 const FOOD_KEYS = new Set([
   'Дикое яблоко', 'Личинка', 'Съедобный корень', 'Жареный корень',
   'Сырая рыба', 'Жареная рыба', 'Вяленая рыба', 'Копчёная рыба',
-  'Испорченная рыба', 'Земляника', 'Волчья ягода', 'Белый гриб',
+  'Испорченная рыба', 'Испорченное мясо', 'Земляника', 'Волчья ягода', 'Белый гриб',
   'Сыроежка', 'Жареный гриб', 'Мухомор', 'Птичье яйцо', 'Жареное яйцо',
   'Змеиное мясо', 'Сырое мясо', 'Жареное мясо', 'Вяленое мясо', 'Копчёное мясо',
   'Медвежий жир',
@@ -56,6 +57,15 @@ function shortItemName(name) {
     'Вяленая рыба': 'Вял.рыба',
     'Копчёная рыба': 'Копч.рыб',
     'Испорченная рыба': 'Тух.рыба',
+    'Испорченное мясо': 'Тух.мясо',
+    'Труха': 'Труха',
+    'Трутовик': 'Трутовик',
+    'Плохая кора': 'Пл.кора',
+    'Хорошая кора': 'Хор.кора',
+    'Идеальная кора': 'Ид.кора',
+    'Плохая береста': 'Пл.береста',
+    'Хорошая береста': 'Хор.береста',
+    'Идеальная береста': 'Ид.береста',
     'Острый скол камня': 'Скол',
     'Сосновая шишка': 'Шишка',
     'Сложенный шалаш': 'Шалаш',
@@ -201,6 +211,7 @@ export function createTacticalInventoryUI(ctx) {
     if ((state.bleeding || 0) > 0) list.push({ label: `Кровотечение ${Math.round(state.bleeding)}%`, cls: 'danger' });
     if ((state.injury || 0) > 0) list.push({ label: `Травма ${Math.round(state.injury)}%`, cls: 'warn' });
     if ((state.venomTimer || 0) > 0) list.push({ label: 'Отравление ядом', cls: 'danger' });
+    if (getSpoiledScentInfo(state).hasScent) list.push({ label: 'Запах (+45% хищники)', cls: 'warn' });
     if ((state.stats.hunger ?? 100) < 22) list.push({ label: 'Истощение', cls: 'danger' });
     if ((state.stats.thirst ?? 100) < 25) list.push({ label: 'Обезвоживание', cls: 'danger' });
     if ((state.stats.stamina ?? 100) < 20) list.push({ label: 'Усталость', cls: 'warn' });
@@ -781,7 +792,7 @@ export function createTacticalInventoryUI(ctx) {
       if (nearStash) {
         add('В схрон', () => depositSelectedToStash(nearStash, false));
       }
-      add('На землю', () => {
+      add(tool.toolType === 'vessel' ? 'Поставить на землю' : 'На землю', () => {
         dropTool(tool);
         clearSelection();
       }, 'danger');
@@ -795,6 +806,7 @@ export function createTacticalInventoryUI(ctx) {
       const placed = layout.itemMap.get(`res:${name}`);
       const eff = EDIBLE_ITEMS[name];
       const heal = HEAL_ITEMS[name];
+      const crumbleRule = getCrumbleResult(name);
       const contLabel = placed
         ? placed.container === 'pockets'
           ? 'Карманы'
@@ -808,11 +820,31 @@ export function createTacticalInventoryUI(ctx) {
       if (name === 'Сырая рыба' && state.rawFish.length > 0) {
         meta += ` · Свеж. ${Math.round(Math.min(...state.rawFish))}%`;
       }
+      if (name === 'Сырое мясо' && Array.isArray(state.rawMeat) && state.rawMeat.length > 0) {
+        meta += ` · Свеж. ${Math.round(Math.min(...state.rawMeat))}%`;
+      }
+      if (name === 'Испорченная рыба' || name === 'Испорченное мясо') {
+        meta += ' · Запах (+45% хищники · ★ приманка)';
+      }
 
       if (baseSize.w !== baseSize.h) {
         add('Повернуть 90°', () => {
           const r = tryRotateGridItem(state, `res:${name}`);
           if (!r.ok) showToast(r.reason);
+        });
+      }
+      if (crumbleRule) {
+        add('Разломать на труху', () => {
+          const res = crumbleBarkItem(state.inventory, name);
+          if (!res) return;
+          if (updateInventoryBadge) updateInventoryBadge();
+          syncPlayerVisuals();
+          showToast(
+            res.downgraded
+              ? `Разломано: ${res.downgraded} ×1 + Труха ×${res.tinderQty}`
+              : `Разломано на растопку: Труха ×${res.tinderQty}`
+          );
+          if ((state.inventory[name] || 0) <= 0) clearSelection();
         });
       }
       if (heal && applyTreatment) add('Применить', () => applyTreatment(name), 'primary');

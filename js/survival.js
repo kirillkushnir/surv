@@ -8,6 +8,8 @@ const BIOME_TEMP_OFFSET = {
   taiga: -4.2,
 };
 
+import { getSpoiledScentInfo } from './barkSystem.js';
+
 export const HEAL_ITEMS = {
   'Подорожник': {
     bleed: 28,
@@ -141,6 +143,7 @@ export function createSurvivalSystem(ctx) {
     <button id="chip-temp" class="surv-chip" title="Температура тела и погода">36.6°</button>
     <button id="chip-bleed" class="surv-chip danger hidden" title="Кровотечение">Кровь</button>
     <button id="chip-injury" class="surv-chip injury hidden" title="Ушиб / растяжение">Травма</button>
+    <button id="chip-scent" class="surv-chip injury hidden" title="Запах тухлятины привлекает хищников">Запах</button>
   `;
   const hudTlSlot = document.getElementById('hud-tl-status');
   if (hudTlSlot) {
@@ -152,6 +155,7 @@ export function createSurvivalSystem(ctx) {
   const chipTemp = hudBar.querySelector('#chip-temp');
   const chipBleed = hudBar.querySelector('#chip-bleed');
   const chipInjury = hudBar.querySelector('#chip-injury');
+  const chipScent = hudBar.querySelector('#chip-scent');
 
   chipTemp.onclick = (e) => {
     e.stopPropagation();
@@ -162,6 +166,10 @@ export function createSurvivalSystem(ctx) {
     openStatusMenu();
   };
   chipInjury.onclick = (e) => {
+    e.stopPropagation();
+    openStatusMenu();
+  };
+  chipScent.onclick = (e) => {
     e.stopPropagation();
     openStatusMenu();
   };
@@ -238,6 +246,7 @@ export function createSurvivalSystem(ctx) {
   function openStatusMenu() {
     if (isSleeping && isSleeping()) return;
     const actions = [];
+    const scent = getSpoiledScentInfo(state);
 
     for (const [itemName, eff] of Object.entries(HEAL_ITEMS)) {
       const cnt = state.inventory[itemName] || 0;
@@ -276,13 +285,24 @@ export function createSurvivalSystem(ctx) {
     if (state.hasFurCloak) lines.push('Меховая накидка');
     if (state.bleeding > 0) lines.push(`Кровотечение ${Math.ceil(state.bleeding)}%`);
     if (state.injury > 0) lines.push(`Ушиб ${Math.ceil(state.injury)}%`);
+    if (scent.hasScent) lines.push('Запах (+45% чутья хищников)');
 
     if (actions.length === 0) {
       actions.push({
-        label: state.bodyTemp < 35.6 ? 'Подсказка: как согреться' : 'Самочувствие в норме',
-        hint: state.bodyTemp < 35.6 ? 'костёр / навес / накидка' : 'продолжить путь',
+        label: scent.hasScent
+          ? 'Запах тухлятины привлекает зверей'
+          : state.bodyTemp < 35.6
+            ? 'Подсказка: как согреться'
+            : 'Самочувствие в норме',
+        hint: scent.hasScent
+          ? 'выложи тухлятину в ловушку или схрон'
+          : state.bodyTemp < 35.6
+            ? 'костёр / навес / накидка'
+            : 'продолжить путь',
         run: () => {
-          if (state.bodyTemp < 35.6) {
+          if (scent.hasScent) {
+            showToast('Волки и медведи чуют тебя на 45% дальше — переложи тухлятину в ловушку или схрон');
+          } else if (state.bodyTemp < 35.6) {
             showToast('Разожги костёр, укройся под навесом или скрафти меховую накидку из шкур');
           } else {
             showToast('Состояние организма стабильное');
@@ -329,6 +349,14 @@ export function createSurvivalSystem(ctx) {
       chipInjury.classList.remove('hidden');
     } else {
       chipInjury.classList.add('hidden');
+    }
+
+    const scent = getSpoiledScentInfo(state);
+    if (scent.hasScent) {
+      chipScent.textContent = 'Запах';
+      chipScent.classList.remove('hidden');
+    } else {
+      chipScent.classList.add('hidden');
     }
 
     // Визуальные виньеты холода и кровопотери

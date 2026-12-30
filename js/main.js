@@ -47,6 +47,8 @@ import { createRaftSystem } from './raft.js';
 import { createBowAimSystem, ARROW_GRAVITY, computeArrowVelocity } from './bowAim.js';
 import { initSafeAreaSupport } from './safeArea.js';
 import { mergeGroupByMaterial, disposeOwnedGeometries } from './meshMerge.js';
+import { createForestrySystem } from './forestry.js';
+import { rollBarkHarvest, hasTinderInInventory, consumeOneTinder } from './barkSystem.js';
 
 initSafeAreaSupport();
 
@@ -622,6 +624,7 @@ const state = {
   skills: { crafting: 0, firemaking: 0, fishing: 0, fitness: 0, immunity: 0 },
   inventory: {},
   rawFish: [],
+  rawMeat: [],
   tools: [],
   gridLayout: {},
   fishing: null,
@@ -640,6 +643,13 @@ const EDIBLE_ITEMS = {
   'Жареное яйцо': { hunger: 22, thirst: 0, health: 6, msg: 'Сытное жареное яйцо (++голод, +здоровье)' },
   'Змеиное мясо': { hunger: 14, thirst: 0, risk: 0.65, msg: 'Сырое мясо змеи — лучше жарить!' },
   'Сырое мясо': { hunger: 16, thirst: 0, risk: 0.6, msg: 'Сырое мясо — лучше пожарить на костре!' },
+  'Испорченное мясо': {
+    hunger: 6,
+    thirst: -18,
+    risk: 0.95,
+    severe: true,
+    msg: 'Тухлое мясо с трудом пролезло в горло...',
+  },
   'Жареное мясо': { hunger: 34, thirst: 0, health: 10, msg: 'Жареное мясо (+здоровье, +++голод)' },
   'Медвежий жир': { hunger: 44, thirst: -6, health: 18, msg: 'Питательный медвежий жир (+++голод, +здоровье)' },
   'Дикое яблоко': { hunger: 16, thirst: 6, msg: 'Съедено дикое яблоко (+голод, +жажда)' },
@@ -731,6 +741,18 @@ function consumeOldestRawFish() {
   state.rawFish.sort((a, b) => a - b);
   const freshness = state.rawFish.length ? state.rawFish.shift() : 100;
   state.inventory['Сырая рыба'] = state.rawFish.length;
+  return freshness;
+}
+
+function consumeOldestRawMeat() {
+  if (!Array.isArray(state.rawMeat)) state.rawMeat = [];
+  state.rawMeat.sort((a, b) => a - b);
+  const freshness = state.rawMeat.length ? state.rawMeat.shift() : 100;
+  if (state.rawMeat.length > 0) {
+    state.inventory['Сырое мясо'] = state.rawMeat.length;
+  } else {
+    state.inventory['Сырое мясо'] = Math.max(0, (state.inventory['Сырое мясо'] || 1) - 1);
+  }
   return freshness;
 }
 
@@ -839,6 +861,13 @@ function addItem(name, qty = 1, customFreshnessList = null) {
         state.rawFish.push(f);
       }
       state.inventory['Сырая рыба'] = state.rawFish.length;
+    } else if (name === 'Сырое мясо') {
+      if (!Array.isArray(state.rawMeat)) state.rawMeat = [];
+      for (let i = 0; i < fit; i++) {
+        const f = customFreshnessList && customFreshnessList.length ? customFreshnessList.shift() : 100;
+        state.rawMeat.push(f);
+      }
+      state.inventory['Сырое мясо'] = state.rawMeat.length;
     } else {
       state.inventory[name] = (state.inventory[name] || 0) + fit;
     }
@@ -855,6 +884,11 @@ function addItem(name, qty = 1, customFreshnessList = null) {
     const payload = { itemType: 'resource', itemName: name, qty: overflow };
     if (name === 'Сырая рыба') {
       payload.fishFreshness =
+        customFreshnessList && customFreshnessList.length
+          ? customFreshnessList.slice(0, overflow)
+          : Array(overflow).fill(100);
+    } else if (name === 'Сырое мясо') {
+      payload.meatFreshness =
         customFreshnessList && customFreshnessList.length
           ? customFreshnessList.slice(0, overflow)
           : Array(overflow).fill(100);
@@ -1036,24 +1070,24 @@ function effectiveStaminaCost(baseCost) {
   return Math.max(2, Math.round(baseCost * Math.max(0.55, 1 - (fitLvl - 1) * 0.06)));
 }
 
-// === 4. ПОРЧА СЫРОЙ РЫБЫ ===
+// === 4. ПОРЧА СЫРОЙ РЫБЫ, МЯСА И СБОР ДОЖДЕВОЙ ВОДЫ В СОСУДЫ ===
 function updatePerishables(dt) {
   const decay = dt * RAW_FISH_DECAY_PER_MIN;
-  let spoiledInInv = 0;
+  let spoiledFishInInv = 0;
 
   if (state.rawFish.length > 0) {
     const next = [];
     for (const f of state.rawFish) {
       const nf = f - decay;
-      if (nf <= 0) spoiledInInv++;
+      if (nf <= 0) spoiledFishInInv++;
       else next.push(nf);
     }
     state.rawFish = next;
     state.inventory['Сырая рыба'] = state.rawFish.length;
 
-    if (spoiledInInv > 0) {
-      state.inventory['Испорченная рыба'] = (state.inventory['Испорченная рыба'] || 0) + spoiledInInv;
-      showToast('Сырая рыба испортилась! Есть её опасно — можно пустить на наживку');
+    if (spoiledFishInInv > 0) {
+      state.inventory['Испорченная рыба'] = (state.inventory['Испорченная рыба'] || 0) + spoiledFishInInv;
+      showToast('Сырая рыба испортилась! Пригодится как лучшая приманка, но запах привлекает хищников');
       updateInventoryBadge();
       if (!invPanel.classList.contains('hidden')) renderInventory();
     } else if (!invPanel.classList.contains('hidden')) {
@@ -1069,7 +1103,35 @@ function updatePerishables(dt) {
     }
   }
 
-  // Сырая рыба на земле тоже портится
+  // Порча сырого мяса (медленнее рыбы ~0.65x)
+  const meatQty = state.inventory['Сырое мясо'] || 0;
+  if (!Array.isArray(state.rawMeat)) state.rawMeat = [];
+  while (state.rawMeat.length < meatQty) state.rawMeat.push(95);
+  if (state.rawMeat.length > meatQty) state.rawMeat.length = meatQty;
+
+  if (state.rawMeat.length > 0) {
+    const meatDecay = decay * 0.65;
+    let spoiledMeatInInv = 0;
+    const nextMeat = [];
+    for (const m of state.rawMeat) {
+      const nm = m - meatDecay;
+      if (nm <= 0) spoiledMeatInInv++;
+      else nextMeat.push(nm);
+    }
+    state.rawMeat = nextMeat;
+    state.inventory['Сырое мясо'] = state.rawMeat.length;
+
+    if (spoiledMeatInInv > 0) {
+      state.inventory['Испорченное мясо'] = (state.inventory['Испорченное мясо'] || 0) + spoiledMeatInInv;
+      showToast('Сырое мясо испортилось! Отличная приманка для ловушек, но запах притягивает хищников');
+      updateInventoryBadge();
+      if (!invPanel.classList.contains('hidden')) renderInventory();
+    }
+  }
+
+  const rain = typeof weather !== 'undefined' ? weather.getRainIntensity() : 0;
+
+  // Сырая рыба/мясо на земле тоже портятся; сосуды под дождём наполняются чистой водой
   for (const p of world.pickups) {
     if (p.itemType === 'resource' && p.itemName === 'Сырая рыба') {
       if (!p.fishFreshness) p.fishFreshness = Array(p.qty).fill(85);
@@ -1096,6 +1158,59 @@ function updatePerishables(dt) {
             itemName: 'Испорченная рыба',
             qty: spoiledHere,
           });
+        }
+      }
+    } else if (p.itemType === 'resource' && p.itemName === 'Сырое мясо') {
+      if (!p.meatFreshness) p.meatFreshness = Array(p.qty).fill(88);
+      let spoiledHere = 0;
+      p.meatFreshness = p.meatFreshness
+        .map((v) => v - decay * 0.65)
+        .filter((v) => {
+          if (v <= 0) {
+            spoiledHere++;
+            return false;
+          }
+          return true;
+        });
+      if (spoiledHere > 0) {
+        p.qty = p.meatFreshness.length;
+        if (p.qty <= 0) {
+          p.itemName = 'Испорченное мясо';
+          p.name = 'Испорченное мясо';
+          p.qty = spoiledHere;
+          delete p.meatFreshness;
+        } else {
+          world.createPickup(p.x + 0.25, p.z + 0.25, {
+            itemType: 'resource',
+            itemName: 'Испорченное мясо',
+            qty: spoiledHere,
+          });
+        }
+      }
+    } else if (
+      rain > 0.12 &&
+      p.itemType === 'tool' &&
+      p.tool &&
+      p.tool.toolType === 'vessel' &&
+      (p.tool.waterAmount || 0) < (p.tool.maxWater || 3)
+    ) {
+      const covered = typeof camp !== 'undefined' && camp.isUnderCanopy && camp.isUnderCanopy(p.x, p.z);
+      if (!covered) {
+        p.tool.rainProgress = (p.tool.rainProgress || 0) + dt * rain * 0.085;
+        if (p.tool.rainProgress >= 1) {
+          p.tool.rainProgress -= 1;
+          const curAmt = p.tool.waterAmount || 0;
+          const maxW = p.tool.maxWater || 3;
+          p.tool.waterAmount = Math.min(maxW, curAmt + 1);
+          if (curAmt === 0 || p.tool.waterType === 'empty' || !p.tool.waterType) {
+            p.tool.waterType = 'clean';
+          }
+          if (p.tool.waterAmount >= maxW) {
+            p.tool.rainProgress = 0;
+            if (Math.hypot(p.x - state.x, p.z - state.z) < 28) {
+              showToast(`${p.tool.name} на земле наполнился чистой дождевой водой!`);
+            }
+          }
         }
       }
     }
@@ -1167,14 +1282,13 @@ function lightTorch(torch, fromCampfire = false) {
   }
 
   const hasFlint = (state.inventory['Кремень'] || 0) > 0 || (state.inventory['Острый скол камня'] || 0) > 0;
-  const hasTinder = (state.inventory['Береста'] || 0) > 0 || (state.inventory['Сосновая шишка'] || 0) > 0;
+  const hasTinder = hasTinderInInventory(state.inventory);
   if (!hasFlint || !hasTinder) {
-    showToast('Подойди к костру или имей кремень + бересту/шишку для искры');
+    showToast('Подойди к костру или имей кремень + труху / трутовик / бересту / шишку');
     return;
   }
 
-  if ((state.inventory['Береста'] || 0) > 0) state.inventory['Береста']--;
-  else state.inventory['Сосновая шишка']--;
+  consumeOneTinder(state.inventory);
 
   torch.lit = true;
   gainSkill('firemaking', 0.35);
@@ -1231,7 +1345,9 @@ function eatItem(name) {
   if (!eff) return;
   playerAnim.play('eat');
   let fishFresh = 100;
+  let meatFresh = 100;
   if (name === 'Сырая рыба') fishFresh = consumeOldestRawFish();
+  else if (name === 'Сырое мясо') meatFresh = consumeOldestRawMeat();
   else state.inventory[name]--;
 
   state.stats.hunger = clamp(state.stats.hunger + eff.hunger);
@@ -1252,13 +1368,18 @@ function eatItem(name) {
       showToast(eff.msg);
     }
   } else {
-    const extraRisk = name === 'Сырая рыба' && fishFresh < 35 ? 0.35 : 0;
+    const extraRisk =
+      (name === 'Сырая рыба' && fishFresh < 35) || (name === 'Сырое мясо' && meatFresh < 35) ? 0.35 : 0;
     if (eff.risk && Math.random() < eff.risk + extraRisk) {
       if (eff.severe) {
         state.stats.toilet = clamp(state.stats.toilet - 55);
         state.stats.stamina = clamp(state.stats.stamina - 22);
         gainSkill('immunity', 0.35);
-        showToast('Сильное отравление от тухлой рыбы! Диарея и обезвоживание');
+        showToast(
+          name === 'Испорченное мясо'
+            ? 'Сильное отравление от тухлого мяса! Диарея и обезвоживание'
+            : 'Сильное отравление от тухлой рыбы! Диарея и обезвоживание'
+        );
       } else {
         state.stats.toilet = clamp(state.stats.toilet - 30);
         showToast('Живот скрутило от сырой пищи — лучше жарить на костре!');
@@ -1298,7 +1419,16 @@ function dropTool(tool) {
   dropNearPlayer({ itemType: 'tool', tool });
   updateInventoryBadge();
   syncPlayerVisuals();
-  showToast(`${tool.name} положен на землю`);
+  if (tool.toolType === 'vessel' && (tool.waterAmount || 0) < (tool.maxWater || 3)) {
+    const rain = weather.getRainIntensity();
+    showToast(
+      rain > 0.12
+        ? `${tool.name} поставлен под дождь — скоро наполнится чистой водой`
+        : `${tool.name} поставлен на землю (во время дождя наберёт чистую воду)`
+    );
+  } else {
+    showToast(`${tool.name} положен на землю`);
+  }
 }
 
 function dropResource(name) {
@@ -1306,6 +1436,9 @@ function dropResource(name) {
   if (name === 'Сырая рыба') {
     const fr = consumeOldestRawFish();
     dropNearPlayer({ itemType: 'resource', itemName: name, qty: 1, fishFreshness: [fr] });
+  } else if (name === 'Сырое мясо') {
+    const fr = consumeOldestRawMeat();
+    dropNearPlayer({ itemType: 'resource', itemName: name, qty: 1, meatFreshness: [fr] });
   } else {
     state.inventory[name]--;
     dropNearPlayer({ itemType: 'resource', itemName: name, qty: 1 });
@@ -1994,6 +2127,20 @@ const survival = createSurvivalSystem({
   damagePlayer,
 });
 
+const forestry = createForestrySystem({
+  scene,
+  world,
+  state,
+  showToast,
+  addItem,
+  getBestTool,
+  damageTool,
+  gainSkill,
+  openActionMenu,
+  playerAnim,
+  getTotalGameDays: () => Math.max(0, (state.day || 1) - 1 + ((state.timeMinutes || 0) / 1440)),
+});
+
 if (btnDropPack) {
   btnDropPack.onclick = () => {
     if (climbing.isClimbing() || sleepSys.isSleeping()) return;
@@ -2060,6 +2207,8 @@ const hudCtrl = createHudController({
       else if (target.type === 'poi_loot') interactWithPoiLoot(target.obj);
       else if (target.type === 'campfire') interactWithCampfire(target.obj);
       else if (target.type === 'raft') raft.interactWithRaft(target.obj);
+      else if (target.type === 'felled_tree') forestry.interactWithFelledTree(target.obj);
+      else if (target.type === 'living_stump') forestry.interactWithLivingStump(target.obj);
       else if (target.type === 'tree') interactWithTree(target.obj);
       else if (target.type === 'rock') interactWithRock(target.obj);
       else if (target.type === 'bush') interactWithBush(target.obj);
@@ -2099,6 +2248,7 @@ const saveSys = createSaveSystem({
   raft,
   fauna,
   wildlife,
+  forestry,
 });
 
 const menus = createMenuSystem({
@@ -2118,6 +2268,7 @@ const menus = createMenuSystem({
     saveSys.save(true);
     tracking.clear();
     raft.clear();
+    forestry.clearAll();
   },
   onSaveNow: (silent = false) => saveSys.save(silent),
   onResume: () => {
@@ -2457,44 +2608,77 @@ if (tree.branchesLeft > 0) {
   };
 
 
-  if (axe && tree.woodLeft > 0) {
+  if (axe) {
     actions.push({
-      label: 'Нарубить дров (топор)',
-      hint: `осталось: ${tree.woodLeft} · кач. ${axe.quality}%`,
-      staminaCost: axe.quality >= 120 ? 8 : 11,
+      label: 'Свалить дерево (топор)',
+      hint: `мини-игра · дрова, ветки и кора · кач. ${axe.quality}%`,
+      accent: true,
+      staminaCost: axe.quality >= 120 ? 12 : 16,
       run: () => {
-        tree.woodLeft--;
-        playerAnim.play('chop');
-        playerAnim.spawnBurst(tree.x, world.getHeightAt(tree.x, tree.z) + 1.0, tree.z, 'wood');
-        const bonus = axe.quality >= 130 ? 2 : 1;
-        addItem('Дрова', bonus);
-        damageTool(axe, 1);
-        gainSkill('fitness', 0.28);
-
-        if (tree.woodLeft <= 0) {
-          world.fellTree(tree);
-          showToast(`Дерево срублено! (+Дрова × ${bonus}, остался пенёк)`);
-        } else {
-          showToast(`Нарублено: Дрова × ${bonus}`);
-        }
+        const hitsNeeded = axe.quality >= 125 ? 4 : 5;
+        craftMinigame.start(
+          { id: 'fell_tree', name: `Валка: ${tree.name}`, mode: 'chop' },
+          {
+            treeType: tree.treeType,
+            hitsNeeded,
+            onHit: () => {
+              playerAnim.play('chop');
+              playerAnim.spawnBurst(tree.x, world.getHeightAt(tree.x, tree.z) + 1.0, tree.z, 'wood');
+              audio.playSfx('chop');
+            },
+            onSuccess: () => {
+              damageTool(axe, 2);
+              gainSkill('fitness', 0.45);
+              const felled = world.fellTree(tree);
+              if (felled) {
+                forestry.spawnFelledTree({
+                  x: felled.logX,
+                  z: felled.logZ,
+                  rotY: felled.rotY,
+                  treeType: felled.treeType,
+                  scale: felled.scale,
+                });
+                forestry.registerStump({
+                  x: felled.x,
+                  z: felled.z,
+                  treeType: felled.treeType,
+                  scale: felled.scale,
+                });
+              }
+              showToast('Дерево повалено! Подойди к стволу, чтобы нарубить дров, веток и коры');
+            },
+          }
+        );
       },
+    });
+  } else {
+    actions.push({
+      label: 'Свалить дерево (нужен топор)',
+      hint: 'для поленьев нужно свалить ствол',
+      run: () => showToast('Со стоящего дерева дрова не нарубить — сначала скрафти топор и свали дерево'),
     });
   }
 
   if (tree.barkLeft > 0) {
+    const isBirch = tree.treeType === 'birch';
     actions.push({
-      label: tree.treeType === 'birch' ? 'Содрать бересту (забрать)' : 'Содрать кору (забрать)',
-      hint: knife ? `нож +1 · ост. ${tree.barkLeft}` : `осталось: ${tree.barkLeft}`,
+      label: isBirch ? 'Содрать бересту' : 'Содрать кору',
+      hint: knife
+        ? `нож · шанс идеальной · ост. ${tree.barkLeft}`
+        : `руками (крошится в труху) · ост. ${tree.barkLeft}`,
       staminaCost: knife ? 4 : 7,
       run: () => {
         tree.barkLeft--;
         playerAnim.play('gather');
         world.stripTreeBark(tree);
-        const item = tree.treeType === 'birch' ? 'Береста' : 'Кора';
-        const qty = knife ? 2 : 1;
+        const res = rollBarkHarvest(tree.treeType, knife, false);
         if (knife) damageTool(knife, 1);
-        addItem(item, qty);
-        showToast(`Добыто: ${item} × ${qty}`);
+        addItem(res.item, res.qty);
+        showToast(
+          res.tier === 'tinder'
+            ? `Кора раскрошилась в руках: ${res.item} ×${res.qty} (для цельной нужен нож)`
+            : `Добыто: ${res.item} ×${res.qty}`
+        );
       },
     });
   }
@@ -2511,7 +2695,7 @@ if (tree.branchesLeft > 0) {
           addItem('Личинка');
           showToast('Под корой нашлась личинка (еда или наживка)');
         } else {
-          showToast('Под корой только труха');
+          showToast('Под корой пусто');
         }
       },
     });
@@ -2543,7 +2727,7 @@ if (tree.branchesLeft > 0) {
           showToast('Сорвано дикое яблоко');
         } else {
           addItem('Сосновая шишка');
-          showToast('Найдена сухая шишка (трут для костра)');
+          showToast('Найдена сухая шишка (растопка для костра)');
         }
       },
     });
@@ -2599,6 +2783,46 @@ function interactWithRock(rock) {
 }
 
 function interactWithPickup(pickup) {
+  if (pickup.itemType === 'tool' && pickup.tool && pickup.tool.toolType === 'vessel') {
+    const v = pickup.tool;
+    const amt = v.waterAmount || 0;
+    const maxW = v.maxWater || 3;
+    const rain = weather.getRainIntensity();
+    const covered = camp.isUnderCanopy && camp.isUnderCanopy(pickup.x, pickup.z);
+    const pct = Math.min(99, Math.round((v.rainProgress || 0) * 100));
+    const typeLabel = amt <= 0 ? 'пусто' : v.waterType === 'clean' ? 'чистая вода' : 'сырая вода';
+    let sub = `Вода: ${amt}/${maxW} (${typeLabel})`;
+    if (amt >= maxW) sub += ' · полон';
+    else if (covered) sub += ' · под навесом (дождь не попадает)';
+    else if (rain > 0.12) sub += ` · собирает дождь (${pct}%)`;
+    else sub += ' · ждёт дождя для сбора чистой воды';
+
+    const actions = [];
+    if (amt > 0) {
+      actions.push({
+        label: 'Попить из сосуда',
+        hint: v.waterType === 'clean' ? 'чистая вода (+38 жажды)' : 'сырая вода',
+        accent: v.waterType === 'clean',
+        run: () => drinkFromVessel(v),
+      });
+    }
+    actions.push({
+      label: 'Забрать сосуд',
+      hint: `${amt}/${maxW}`,
+      accent: amt <= 0,
+      run: () => {
+        playerAnim.play('gather');
+        const ok = placeToolIntoBestSlot(v, false);
+        if (ok) {
+          world.removePickup(pickup);
+          showToast(`Подобрано: ${v.name}`);
+        }
+      },
+    });
+    openActionMenu(v.name, sub, actions);
+    return;
+  }
+
   playerAnim.play('gather');
   if (pickup.itemType === 'tool') {
     const ok = placeToolIntoBestSlot(pickup.tool, false);
@@ -2615,6 +2839,9 @@ function interactWithPickup(pickup) {
     if (pickup.itemName === 'Сырая рыба') {
       const batch = pickup.fishFreshness ? pickup.fishFreshness.splice(0, take) : Array(take).fill(80);
       addItem('Сырая рыба', take, batch);
+    } else if (pickup.itemName === 'Сырое мясо') {
+      const batch = pickup.meatFreshness ? pickup.meatFreshness.splice(0, take) : Array(take).fill(88);
+      addItem('Сырое мясо', take, batch);
     } else {
       state.inventory[pickup.itemName] = (state.inventory[pickup.itemName] || 0) + take;
       updateInventoryBadge();
@@ -2965,12 +3192,20 @@ function interactWithCampfire(fire) {
 
   if (fire.coalReady > 0) {
     actions.push({
-      label: 'Взять древесный уголь',
-      hint: `доступно: ${fire.coalReady}`,
+      label: alive ? 'Взять древесный уголь' : 'Собрать уголь',
+      hint: alive ? `доступно: ${fire.coalReady}` : `остывшие угли: ×${fire.coalReady}`,
+      accent: !alive,
       run: () => {
-        fire.coalReady--;
-        addItem('Древесный уголь');
-        showToast('Собран древесный уголь (для фильтра воды)');
+        if (!alive) {
+          const take = fire.coalReady;
+          fire.coalReady = 0;
+          addItem('Древесный уголь', take);
+          showToast(`Собран древесный уголь ×${take} из потухшего костра`);
+        } else {
+          fire.coalReady--;
+          addItem('Древесный уголь');
+          showToast('Собран древесный уголь (для фильтра воды)');
+        }
       },
     });
   }
@@ -3028,7 +3263,7 @@ function interactWithCampfire(fire) {
         label: 'Пожарить мясо',
         hint: `есть: ${rawMeat}`,
         run: () => {
-          if ((state.inventory['Сырое мясо'] || 0) > 0) state.inventory['Сырое мясо']--;
+          if ((state.inventory['Сырое мясо'] || 0) > 0) consumeOldestRawMeat();
           else state.inventory['Змеиное мясо']--;
           addItem('Жареное мясо');
           state.timeMinutes += 8;
@@ -3333,6 +3568,8 @@ function handleNearbyObjectTap(clientX, clientY) {
     else if (chosen.kind === 'trap') traps.interactWithTrap(chosen);
     else if (chosen.kind === 'raft') raft.interactWithRaft(chosen);
     else if (chosen.kind === 'poi_loot') interactWithPoiLoot(chosen);
+    else if (chosen.kind === 'felled_tree') forestry.interactWithFelledTree(chosen);
+    else if (chosen.kind === 'living_stump') forestry.interactWithLivingStump(chosen);
     return;
   }
 
@@ -3611,6 +3848,7 @@ if (sleepSys.isSleeping()) {
     tracking.update(dt, now);
     traps.update(dt, now);
     camp.update(dt * 8);
+    forestry.update(dt * 8, weather.getRainIntensity());
     survival.update(dt);
     saveSys.update(dt);
 
@@ -3780,6 +4018,7 @@ if (cullTimer <= 0) {
   tracking.update(dt, now);
   traps.update(dt, now);
   camp.update(dt);
+  forestry.update(dt, weather.getRainIntensity());
   survival.update(dt);
   navigation.update(dt);
   hudCtrl.update(dt);
