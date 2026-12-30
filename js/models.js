@@ -811,6 +811,7 @@ export function createFrontPackMesh() {
     g.add(side);
   }
 
+  mergeGroupByMaterial(g, { forceCastShadow: false, forceReceiveShadow: true });
   return g;
 }
 
@@ -846,5 +847,6 @@ export function createRaftPaddleMesh() {
   blade.castShadow = true;
   g.add(blade);
 
+  mergeGroupByMaterial(g, { forceCastShadow: false });
   return g;
 }

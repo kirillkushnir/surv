@@ -184,12 +184,21 @@ function createSoftSmokeTexture(size = 128) {
   return tex;
 }
 
-function buildCrossedFlameGeo(width, height, yBase, planesCount, rotOffset = 0) {
+function buildCrossedFlameGeo(width, height, yBase, planesCount, rotOffset = 0, tintHex = 0xffffff) {
+  const col = new THREE.Color(tintHex);
   const parts = [];
   for (let i = 0; i < planesCount; i++) {
     const p = new THREE.PlaneGeometry(width, height);
     p.translate(0, yBase, 0);
     p.rotateY((i / planesCount) * Math.PI + rotOffset);
+    const count = p.attributes.position.count;
+    const colors = new Float32Array(count * 3);
+    for (let k = 0; k < count; k++) {
+      colors[k * 3] = col.r;
+      colors[k * 3 + 1] = col.g;
+      colors[k * 3 + 2] = col.b;
+    }
+    p.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     parts.push(p);
   }
   return mergeNonIndexed(parts);
@@ -203,25 +212,18 @@ function getSharedFlameResources() {
   const sparkTex = createSoftSparkTexture(64);
   const smokeTex = createSoftSmokeTexture(128);
 
-  const flameOuterGeo = buildCrossedFlameGeo(0.64, 0.84, 0.38, 3, 0);
-  const flameInnerGeo = buildCrossedFlameGeo(0.38, 0.54, 0.24, 2, Math.PI / 6);
+  // Объединяем внешние языки и яркое ядро в 1 единую геометрию с vertexColors (1 draw call вместо 2 на каждый огонь)
+  const outerGeo = buildCrossedFlameGeo(0.64, 0.84, 0.38, 3, 0, 0xffb86c);
+  const innerGeo = buildCrossedFlameGeo(0.38, 0.54, 0.24, 2, Math.PI / 6, 0xfff5cc);
+  const flameCombinedGeo = mergeNonIndexed([outerGeo, innerGeo]);
   const emberBedGeo = new THREE.PlaneGeometry(0.76, 0.76);
   emberBedGeo.rotateX(-Math.PI / 2);
 
-  const flameOuterMat = new THREE.MeshBasicMaterial({
+  const flameCombinedMat = new THREE.MeshBasicMaterial({
     map: flameTex,
-    color: 0xffb86c,
+    vertexColors: true,
     transparent: true,
-    opacity: 0.92,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const flameInnerMat = new THREE.MeshBasicMaterial({
-    map: flameTex,
-    color: 0xfff5cc,
-    transparent: true,
-    opacity: 0.96,
+    opacity: 0.94,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -241,19 +243,17 @@ function getSharedFlameResources() {
     emberTex,
     sparkTex,
     smokeTex,
-    flameOuterGeo,
-    flameInnerGeo,
+    flameCombinedGeo,
     emberBedGeo,
-    flameOuterMat,
-    flameInnerMat,
+    flameCombinedMat,
     emberBedMat,
   };
   return sharedCache;
 }
 
 /**
- * Создаёт единый мягкий объёмный огонь (пересекающиеся плоскости + ядро + опционально
- * угли, круглые мягкие искорки, клубы дыма и PointLight).
+ * Создаёт единый мягкий объёмный огонь (объединённые пересекающиеся плоскости + ядро в 1 draw call,
+ * опционально угли, круглые мягкие искорки, клубы дыма и PointLight без теней).
  *
  * @param {object} [opts]
  * @param {number} [opts.scale=1.0]         Общий масштаб пламени (1.0 костёр, 0.44 стойка, 0.32 ручной факел)
@@ -297,19 +297,12 @@ export function createFlameEffect({
     group.add(emberBed);
   }
 
-  const flameOuter = new THREE.Mesh(res.flameOuterGeo, res.flameOuterMat);
-  flameOuter.position.y = 0.02 * scale;
+  const flameOuter = new THREE.Mesh(res.flameCombinedGeo, res.flameCombinedMat);
+  flameOuter.position.y = 0.015 * scale;
   flameOuter.scale.setScalar(scale);
   flameOuter.renderOrder = 3;
   disableRay(flameOuter);
   group.add(flameOuter);
-
-  const flameInner = new THREE.Mesh(res.flameInnerGeo, res.flameInnerMat);
-  flameInner.position.y = 0.01 * scale;
-  flameInner.scale.setScalar(scale);
-  flameInner.renderOrder = 4;
-  disableRay(flameInner);
-  group.add(flameInner);
 
   // Мелкие живые круглые искорки (1 draw call, без жёлтых квадратов)
   let sparkPoints = null;
@@ -379,7 +372,6 @@ export function createFlameEffect({
 
   function setVisible(on) {
     flameOuter.visible = on;
-    flameInner.visible = on;
     if (emberBed) emberBed.visible = on;
     if (sparkPoints) sparkPoints.visible = on;
     if (smokePoints) smokePoints.visible = on;
@@ -403,13 +395,6 @@ export function createFlameEffect({
     );
     flameOuter.rotation.z = Math.sin(tSec * 6.4 + phaseOffset) * 0.075;
     flameOuter.rotation.x = Math.cos(tSec * 5.2 + phaseOffset) * 0.055;
-
-    flameInner.scale.set(
-      sizeFactor * 0.96,
-      sizeFactor * (0.96 + (flickB - 0.92) * 1.25),
-      sizeFactor * 0.96
-    );
-    flameInner.rotation.z = Math.cos(tSec * 8.1 + phaseOffset) * 0.06;
 
     if (emberBed) {
       const emberPulse = 0.92 + Math.sin(tSec * 5.4 + phaseOffset) * 0.08;
@@ -442,6 +427,7 @@ export function createFlameEffect({
     }
 
     if (light) {
+      light.castShadow = false;
       light.intensity = lightEnabled ? intensity * (0.62 + 0.45 * Math.min(1, fuelRatio + 0.15)) * flickA : 0;
     }
   }
@@ -449,7 +435,7 @@ export function createFlameEffect({
   return {
     group,
     flameOuter,
-    flameInner,
+    flameInner: flameOuter,
     emberBed,
     sparkPoints,
     smokePuffs,

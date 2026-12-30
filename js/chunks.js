@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from './utils/BufferGeometryUtils.js';
+import { mergeGroupByMaterial, disposeOwnedGeometries } from './meshMerge.js';
 import {
   HALF_WORLD,
   CHUNK_SIZE,
@@ -240,13 +241,13 @@ export function createChunkManager({
   const POOL_TMP_COL = new THREE.Color();
   const allSmallPools = [];
 
-  function createSmallInstancedPool(geometry, material, capacity, { useColor = false } = {}) {
+  function createSmallInstancedPool(geometry, material, capacity, { useColor = false, receiveShadow = false } = {}) {
     const mesh = new THREE.InstancedMesh(geometry, material, capacity);
     mesh.count = 0;
     mesh.visible = false;
     mesh.frustumCulled = false;
     mesh.castShadow = false;
-    mesh.receiveShadow = false;
+    mesh.receiveShadow = receiveShadow;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     if (useColor) {
       for (let i = 0; i < capacity; i++) mesh.setColorAt(i, WHITE_COL);
@@ -343,6 +344,14 @@ export function createChunkManager({
   const herbPools = {
     plantain: createSmallInstancedPool(shared.plantainGeo, shared.matHerbMerged, 360),
     yarrow: createSmallInstancedPool(shared.yarrowGeo, shared.matHerbMerged, 360),
+  };
+  const stumpDummy = new THREE.Object3D();
+  const stumpPools = {
+    bark: createSmallInstancedPool(shared.treeStumpBody, materials.bark.pine, 400, { receiveShadow: true }),
+    birch: createSmallInstancedPool(shared.treeStumpBody, materials.bark.birch || materials.bark.pine, 400, {
+      receiveShadow: true,
+    }),
+    cap: createSmallInstancedPool(shared.treeStumpCap, materials.woodCut, 400, { receiveShadow: true }),
   };
 
   function syncBushBerryVisibility(item, inRange) {
@@ -494,7 +503,7 @@ export function createChunkManager({
     return mesh;
   }
 
-  // === СОЗДАНИЕ ПЕНЬКА (при повторной загрузке срубленного дерева — точно по толщине ствола) ===
+  // === СОЗДАНИЕ ПЕНЬКА (глобальный InstancedMesh вместо 2 draw calls на каждый срубленный ствол) ===
   function spawnStump(chunk, x, z, treeType, scale) {
     const y = getGroundBaseY(x, z, 0.35);
     const pref = TREE_VARIANT_PREFS[treeType];
@@ -506,21 +515,22 @@ export function createChunkManager({
     const stumpR = THREE.MathUtils.clamp(baseR * scale, 0.11, 0.22);
     const stumpH = THREE.MathUtils.clamp(scale, 0.88, 1.18);
 
-    const g = new THREE.Group();
-    g.position.set(x, y, z);
-    g.scale.set(stumpR, stumpH, stumpR);
+    stumpDummy.position.set(x, y, z);
+    stumpDummy.rotation.set(0, 0, 0);
+    stumpDummy.scale.set(stumpR, stumpH, stumpR);
+    stumpDummy.updateMatrix();
 
-    const body = new THREE.Mesh(shared.treeStumpBody, materials.bark[treeType] || materials.bark.pine);
-    body.castShadow = false;
-    body.receiveShadow = true;
-    g.add(body);
+    const bodyPool = treeType === 'birch' ? stumpPools.birch : stumpPools.bark;
+    const hBody = addSmallInstance(bodyPool, stumpDummy.matrix);
+    const hCap = addSmallInstance(stumpPools.cap, stumpDummy.matrix);
+    const handles = [];
+    if (hBody) handles.push(hBody);
+    if (hCap) handles.push(hCap);
+    if (handles.length) {
+      chunk.stumpHandles.push({ x, z, handles });
+    }
 
-    const cap = new THREE.Mesh(shared.treeStumpCap, materials.woodCut);
-    cap.receiveShadow = true;
-    g.add(cap);
-
-    chunk.group.add(g);
-    const col = { x, z, radius: Math.max(0.18, stumpR * 1.35), ref: g };
+    const col = { x, z, radius: Math.max(0.18, stumpR * 1.35), ref: null };
     colliders.push(col);
     chunk.colliders.push(col);
   }
@@ -927,6 +937,8 @@ export function createChunkManager({
       hit.position.y = 0.38;
       g.add(hit);
 
+      mergeGroupByMaterial(g, { skipSet: new Set([hit, ring]), forceCastShadow: false });
+
       const data = {
         id: poi.id,
         kind: 'poi_loot',
@@ -1024,11 +1036,12 @@ export function createChunkManager({
         st.position.set(rx, rs * 0.42, rz);
         st.scale.set(rs * 1.25, rs * 0.68, rs);
         st.rotation.set(rx, rz, rx * 0.7);
-        st.castShadow = true;
+        st.castShadow = false;
         st.receiveShadow = true;
         root.add(st);
       }
 
+      mergeGroupByMaterial(root, { forceCastShadow: false, forceReceiveShadow: true });
       addLootSpot(-1.0, 0.55, 'Тайник в руинах');
     } 
 
@@ -1060,6 +1073,7 @@ export function createChunkManager({
       back.position.set(0, 1.2, -2.1);
       root.add(back);
 
+      mergeGroupByMaterial(root, { forceCastShadow: false, forceReceiveShadow: true });
       addPoiCollider(-2.3, -0.4, 1.9);
       addPoiCollider(2.3, -0.3, 1.8);
       addPoiCollider(0, -2.1, 2.1);
@@ -1106,7 +1120,7 @@ export function createChunkManager({
         const rootCone = new THREE.Mesh(shared.poiRoot, barkMat);
         rootCone.position.set(stubX + Math.cos(a) * 0.42, 0.12, 0.08 + Math.sin(a) * 0.42);
         rootCone.rotation.set(Math.sin(a) * 0.85, 0, -Math.cos(a) * 0.85);
-        rootCone.castShadow = true;
+        rootCone.castShadow = false;
         proceduralLog.add(rootCone);
       }
 
@@ -1122,9 +1136,10 @@ export function createChunkManager({
         b.scale.setScalar(br.s);
         b.position.set(br.x, br.y, br.z);
         b.rotation.set(br.rx, 0, br.rz);
-        b.castShadow = true;
+        b.castShadow = false;
         proceduralLog.add(b);
       }
+      mergeGroupByMaterial(proceduralLog, { forceCastShadow: false, forceReceiveShadow: true });
 
       chunk.poiEnvEntries.push({
         type: 'fallen_log',
@@ -1151,8 +1166,7 @@ export function createChunkManager({
         logMush.position.set(mwx, y + 0.59, mwz);
         logMush.rotation.y = poi.rotY || 0;
         logMush.scale.setScalar(0.8);
-        logMush.add(new THREE.Mesh(templates.mushStems, materials.mushStem));
-        logMush.add(new THREE.Mesh(templates.mushCaps, materials.mushCap.porcini));
+        logMush.add(new THREE.Mesh(shared.mushGeos.porcini, shared.matMushMerged));
 
         // Невидимая сфера для удобного тапа по грибам
         const mushHit = new THREE.Mesh(shared.poiHitSphere, shared.matHit);
@@ -1203,6 +1217,7 @@ export function createChunkManager({
         st.position.set(Math.cos(a) * 0.62, 0.1, Math.sin(a) * 0.62);
         proceduralFirepit.add(st);
       }
+      mergeGroupByMaterial(proceduralFirepit, { forceCastShadow: false });
       root.add(proceduralFirepit);
       chunk.poiEnvEntries.push({
         type: 'old_camp',
@@ -1219,7 +1234,7 @@ export function createChunkManager({
       seat.scale.set(0.42, 0.38, 0.42);
       seat.rotation.z = Math.PI / 2;
       seat.position.set(0, 0.2, 1.9);
-      seat.castShadow = true;
+      seat.castShadow = false;
       root.add(seat);
       addPoiCollider(0, 1.9, 0.6);
 
@@ -1228,13 +1243,14 @@ export function createChunkManager({
       lean.scale.set(2.4, 0.12, 1.6);
       lean.position.set(-1.8, 0.95, -1.6);
       lean.rotation.set(0.62, 0.25, -0.12);
-      lean.castShadow = true;
+      lean.castShadow = false;
       root.add(lean);
       addPoiCollider(-1.8, -1.6, 1.1);
 
       addLootSpot(1.35, -0.8, 'Брошенный ящик лагеря');
     } else if (poi.type === 'ford') {
-      // Каменные «ступеньки» и камыш по берегам брода, чтобы переправу было видно издалека
+      // Каменные «ступеньки» и камыш по берегам брода (объединены по материалам: 17 -> 2 dc)
+      const fordGroup = new THREE.Group();
       const rx = getRiverCenterX(poi.z);
       const rw = getRiverHalfWidth(poi.z);
       for (let i = -3; i <= 3; i++) {
@@ -1244,7 +1260,7 @@ export function createChunkManager({
         st.position.set(sx, WATER_LEVEL - 0.02, sz);
         st.scale.set(0.85 + (i % 2) * 0.2, 1, 0.8 + Math.abs(i) * 0.06);
         st.receiveShadow = true;
-        chunk.group.add(st);
+        fordGroup.add(st);
       }
       for (const side of [-1, 1]) {
         for (let r = -2; r <= 2; r++) {
@@ -1254,9 +1270,11 @@ export function createChunkManager({
           const reed = new THREE.Mesh(shared.poiReed, shared.matReed);
           reed.position.set(rxPos, ry + 0.45, rzPos);
           reed.scale.set(1.2, 0.85 + Math.abs(r) * 0.14, 1.2);
-          chunk.group.add(reed);
+          fordGroup.add(reed);
         }
       }
+      mergeGroupByMaterial(fordGroup, { forceCastShadow: false, forceReceiveShadow: true });
+      chunk.group.add(fordGroup);
     }
   }
 
@@ -1714,6 +1732,7 @@ export function createChunkManager({
       colliders: [],
       envHandles: [],
       smallHandles: [],
+      stumpHandles: [],
       poiEnvEntries: [],
       ambientDeadwood: [],
     };
@@ -1744,13 +1763,23 @@ export function createChunkManager({
       envModels.flush();
     }
 
+    let smallDirty = false;
     if (chunk.smallHandles && chunk.smallHandles.length) {
       for (let i = 0; i < chunk.smallHandles.length; i++) {
         removeSmallInstance(chunk.smallHandles[i]);
       }
       chunk.smallHandles.length = 0;
-      flushSmallPools();
+      smallDirty = true;
     }
+    if (chunk.stumpHandles && chunk.stumpHandles.length) {
+      for (let i = 0; i < chunk.stumpHandles.length; i++) {
+        const hs = chunk.stumpHandles[i].handles;
+        for (let k = 0; k < hs.length; k++) removeSmallInstance(hs[k]);
+      }
+      chunk.stumpHandles.length = 0;
+      smallDirty = true;
+    }
+    if (smallDirty) flushSmallPools();
 
     for (const c of chunk.colliders) {
       const idx = colliders.indexOf(c);
@@ -1766,6 +1795,7 @@ export function createChunkManager({
     }
 
     propsGroup.remove(chunk.group);
+    disposeOwnedGeometries(chunk.group);
     loadedChunks.delete(chunk.key);
   }
 
@@ -1838,7 +1868,7 @@ export function createChunkManager({
     const smallDist = Math.min(28, detailDist * 0.65);
     const smallSq = smallDist * smallDist;
     const hitRangeSq = 22 * 22;
-    const chunkCullDist = viewDist + CHUNK_SIZE * 0.55;
+    const chunkCullDist = viewDist + CHUNK_SIZE * 0.35;
     const chunkCullSq = chunkCullDist * chunkCullDist;
 
     for (const chunk of loadedChunks.values()) {
@@ -1865,7 +1895,25 @@ export function createChunkManager({
             setSmallInstanceVisible(chunk.smallHandles[i], false);
           }
         }
+        if (chunk.stumpHandles && chunk.stumpHandles.length) {
+          for (let i = 0; i < chunk.stumpHandles.length; i++) {
+            const hs = chunk.stumpHandles[i].handles;
+            for (let k = 0; k < hs.length; k++) setSmallInstanceVisible(hs[k], false);
+          }
+        }
         continue;
+      }
+
+      if (chunk.stumpHandles && chunk.stumpHandles.length) {
+        for (let i = 0; i < chunk.stumpHandles.length; i++) {
+          const st = chunk.stumpHandles[i];
+          const dx = st.x - px;
+          const dz = st.z - pz;
+          const vis = dx * dx + dz * dz <= dSq;
+          for (let k = 0; k < st.handles.length; k++) {
+            setSmallInstanceVisible(st.handles[k], vis);
+          }
+        }
       }
 
       for (let i = 0; i < chunk.interactables.length; i++) {

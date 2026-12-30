@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGroupByMaterial } from './meshMerge.js';
 
 export const HUNGER_WEAK_THRESHOLD = 78; // ~1.5–2 игровых дня без еды (из 7 дней)
 export const THIRST_NO_SPRINT_THRESHOLD = 55; // ~1.3–1.5 игровых дня без воды (из 3 дней)
@@ -49,7 +50,7 @@ export function createPackStashSystem(ctx) {
       isBig ? MAT_BIG : MAT_PACK
     );
     body.position.y = isBig ? 0.18 : 0.15;
-    body.castShadow = true;
+    body.castShadow = false;
     body.receiveShadow = true;
     g.add(body);
 
@@ -66,6 +67,7 @@ export function createPackStashSystem(ctx) {
     hit.position.y = 0.3;
     g.add(hit);
 
+    mergeGroupByMaterial(g, { skipSet: new Set([hit]), forceCastShadow: false });
     return g;
   }
 

@@ -46,7 +46,7 @@ import { createTrackingSystem } from './tracking.js';
 import { createRaftSystem } from './raft.js';
 import { createBowAimSystem, ARROW_GRAVITY, computeArrowVelocity } from './bowAim.js';
 import { initSafeAreaSupport } from './safeArea.js';
-import { disposeOwnedGeometries } from './meshMerge.js';
+import { mergeGroupByMaterial, disposeOwnedGeometries } from './meshMerge.js';
 
 initSafeAreaSupport();
 
@@ -297,8 +297,9 @@ const matFurCloak = new THREE.MeshStandardMaterial({ color: 0x6b4c34, roughness:
   furCloak.add(cloakShoulders);
   const cloakCape = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.68, 0.12), matFurCloak);
   cloakCape.position.set(0, 0.96, -0.2);
-  cloakCape.castShadow = true;
+  cloakCape.castShadow = !isMobileDevice;
   furCloak.add(cloakCape);
+  mergeGroupByMaterial(furCloak, { forceCastShadow: !isMobileDevice });
   furCloak.visible = false;
   group.add(furCloak);
 
@@ -3481,6 +3482,19 @@ function updateDayNight() {
     playerX: state.x,
     playerZ: state.z,
   });
+
+  // На мобильных в тёмную дождливую ночь тени от тусклого направленного света невидимы,
+  // но shadow-pass съедает +50–70 draw calls — автоматически ставим его на паузу с гистерезисом
+  if (isMobileDevice && typeof gfx !== 'undefined' && gfx) {
+    const presetShadows = !!gfx.getPreset().shadows;
+    if (!presetShadows) {
+      sunLight.castShadow = false;
+    } else if (sunLight.castShadow && sunLight.intensity < 0.28) {
+      sunLight.castShadow = false;
+    } else if (!sunLight.castShadow && sunLight.intensity >= 0.34) {
+      sunLight.castShadow = true;
+    }
+  }
 }
 
 function updateBars() {
@@ -3556,7 +3570,7 @@ if (menus.isMainMenu()) {
     const gp = gfx.getPreset();
     world.updateVisibility(state.x, state.z, gp.viewDist, gp.detailDist);
   }
-world.updateCampfires(dt, now);
+world.updateCampfires(dt, now, state.x, state.z);
     world.updateWater(dt);
     playerModel.update(dt, { moving: false, sprinting: false });
     raft.update(dt, now, null);
@@ -3588,7 +3602,7 @@ visuals.update(dt, {
 
 if (sleepSys.isSleeping()) {
     sleepSys.update(dt);
-    world.updateCampfires(dt, now);
+    world.updateCampfires(dt, now, state.x, state.z);
     world.updateWater(dt);
     raft.update(dt, now, null);
     weather.update(dt, now, true);
@@ -3607,7 +3621,7 @@ if (sleepSys.isSleeping()) {
   }
 
 if (craftMinigame.isActive()) {
-    world.updateCampfires(dt, now);
+    world.updateCampfires(dt, now, state.x, state.z);
     world.updateWater(dt);
     weather.update(dt, now, true);
     renderer.render(scene, camera);
@@ -3744,7 +3758,7 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
     thirdLook: { x: playerMesh.position.x, y: lookY, z: playerMesh.position.z },
   });
 
-  world.updateCampfires(dt, now);
+  world.updateCampfires(dt, now, state.x, state.z);
   gfx.tickFps(dt, renderer);
 cullTimer -= dt;
 if (cullTimer <= 0) {

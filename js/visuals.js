@@ -820,22 +820,40 @@ function createAtmosphereParticles(scene, renderer) {
   return { points, mat, embers, updateEmbers };
 }
 
-// === 6. КАПЛИ ДОЖДЯ НА ЭКРАНЕ ===
+// === 6. КАПЛИ ДОЖДЯ НА ЭКРАНЕ (кэшированный спрайт без createRadialGradient каждый кадр) ===
 function createRainLensOverlay() {
   const canvas = document.getElementById('rain-lens');
   if (!canvas) return { update: () => {}, clear: () => {} };
   const ctx = canvas.getContext('2d');
   const drops = [];
+  let redrawAcc = 0;
+
+  // Один предрендеренный спрайт капли (0 аллокаций градиентов в игровом цикле)
+  const dropSprite = document.createElement('canvas');
+  dropSprite.width = 32;
+  dropSprite.height = 44;
+  const sCtx = dropSprite.getContext('2d');
+  if (sCtx) {
+    const grad = sCtx.createRadialGradient(13, 17, 1, 16, 22, 15);
+    grad.addColorStop(0, 'rgba(235, 248, 255, 0.42)');
+    grad.addColorStop(0.68, 'rgba(170, 210, 228, 0.16)');
+    grad.addColorStop(1, 'rgba(170, 210, 228, 0)');
+    sCtx.fillStyle = grad;
+    sCtx.beginPath();
+    sCtx.ellipse(16, 22, 12.5, 18, 0, 0, Math.PI * 2);
+    sCtx.fill();
+  }
 
   function resize() {
-    canvas.width = Math.max(1, Math.floor(window.innerWidth * 0.5));
-    canvas.height = Math.max(1, Math.floor(window.innerHeight * 0.5));
+    canvas.width = Math.max(1, Math.floor(window.innerWidth * 0.4));
+    canvas.height = Math.max(1, Math.floor(window.innerHeight * 0.4));
   }
   resize();
   window.addEventListener('resize', resize);
 
   function clear() {
     drops.length = 0;
+    redrawAcc = 0;
     ctx.clearRect(0, 0, canvas.width, canvas.height);
   }
 
@@ -844,13 +862,18 @@ function createRainLensOverlay() {
       if (drops.length) clear();
       return;
     }
-    const target = Math.floor(rainIntensity * 28);
-    if (drops.length < target && Math.random() < rainIntensity * 0.55) {
+    redrawAcc += dt;
+    if (redrawAcc < 0.033) return;
+    const stepDt = redrawAcc;
+    redrawAcc = 0;
+
+    const target = Math.floor(rainIntensity * 22);
+    if (drops.length < target && Math.random() < rainIntensity * 0.65) {
       drops.push({
         x: Math.random() * canvas.width,
         y: Math.random() * canvas.height * 0.85,
-        r: 2.0 + Math.random() * 3.8,
-        vy: 14 + Math.random() * 26,
+        r: 2.0 + Math.random() * 3.6,
+        vy: 14 + Math.random() * 24,
         life: 0,
         maxLife: 1.6 + Math.random() * 2.2,
       });
@@ -859,22 +882,19 @@ function createRainLensOverlay() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     for (let i = drops.length - 1; i >= 0; i--) {
       const d = drops[i];
-      d.life += dt;
-      d.y += d.vy * dt * (0.4 + rainIntensity);
+      d.life += stepDt;
+      d.y += d.vy * stepDt * (0.4 + rainIntensity);
       if (d.life >= d.maxLife || d.y > canvas.height + 10) {
         drops.splice(i, 1);
         continue;
       }
       const fade = Math.sin((d.life / d.maxLife) * Math.PI);
-      const grad = ctx.createRadialGradient(d.x - d.r * 0.3, d.y - d.r * 0.3, 0.5, d.x, d.y, d.r);
-      grad.addColorStop(0, `rgba(235, 248, 255, ${(0.38 * fade).toFixed(3)})`);
-      grad.addColorStop(0.7, `rgba(170, 210, 228, ${(0.14 * fade).toFixed(3)})`);
-      grad.addColorStop(1, 'rgba(170, 210, 228, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.ellipse(d.x, d.y, d.r * 0.82, d.r * 1.18, 0, 0, Math.PI * 2);
-      ctx.fill();
+      const w = d.r * 2.1;
+      const h = d.r * 2.9;
+      ctx.globalAlpha = Math.max(0, Math.min(1, fade));
+      ctx.drawImage(dropSprite, d.x - w * 0.5, d.y - h * 0.5, w, h);
     }
+    ctx.globalAlpha = 1;
   }
 
   return { update, clear };

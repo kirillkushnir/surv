@@ -274,6 +274,11 @@ export function createCampSystem(ctx) {
     return g;
   }
 
+  const isMobileCampEnv =
+    typeof navigator !== 'undefined' &&
+    (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') ||
+      (/Macintosh/i.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1));
+
   // === 4. СЕКЦИЯ ЧАСТОКОЛА ===
   function buildPalisadeMesh() {
     const g = new THREE.Group();
@@ -290,7 +295,7 @@ export function createCampSystem(ctx) {
     hit.scale.set(1.25, 1.15, 0.55);
     hit.position.y = 1.05;
     g.add(hit);
-    mergeGroupByMaterial(g, { skipSet: new Set([hit]) });
+    mergeGroupByMaterial(g, { skipSet: new Set([hit]), forceCastShadow: !isMobileCampEnv });
     return g;
   }
 
@@ -367,7 +372,7 @@ export function createCampSystem(ctx) {
       intensity: 3.6,
       withSmoke: false,
       withEmbers: false,
-      withSparks: true,
+      withSparks: !isMobileCampEnv,
       withLight: true,
       lightDistance: 14,
       lightDecay: 1.7,
@@ -1119,7 +1124,23 @@ export function createCampSystem(ctx) {
   function update(dt) {
     const rain = getRainIntensity ? getRainIntensity() : 0;
     const now = performance.now();
-    let activeTorchLights = 0;
+    const maxTorchLights = isMobileCampEnv ? 1 : 2;
+    const maxTorchDistSq = isMobileCampEnv ? 22 * 22 : 28 * 28;
+    const litTorchLightSet = new Set();
+    const torchCandidates = [];
+    for (let i = 0; i < structures.length; i++) {
+      const s = structures[i];
+      if (s.structType === 'torch_stand' && s.lit && (s.fuel || 0) > 0) {
+        const dSq = (s.x - state.x) * (s.x - state.x) + (s.z - state.z) * (s.z - state.z);
+        if (dSq < maxTorchDistSq) torchCandidates.push({ s, dSq });
+      }
+    }
+    if (torchCandidates.length > maxTorchLights) {
+      torchCandidates.sort((a, b) => a.dSq - b.dSq);
+    }
+    for (let i = 0; i < Math.min(maxTorchLights, torchCandidates.length); i++) {
+      litTorchLightSet.add(torchCandidates[i].s);
+    }
 
     for (let i = structures.length - 1; i >= 0; i--) {
       const s = structures[i];
@@ -1167,7 +1188,7 @@ export function createCampSystem(ctx) {
         continue;
       }
 
-      // 3. Факельная стойка (лимит до 2 ближайших PointLight в лагере ради мобильного FPS)
+      // 3. Факельная стойка (лимит до 1 ближайшего PointLight на мобильных ради 60 FPS ночью)
       if (s.structType === 'torch_stand' && s.lit) {
         const sheltered = isUnderCanopy(s.x, s.z);
         const rainDrain = rain > 0.2 && !sheltered ? rain * 0.12 : 0;
@@ -1179,9 +1200,7 @@ export function createCampSystem(ctx) {
           continue;
         }
         const { flameFx } = s.mesh.userData;
-        const distP = Math.hypot(s.x - state.x, s.z - state.z);
-        const allowLight = distP < 28 && activeTorchLights < 2;
-        if (allowLight) activeTorchLights++;
+        const allowLight = litTorchLightSet.has(s);
         if (flameFx) {
           flameFx.update(dt, now, {
             active: true,

@@ -141,11 +141,18 @@ export function createTacticalInventoryUI(ctx) {
     if (e.target === panelEl) close();
   });
 
+  function clearSelection() {
+    selected = null;
+    pendingRotated = false;
+  }
+
   function close() {
+    clearSelection();
     panelEl.classList.add('hidden');
   }
 
   function open() {
+    clearSelection();
     panelEl.classList.remove('hidden');
     syncGridLayout(state);
     render();
@@ -326,10 +333,12 @@ export function createTacticalInventoryUI(ctx) {
     if (!tool) return false;
     if (slotKind === 'handR') {
       equipToolToHand(tool, 'R');
+      clearSelection();
       return true;
     }
     if (slotKind === 'handL') {
       equipToolToHand(tool, 'L');
+      clearSelection();
       return true;
     }
     if (slotKind === 'belt') {
@@ -349,6 +358,7 @@ export function createTacticalInventoryUI(ctx) {
       tool.slot = 'belt';
       delete state.gridLayout?.[`tool:${tool.uid}`];
       syncPlayerVisuals();
+      clearSelection();
       return true;
     }
     if (slotKind === 'shoulder') {
@@ -367,6 +377,7 @@ export function createTacticalInventoryUI(ctx) {
       tool.slot = 'shoulder';
       delete state.gridLayout?.[`tool:${tool.uid}`];
       syncPlayerVisuals();
+      clearSelection();
       return true;
     }
     if (slotKind === 'bow_back') {
@@ -381,6 +392,7 @@ export function createTacticalInventoryUI(ctx) {
       tool.slot = 'bow_back';
       delete state.gridLayout?.[`tool:${tool.uid}`];
       syncPlayerVisuals();
+      clearSelection();
       return true;
     }
     return false;
@@ -404,6 +416,7 @@ export function createTacticalInventoryUI(ctx) {
         state.inventory[name] = Math.max(0, avail - qty);
       }
       stash.stashItems[name] = (stash.stashItems[name] || 0) + qty;
+      clearSelection();
       if (updateInventoryBadge) updateInventoryBadge();
       syncPlayerVisuals();
       showToast(`В схрон: ${name}${qty > 1 ? ` ×${qty}` : ''}`);
@@ -422,7 +435,7 @@ export function createTacticalInventoryUI(ctx) {
       state.tools = state.tools.filter((t) => t.uid !== tool.uid);
       delete state.gridLayout?.[`tool:${tool.uid}`];
       stash.stashTools.push({ ...tool, slot: 'stash' });
-      selected = null;
+      clearSelection();
       if (updateInventoryBadge) updateInventoryBadge();
       syncPlayerVisuals();
       showToast(`Убрано в схрон: ${tool.name}`);
@@ -467,6 +480,7 @@ export function createTacticalInventoryUI(ctx) {
         if (updateInventoryBadge) updateInventoryBadge();
         syncPlayerVisuals();
       }
+      clearSelection();
       showToast(`Забрано из схрона: ${name}${qty > 1 ? ` ×${qty}` : ''}`);
       return true;
     }
@@ -491,7 +505,7 @@ export function createTacticalInventoryUI(ctx) {
         stash.stashTools.splice(idx, 1);
         const restored = { ...tool, slot: 'pack' };
         state.tools.push(restored);
-        selected = { source: 'tool', uid: restored.uid, tool: restored };
+        clearSelection();
         if (updateInventoryBadge) updateInventoryBadge();
         syncPlayerVisuals();
         showToast(`Забрано из схрона: ${restored.name}`);
@@ -501,13 +515,13 @@ export function createTacticalInventoryUI(ctx) {
         const ok = placeToolIntoBestSlot({ ...tool }, false);
         if (ok) {
           stash.stashTools.splice(idx, 1);
-          selected = null;
+          clearSelection();
           return true;
         }
       } else {
         stash.stashTools.splice(idx, 1);
         state.tools.push({ ...tool, slot: 'pack' });
-        selected = null;
+        clearSelection();
         if (updateInventoryBadge) updateInventoryBadge();
         syncPlayerVisuals();
         return true;
@@ -519,6 +533,25 @@ export function createTacticalInventoryUI(ctx) {
   function handleCellTap(containerId, tx, ty) {
     if (!selected) return;
     const layout = syncGridLayout(state);
+
+    // Если клетка занята ДРУГИМ предметом — просто переключаем выделение на него
+    const targetCont = layout.containers.find((c) => c.id === containerId);
+    const selId = getSelectionId(selected);
+    if (targetCont && targetCont.occ[ty] && targetCont.occ[ty][tx]) {
+      const occId = targetCont.occ[ty][tx];
+      if (occId !== selId) {
+        const occItem = layout.itemMap.get(occId);
+        if (occItem) {
+          pendingRotated = occItem.rotated;
+          selected =
+            occItem.kind === 'tool'
+              ? { source: 'tool', uid: occItem.uid, tool: occItem.tool }
+              : { source: 'res', name: occItem.name };
+          render();
+          return;
+        }
+      }
+    }
 
     if (selected.source === 'res') {
       const id = `res:${selected.name}`;
@@ -533,6 +566,7 @@ export function createTacticalInventoryUI(ctx) {
         placed ? placed.rotated : pendingRotated
       );
       if (!res.ok) showToast(res.reason);
+      else clearSelection();
       render();
       return;
     }
@@ -559,6 +593,7 @@ export function createTacticalInventoryUI(ctx) {
         tool.slot = 'pack';
         syncPlayerVisuals();
       }
+      clearSelection();
       render();
       return;
     }
@@ -589,6 +624,7 @@ export function createTacticalInventoryUI(ctx) {
           }
         }
         packStash.takeResourceFromPack(selected.pack, selected.name);
+        clearSelection();
         render();
       }
       return;
@@ -613,7 +649,7 @@ export function createTacticalInventoryUI(ctx) {
       pack.storedTools = (pack.storedTools || []).filter((t) => t.uid !== tool.uid);
       tool.slot = 'pack';
       state.tools.push(tool);
-      selected = { source: 'tool', uid: tool.uid, tool };
+      clearSelection();
       if (updateInventoryBadge) updateInventoryBadge();
       syncPlayerVisuals();
       showToast(`Достато из рюкзака: ${tool.name}`);
@@ -686,14 +722,25 @@ export function createTacticalInventoryUI(ctx) {
       if (tool.toolType === 'torch' && (tool.slot === 'handL' || tool.slot === 'handR')) {
         add(tool.lit ? 'Потушить' : 'Зажечь', () => toggleTorch(tool), 'primary');
       }
-      if (tool.slot !== 'handR') add('В пр. руку', () => equipToolToHand(tool, 'R'), 'primary');
-      if (tool.slot !== 'handL') add('В лев. руку', () => equipToolToHand(tool, 'L'));
+      if (tool.slot !== 'handR') {
+        add('В пр. руку', () => {
+          equipToolToHand(tool, 'R');
+          clearSelection();
+        }, 'primary');
+      }
+      if (tool.slot !== 'handL') {
+        add('В лев. руку', () => {
+          equipToolToHand(tool, 'L');
+          clearSelection();
+        });
+      }
       if (tool.slot !== 'pack') {
         add('В сетку', () => {
           if (tool.toolType === 'torch' && tool.lit && extinguishTorch) extinguishTorch(tool, true);
           tool.slot = 'pack';
           syncGridLayout(state);
           syncPlayerVisuals();
+          clearSelection();
         });
       }
       if (tool.toolType === 'bow' && tool.slot !== 'bow_back') {
@@ -734,7 +781,10 @@ export function createTacticalInventoryUI(ctx) {
       if (nearStash) {
         add('В схрон', () => depositSelectedToStash(nearStash, false));
       }
-      add('На землю', () => dropTool(tool), 'danger');
+      add('На землю', () => {
+        dropTool(tool);
+        clearSelection();
+      }, 'danger');
       return { title: tool.name, meta, actions: acts };
     }
 
@@ -782,11 +832,13 @@ export function createTacticalInventoryUI(ctx) {
           if (state.handItem.L === name && qty <= 1) state.handItem.L = null;
           state.handItem.R = name;
           syncPlayerVisuals();
+          clearSelection();
         });
       } else {
         add('Убрать из пр.', () => {
           state.handItem.R = null;
           syncPlayerVisuals();
+          clearSelection();
         });
       }
       if (!inL) {
@@ -795,18 +847,23 @@ export function createTacticalInventoryUI(ctx) {
           if (state.handItem.R === name && qty <= 1) state.handItem.R = null;
           state.handItem.L = name;
           syncPlayerVisuals();
+          clearSelection();
         });
       } else {
         add('Убрать из лев.', () => {
           state.handItem.L = null;
           syncPlayerVisuals();
+          clearSelection();
         });
       }
       if (nearStash) {
         add('В схрон (1)', () => depositSelectedToStash(nearStash, false));
         if (qty > 1) add('В схрон (Всё)', () => depositSelectedToStash(nearStash, true), 'primary');
       }
-      add('На землю', () => dropResource(name), 'danger');
+      add('На землю', () => {
+        dropResource(name);
+        clearSelection();
+      }, 'danger');
       return { title: name, meta, actions: acts };
     }
 
@@ -819,10 +876,16 @@ export function createTacticalInventoryUI(ctx) {
         add('Съесть', () => packStash.eatFromPack(pack, name), 'primary');
       }
       if (packStash && typeof packStash.takeResourceFromPack === 'function') {
-        add('Взять 1 шт', () => packStash.takeResourceFromPack(pack, name));
+        add('Взять 1 шт', () => {
+          packStash.takeResourceFromPack(pack, name);
+          clearSelection();
+        });
       }
       if (qty > 1 && packStash && typeof packStash.takeAllResourceFromPack === 'function') {
-        add('Взять всё', () => packStash.takeAllResourceFromPack(pack, name), 'primary');
+        add('Взять всё', () => {
+          packStash.takeAllResourceFromPack(pack, name);
+          clearSelection();
+        }, 'primary');
       }
       return { title: name, meta, actions: acts };
     }
@@ -835,7 +898,10 @@ export function createTacticalInventoryUI(ctx) {
         add('Выпить', () => drinkFromVessel(tool), 'primary');
       }
       if (packStash && typeof packStash.takeToolFromPack === 'function') {
-        add('Забрать себе', () => packStash.takeToolFromPack(pack, tool));
+        add('Забрать себе', () => {
+          packStash.takeToolFromPack(pack, tool);
+          clearSelection();
+        });
       }
       return { title: tool.name, meta, actions: acts };
     }
@@ -860,6 +926,7 @@ export function createTacticalInventoryUI(ctx) {
       const p = selected.pickup;
       add('Подобрать', () => {
         if (interactWithPickup) interactWithPickup(p);
+        clearSelection();
       }, 'primary');
       return { title: p.name, meta: `На земле рядом${p.qty > 1 ? ` · ×${p.qty}` : ''}`, actions: acts };
     }
@@ -1148,10 +1215,15 @@ export function createTacticalInventoryUI(ctx) {
       }
       for (const it of dpGrid.items) {
         const tile = buildItemTileEl(it, selId, false, () => {
-          selected =
-            it.kind === 'tool'
-              ? { source: 'pack_tool', packId: dp.id, pack: dp, uid: it.uid, tool: it.tool }
-              : { source: 'pack_res', packId: dp.id, pack: dp, name: it.name };
+          if (selId === it.id) {
+            clearSelection();
+          } else {
+            pendingRotated = false;
+            selected =
+              it.kind === 'tool'
+                ? { source: 'pack_tool', packId: dp.id, pack: dp, uid: it.uid, tool: it.tool }
+                : { source: 'pack_res', packId: dp.id, pack: dp, name: it.name };
+          }
           render();
         });
         gridEl.appendChild(tile);
@@ -1159,7 +1231,7 @@ export function createTacticalInventoryUI(ctx) {
       box.appendChild(gridEl);
       box.querySelector(`[data-pickup-pack="${dp.id}"]`).onclick = () => {
         if (packStash && packStash.pickupDroppedPack(dp)) {
-          selected = null;
+          clearSelection();
           render();
         }
       };
@@ -1216,7 +1288,7 @@ export function createTacticalInventoryUI(ctx) {
           cell.className = `dayz-cell ${canDepositSelected && !stGrid.occ[y][x] ? 'can-drop' : ''}`;
           cell.style.gridColumn = String(x + 1);
           cell.style.gridRow = String(y + 1);
-          if (canDepositSelected) {
+          if (canDepositSelected && !stGrid.occ[y][x]) {
             cell.onclick = () => {
               depositSelectedToStash(st, false);
               render();
@@ -1227,10 +1299,15 @@ export function createTacticalInventoryUI(ctx) {
       }
       for (const it of stGrid.items) {
         const tile = buildItemTileEl(it, selId, false, () => {
-          selected =
-            it.kind === 'tool'
-              ? { source: 'stash_tool', stashId: st.id, stash: st, uid: it.uid, tool: it.tool }
-              : { source: 'stash_res', stashId: st.id, stash: st, name: it.name };
+          if (selId === it.id) {
+            clearSelection();
+          } else {
+            pendingRotated = false;
+            selected =
+              it.kind === 'tool'
+                ? { source: 'stash_tool', stashId: st.id, stash: st, uid: it.uid, tool: it.tool }
+                : { source: 'stash_res', stashId: st.id, stash: st, name: it.name };
+          }
           render();
         });
         gridEl.appendChild(tile);
@@ -1255,7 +1332,11 @@ export function createTacticalInventoryUI(ctx) {
           ${p.qty > 1 ? `<span class="tac-cell-badge">×${p.qty}</span>` : ''}
         `;
         btn.onclick = () => {
-          selected = { source: 'pickup', pickup: p };
+          if (selId === pid) clearSelection();
+          else {
+            pendingRotated = false;
+            selected = { source: 'pickup', pickup: p };
+          }
           render();
         };
         list.appendChild(btn);
@@ -1270,7 +1351,11 @@ export function createTacticalInventoryUI(ctx) {
           <span class="tac-cell-name">${shortItemName(poi.name || 'Тайник')}</span>
         `;
         btn.onclick = () => {
-          selected = { source: 'poi', poi };
+          if (selId === pid) clearSelection();
+          else {
+            pendingRotated = false;
+            selected = { source: 'poi', poi };
+          }
           render();
         };
         list.appendChild(btn);
@@ -1336,11 +1421,15 @@ export function createTacticalInventoryUI(ctx) {
       for (const item of cont.items) {
         const dimmed = !passesFilter(item);
         const tile = buildItemTileEl(item, selId, dimmed, () => {
-          pendingRotated = item.rotated;
-          selected =
-            item.kind === 'tool'
-              ? { source: 'tool', uid: item.uid, tool: item.tool }
-              : { source: 'res', name: item.name };
+          if (selId === item.id) {
+            clearSelection();
+          } else {
+            pendingRotated = item.rotated;
+            selected =
+              item.kind === 'tool'
+                ? { source: 'tool', uid: item.uid, tool: item.tool }
+                : { source: 'res', name: item.name };
+          }
           render();
         });
         gridEl.appendChild(tile);
@@ -1380,31 +1469,45 @@ export function createTacticalInventoryUI(ctx) {
         const t = side === 'L' ? toolL : toolR;
         const resName = side === 'L' ? state.handItem.L : state.handItem.R;
 
-        // Если выбран инструмент и рука пуста (или другой слот) — сразу перекладываем в эту руку
-        if (selected && selected.source === 'tool' && (!t || selected.uid !== t.uid)) {
-          equipToolToHand(selected.tool, side);
+        // Если рука ЗАНЯТА предметом — переключаем выделение на этот предмет (или снимаем выделение при повторном тапе)
+        if (t) {
+          if (selId === `tool:${t.uid}`) clearSelection();
+          else {
+            pendingRotated = false;
+            selected = { source: 'tool', uid: t.uid, tool: t };
+          }
           render();
           return;
         }
-        if (selected && selected.source === 'res' && !t && resName !== selected.name) {
+        if (resName) {
+          if (selId === `res:${resName}`) clearSelection();
+          else {
+            pendingRotated = false;
+            selected = { source: 'res', name: resName };
+          }
+          render();
+          return;
+        }
+
+        // Если рука ПУСТА и выбран предмет — перемещаем его сюда и сбрасываем выделение
+        if (selected && selected.source === 'tool') {
+          equipToolToHand(selected.tool, side);
+          clearSelection();
+          render();
+          return;
+        }
+        if (selected && selected.source === 'res') {
           const qty = state.inventory[selected.name] || 0;
           const other = side === 'L' ? 'R' : 'L';
           if (state.handItem[other] === selected.name && qty <= 1) state.handItem[other] = null;
           state.handItem[side] = selected.name;
           syncPlayerVisuals();
+          clearSelection();
           render();
           return;
         }
 
-        if (t) {
-          selected = { source: 'tool', uid: t.uid, tool: t };
-          render();
-        } else if (resName) {
-          selected = { source: 'res', name: resName };
-          render();
-        } else {
-          showToast(side === 'L' ? 'Левая рука пуста' : 'Правая рука пуста');
-        }
+        showToast(side === 'L' ? 'Левая рука пуста' : 'Правая рука пуста');
       };
     });
 
@@ -1413,8 +1516,14 @@ export function createTacticalInventoryUI(ctx) {
         const slotKind = slotEl.dataset.eqSlot;
         const uid = slotEl.dataset.toolUid;
         if (uid) {
+          if (selId === `tool:${uid}`) {
+            clearSelection();
+            render();
+            return;
+          }
           const live = state.tools.find((x) => String(x.uid) === String(uid));
           if (live) {
+            pendingRotated = false;
             selected = { source: 'tool', uid: live.uid, tool: live };
             render();
           }
@@ -1435,6 +1544,12 @@ export function createTacticalInventoryUI(ctx) {
           showToast('Меховая накидка не скрафчена (раздел «Снаряжение»)');
           return;
         }
+        if (selId === 'gear:cloak') {
+          clearSelection();
+          render();
+          return;
+        }
+        pendingRotated = false;
         selected = { source: 'cloak' };
         render();
         const cloakCont = panelEl.querySelector('[data-container-id="cloak"]');
@@ -1456,6 +1571,7 @@ export function createTacticalInventoryUI(ctx) {
     if (dropPackBtn && packStash) {
       dropPackBtn.onclick = () => {
         packStash.dropBackpack();
+        clearSelection();
         render();
       };
     }

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { WATER_LEVEL, getHeightAt, getPondFactor } from './world.js';
 import { mergeGeometries } from './utils/BufferGeometryUtils.js';
 import { getOrganicMeatMaterial, createOrganicSteakGeometry } from './models.js';
+import { mergeGroupByMaterial } from './meshMerge.js';
 
 function createDisturbedSoilTexture(size = 128) {
   if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
@@ -415,6 +416,7 @@ function buildPreyMesh(animalType) {
     }
   }
 
+  mergeGroupByMaterial(g, { forceCastShadow: false });
   return g;
 }
 
@@ -442,7 +444,7 @@ export function createTrapSystem(ctx) {
     const g = new THREE.Group();
 
     const frame = new THREE.Mesh(GEO.pitFrame, MATS.twig);
-    frame.castShadow = true;
+    frame.castShadow = false;
     frame.receiveShadow = true;
     g.add(frame);
 
@@ -472,7 +474,7 @@ export function createTrapSystem(ctx) {
     const baitMesh = new THREE.Mesh(GEO.bait, MATS.baitMeat);
     baitMesh.position.y = 0.092;
     baitMesh.rotation.y = 0.35;
-    baitMesh.castShadow = true;
+    baitMesh.castShadow = false;
     baitMesh.receiveShadow = true;
     baitMesh.visible = false;
     g.add(baitMesh);
@@ -485,6 +487,7 @@ export function createTrapSystem(ctx) {
       br.rotation.set(0.55, a, 0.65);
       caughtGroup.add(br);
     }
+    mergeGroupByMaterial(caughtGroup, { forceCastShadow: false });
     const preySlot = new THREE.Group();
     preySlot.userData.currentType = null;
     caughtGroup.add(preySlot);
@@ -548,28 +551,31 @@ export function createTrapSystem(ctx) {
     return g;
   }
 
-  // === 3. УСИЛЕННЫЙ КАПКАН / ЗАПАДНЯ (v1.8) ===
+  // === 3. УСИЛЕННЫЙ КАПКАН / ЗАПАДНЯ (v1.8, объединённые меши: 17 -> 5 dc) ===
   function buildJawTrapMesh() {
     const g = new THREE.Group();
 
-    // Тяжёлая деревянная рама
+    // Тяжёлая деревянная рама + пружинная планка (объединяем статическую базу по материалам)
+    const baseGroup = new THREE.Group();
     const ring = new THREE.Mesh(GEO.jawRing, MATS.ironWood);
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.06;
     ring.receiveShadow = true;
-    g.add(ring);
+    baseGroup.add(ring);
 
-    // Пружинная планка в центре
-    addPart(g, GEO.box, MATS.twig, [0, 0.06, 0], [0.82, 0.05, 0.14]);
-    addPart(g, GEO.cyl, MATS.ironWood, [0, 0.08, 0], [0.24, 0.04, 0.24], null, false);
+    addPart(baseGroup, GEO.box, MATS.twig, [0, 0.06, 0], [0.82, 0.05, 0.14]);
+    addPart(baseGroup, GEO.cyl, MATS.ironWood, [0, 0.08, 0], [0.24, 0.04, 0.24], null, false);
+    mergeGroupByMaterial(baseGroup, { forceCastShadow: false, forceReceiveShadow: true });
+    g.add(baseGroup);
 
-    // 2 челюсти с костяными зубьями (раскрыты когда armed, сомкнуты когда caught/sprung)
+    // 2 челюсти с костяными зубьями (объединяем по материалам внутри каждой челюсти)
     const jawL = new THREE.Group();
     jawL.position.set(-0.34, 0.09, 0);
     addPart(jawL, GEO.box, MATS.ironWood, [0, 0, 0], [0.1, 0.09, 0.76]);
     for (let i = -2; i <= 2; i++) {
       addPart(jawL, GEO.cone, MATS.boneJaw, [0.06, 0.06, i * 0.15], [0.06, 0.16, 0.06], [0, 0, -0.55]);
     }
+    mergeGroupByMaterial(jawL, { forceCastShadow: false });
     g.add(jawL);
 
     const jawR = new THREE.Group();
@@ -578,6 +584,7 @@ export function createTrapSystem(ctx) {
     for (let i = -2; i <= 2; i++) {
       addPart(jawR, GEO.cone, MATS.boneJaw, [-0.06, 0.06, i * 0.15], [0.06, 0.16, 0.06], [0, 0, 0.55]);
     }
+    mergeGroupByMaterial(jawR, { forceCastShadow: false });
     g.add(jawR);
 
     const baitMesh = new THREE.Mesh(GEO.bait, MATS.baitMeat);

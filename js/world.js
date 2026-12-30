@@ -767,7 +767,8 @@ export function createWorld(scene) {
       intensity: 4.4,
       withSmoke: true,
       withEmbers: true,
-      withSparks: true,
+      // Глобальные искры костров уже рендерятся единым THREE.Points в visuals.js — не плодим лишний draw call на каждый костёр
+      withSparks: false,
       withLight: true,
       lightDistance: 16,
       lightDecay: 1.6,
@@ -809,12 +810,25 @@ export function createWorld(scene) {
     return data;
   }
 
-  function updateCampfires(dt, now) {
+  const isMobileWorldEnv =
+    typeof navigator !== 'undefined' &&
+    (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') ||
+      (/Macintosh/i.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1));
+
+  function updateCampfires(dt, now, px = null, pz = null) {
+    const maxFireLights = isMobileWorldEnv ? 1 : 2;
+    let litCandidates = campfires;
+    if (px !== null && pz !== null && campfires.length > 1) {
+      litCandidates = [...campfires].sort(
+        (a, b) => (a.x - px) * (a.x - px) + (a.z - pz) * (a.z - pz) - ((b.x - px) * (b.x - px) + (b.z - pz) * (b.z - pz))
+      );
+    }
     let activeLights = 0;
-    for (const f of campfires) {
+    for (const f of litCandidates) {
       if (f.fuel > 0) f.fuel = Math.max(0, f.fuel - dt * 0.45);
       const alive = f.fuel > 0;
-      const allowLight = alive && activeLights < 2;
+      const nearEnough = px === null || pz === null || (f.x - px) * (f.x - px) + (f.z - pz) * (f.z - pz) <= 28 * 28;
+      const allowLight = alive && nearEnough && activeLights < maxFireLights;
       if (allowLight) activeLights++;
       if (f.flameFx) {
         f.flameFx.update(dt, now, {
@@ -961,6 +975,8 @@ export function createWorld(scene) {
     // 2. Отсечение динамических нечанковых объектов (костры, шалаши, лут, фауна, ловушки)
     const vSq = viewDist * viewDist;
     const dSq = detailDist * detailDist;
+    const pickupDist = Math.min(24, detailDist * 0.62);
+    const pickupSq = pickupDist * pickupDist;
     const largeFaunaDist = Math.min(68, viewDist * 0.72);
     const largeFaunaSq = largeFaunaDist * largeFaunaDist;
     const smallFaunaDist = Math.min(38, detailDist * 0.85);
@@ -977,6 +993,8 @@ export function createWorld(scene) {
         const sp = it.species || it.animalType || '';
         const isSmall = sp === 'hare' || sp === 'snake' || sp === 'rabbit';
         nextVis = distSq <= (isSmall ? smallFaunaSq : largeFaunaSq);
+      } else if (it.kind === 'pickup') {
+        nextVis = distSq <= pickupSq;
       } else {
         const isLarge =
           it.kind === 'shelter' ||
