@@ -5,7 +5,7 @@ import {
   installOtaUpdate,
 } from './updater.js';
 
-export const APP_VERSION = '1.9.0 Beta';
+export const APP_VERSION = '1.9.0';
 
 const SURVIVAL_TIPS = [
   {

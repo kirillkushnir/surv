@@ -6,7 +6,7 @@ export const DRACO_DECODER_PATH = './js/lib/draco/';
 
 // Манифест дополнительных 3D-моделей из assets/models/ (при необходимости)
 // Основные модели загружаются напрямую из ./assets/:
-// - Персонаж: ./assets/tressa-pin-small.glb (js/playerModel.js, локальный DRACOLoader)
+// - Персонаж: ./assets/survivor.glb (js/playerModel.js)
 // - Фауна (Wolf, Deer, Rabbit, Snake, Boar, Bear): js/animalModels.js
 // - Окружение (Tree1-4, Bush1-2, Rock1-4, Snag, Trunk, Campfire): js/envModels.js
 export const MODEL_MANIFEST = {};
