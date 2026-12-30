@@ -5,105 +5,45 @@ import {
   installOtaUpdate,
 } from './updater.js';
 
-const APP_VERSION = '1.8.7';
+export const APP_VERSION = '1.9.0 Beta';
 
-function injectUpdaterStyles() {
-  if (document.getElementById('wild-ota-styles')) return;
-  const style = document.createElement('style');
-  style.id = 'wild-ota-styles';
-  style.textContent = `
-    .menu-card {
-      max-height: 90vh;
-      overflow-y: auto;
-      -webkit-overflow-scrolling: touch;
-    }
-    .save-transfer-row {
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .ota-banner-btn {
-      width: 100%;
-      margin-top: 4px;
-      padding: 10px 14px;
-      border-radius: 12px;
-      border: 1px solid rgba(156, 224, 114, 0.55);
-      background: linear-gradient(135deg, rgba(84, 134, 62, 0.42), rgba(46, 78, 42, 0.55));
-      color: #e9f8de;
-      font: 600 13px/1.2 system-ui, -apple-system, sans-serif;
-      cursor: pointer;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      transition: transform 0.14s, background 0.2s;
-    }
-    .ota-banner-btn:active { transform: scale(0.98); }
-    .ota-banner-pill {
-      padding: 3px 8px;
-      border-radius: 999px;
-      background: #84b067;
-      color: #131c14;
-      font-size: 11px;
-      font-weight: 700;
-      white-space: nowrap;
-    }
-    .ota-progress-wrap {
-      margin: 16px 0 10px;
-      background: rgba(255, 255, 255, 0.1);
-      border-radius: 999px;
-      height: 14px;
-      overflow: hidden;
-      border: 1px solid rgba(255, 255, 255, 0.12);
-    }
-    .ota-progress-fill {
-      height: 100%;
-      width: 0%;
-      background: linear-gradient(90deg, #6fa354, #a5e07d);
-      border-radius: 999px;
-      transition: width 0.18s ease-out;
-    }
-    .ota-pct-row {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 13px;
-      color: #d7e2d5;
-      margin-bottom: 12px;
-    }
-    .ota-note {
-      font-size: 12px;
-      color: rgba(235, 242, 234, 0.65);
-      line-height: 1.4;
-      margin-bottom: 14px;
-    }
-    .ota-err {
-      font-size: 12px;
-      color: #f39a87;
-      margin: 8px 0 12px;
-      line-height: 1.4;
-    }
-  `;
-  document.head.appendChild(style);
-}
+const SURVIVAL_TIPS = [
+  {
+    title: 'ПОГОДА И ТЕПЛО',
+    text: 'Дождь и сырость резко опускают температуру тела — укрывайся под навесом у горящего костра.',
+  },
+  {
+    title: 'СБРОС РЮКЗАКА',
+    text: 'При сильном голоде сбрось тяжёлый рюкзак на землю — еду и воду из него можно достать в левой колонке инвентаря.',
+  },
+  {
+    title: 'ОХОТА И ВЫСЛЕЖИВАНИЕ',
+    text: 'Ищи следы животных на земле, затачивай копьё и стреляй из лука с прицелом от 1-го лица.',
+  },
+  {
+    title: 'ЛАГЕРЬ И РЕЗЕРВ',
+    text: 'Водосбор копит дождевую воду сам, а факельная стойка и колья отпугивают ночных хищников.',
+  },
+];
 
 export function createMenuSystem({
   overlayEl,
   audio,
   gfx = null,
-  hasSave = () => false,
-  getSaveSummary = () => null,
-  onExportSave = null,
-  onImportSave = null,
+  hasSave,
+  getSaveSummary,
   onContinue,
   onNewGame,
-  onSaveNow,
   onResume,
+  onSaveNow,
+  onExportSave,
+  onImportSave,
   onRestart,
 }) {
-  injectUpdaterStyles();
-
   let mode = 'menu'; // 'menu' | 'playing' | 'paused'
-  let subView = null; // null | 'settings' | 'help' | 'updating'
+  let subView = null; // null | 'settings' | 'updating'
+  let settingsTab = 'video'; // 'game' | 'video' | 'sound' | 'controls'
+  let tipIndex = 0;
   let cachedUpdate = null;
   let updateCheckStarted = false;
 
@@ -113,6 +53,7 @@ export function createMenuSystem({
 
   function syncBodyClass() {
     document.body.classList.toggle('in-main-menu', mode === 'menu');
+    document.body.classList.toggle('in-pause-menu', mode === 'paused');
   }
 
   async function runSilentUpdateCheck() {
@@ -167,11 +108,11 @@ export function createMenuSystem({
     const sizeTxt = info.bundleSizeMb ? ` (${info.bundleSizeMb} МБ)` : '';
 
     overlayEl.innerHTML = `
-      <div class="menu-card">
-        <div class="radial-top">
+      <div class="ac-modal-card">
+        <div class="ac-modal-head">
           <div>
-            <div class="panel-title">Обновление ${info.latestTag}</div>
-            <div class="panel-sub">Текущая версия: v${APP_VERSION}${sizeTxt}</div>
+            <div class="ac-modal-title">ОБНОВЛЕНИЕ ${info.latestTag}</div>
+            <div class="ac-modal-sub">Текущая версия: ${APP_VERSION}${sizeTxt}</div>
           </div>
         </div>
 
@@ -180,13 +121,13 @@ export function createMenuSystem({
         </div>
 
         <div class="ota-pct-row">
-          <span id="ota-status">Подготовка к загрузке…</span>
+          <span id="ota-status">Подключение к серверу…</span>
           <b id="ota-pct">0%</b>
         </div>
 
-        <div class="ota-note">Не сворачивай игру до завершения — после 100% она сама перезапустится в новой версии. Сохранения останутся на месте.</div>
+        <div class="ota-note">Не сворачивай игру до завершения — после 100% она сама перезапустится. Сохранения останутся на месте.</div>
         <div id="ota-err" class="ota-err" style="display:none;"></div>
-        <div id="ota-actions" class="menu-actions" style="display:none;"></div>
+        <div id="ota-actions" class="ac-stack-actions" style="display:none;"></div>
       </div>
     `;
 
@@ -214,14 +155,14 @@ export function createMenuSystem({
       if (statusEl) statusEl.textContent = 'Ошибка обновления';
       if (errEl) {
         errEl.style.display = 'block';
-        errEl.textContent = `Не удалось скачать файлы (${err?.message || 'проверь интернет'}). Можно повторить попытку или скачать APK вручную.`;
+        errEl.textContent = `Не удалось скачать файлы (${err?.message || 'проверь интернет'}). Можно повторить или скачать APK вручную.`;
       }
       if (actionsEl) {
         actionsEl.style.display = 'flex';
         actionsEl.innerHTML = `
-          <button id="ota-retry" class="menu-btn primary">Повторить</button>
-          ${info.apkUrl ? `<button id="ota-apk" class="menu-btn">Скачать APK вручную</button>` : ''}
-          <button id="ota-back" class="menu-btn">Назад</button>
+          <button id="ota-retry" class="ac-btn primary">ПОВТОРИТЬ</button>
+          ${info.apkUrl ? `<button id="ota-apk" class="ac-btn">СКАЧАТЬ APK ВРУЧНУЮ</button>` : ''}
+          <button id="ota-back" class="ac-btn">НАЗАД</button>
         `;
         actionsEl.querySelector('#ota-retry').onclick = () => renderUpdateProgress(info, backTarget);
         const apkBtn = actionsEl.querySelector('#ota-apk');
@@ -255,101 +196,152 @@ export function createMenuSystem({
     if (info.apkUrl) window.open(info.apkUrl, '_blank');
   }
 
-  function renderSettings(backTarget) {
+  function renderSettings(backTarget, initialTab = null) {
+    if (initialTab) settingsTab = initialTab;
     const s = audio.settings;
     const curGfx = gfx ? gfx.getPreset() : null;
-    const gfxHtml = gfx
-      ? `
-          <div class="setting-block">
-            <div class="setting-name">Качество графики</div>
-            <div id="gfx-desc" class="setting-sub">${curGfx.desc}</div>
-            <div class="gfx-preset-row">
-              ${Object.values(gfx.presets)
-                .map(
-                  (p) =>
-                    `<button type="button" class="gfx-btn ${p.id === curGfx.id ? 'active' : ''}" data-preset="${p.id}">${p.label}</button>`
-                )
-                .join('')}
-            </div>
-          </div>
-
-          <label class="setting-row">
-            <div>
-              <div class="setting-name">Счётчик FPS</div>
-              <div class="setting-sub">Показывать частоту кадров в углу</div>
-            </div>
-            <input id="set-fps" type="checkbox" class="toggle-input" ${gfx.settings.showFps ? 'checked' : ''} />
-          </label>
-        `
-      : '';
-
     const hasCachedUpd = !!(cachedUpdate && cachedUpdate.hasUpdate);
-    const updBtnLabel = hasCachedUpd ? `Обновить ${cachedUpdate.latestTag}` : 'Обновление';
+    const updBtnLabel = hasCachedUpd ? `ОБНОВИТЬ (${cachedUpdate.latestTag})` : 'ПРОВЕРИТЬ ОБНОВЛЕНИЕ';
     const updSizeTxt = isOtaSupported() && cachedUpdate?.bundleSizeMb ? ` (${cachedUpdate.bundleSizeMb} МБ)` : '';
     const updSubText = hasCachedUpd
       ? `Доступна новая ${cachedUpdate.latestTag}${updSizeTxt}`
       : isOtaSupported()
-        ? 'Обновления скачиваются прямо внутри игры'
-        : 'Сохраняй прогресс файлом .wild или сжатым кодом';
+        ? 'OTA-обновления скачиваются прямо внутри приложения с проверкой SHA-256'
+        : 'Резервные копии сохранений в формате .wild или сжатым кодом';
+
+    let tabBodyHtml = '';
+    if (settingsTab === 'video') {
+      tabBodyHtml = gfx
+        ? `
+          <div class="ac-opt-grid">
+            <div class="ac-opt-col">
+              <div class="ac-opt-group">
+                <div class="ac-opt-group-head">КАЧЕСТВО ГРАФИКИ</div>
+                <div class="ac-preset-strip">
+                  ${Object.values(gfx.presets)
+                    .map(
+                      (p) =>
+                        `<button type="button" class="ac-chip-btn ${p.id === curGfx.id ? 'active' : ''}" data-preset="${p.id}">${p.label}</button>`
+                    )
+                    .join('')}
+                </div>
+              </div>
+              <div class="ac-opt-group">
+                <div class="ac-opt-group-head">ОТОБРАЖЕНИЕ</div>
+                <label class="ac-opt-row">
+                  <span>Счётчик FPS под миникартой</span>
+                  <input id="set-fps" type="checkbox" class="ac-toggle" ${gfx.settings.showFps ? 'checked' : ''} />
+                </label>
+              </div>
+            </div>
+            <div class="ac-opt-info">
+              <div class="ac-opt-info-title">Профиль графики</div>
+              <div id="gfx-desc" class="ac-opt-info-text">${curGfx.desc}</div>
+            </div>
+          </div>
+        `
+        : `<div class="ac-opt-info-text">Настройки видео недоступны.</div>`;
+    } else if (settingsTab === 'sound') {
+      tabBodyHtml = `
+        <div class="ac-opt-grid">
+          <div class="ac-opt-col">
+            <div class="ac-opt-group">
+              <div class="ac-opt-group-head">АУДИО</div>
+              <label class="ac-opt-row">
+                <span>Музыка (лесной фон)</span>
+                <input id="set-music" type="checkbox" class="ac-toggle" ${s.music ? 'checked' : ''} />
+              </label>
+              <div class="ac-opt-slider">
+                <span>Громкость музыки</span>
+                <input id="set-music-vol" type="range" min="0" max="100" value="${Math.round(s.musicVol * 100)}" />
+              </div>
+              <label class="ac-opt-row">
+                <span>Звуки природы, шагов и боя</span>
+                <input id="set-sfx" type="checkbox" class="ac-toggle" ${s.sfx ? 'checked' : ''} />
+              </label>
+              <div class="ac-opt-slider">
+                <span>Громкость звуков</span>
+                <input id="set-sfx-vol" type="range" min="0" max="100" value="${Math.round(s.sfxVol * 100)}" />
+              </div>
+              <label class="ac-opt-row">
+                <span>Вибрация при ударах и уроне</span>
+                <input id="set-vib" type="checkbox" class="ac-toggle" ${s.vibration ? 'checked' : ''} />
+              </label>
+            </div>
+          </div>
+          <div class="ac-opt-info">
+            <div class="ac-opt-info-title">Атмосфера леса</div>
+            <div class="ac-opt-info-text">Направленные звуки ветра, дождя, треска костра и шагов хищников помогают ориентироваться в тумане и ночью.</div>
+          </div>
+        </div>
+      `;
+    } else if (settingsTab === 'game') {
+      tabBodyHtml = `
+        <div class="ac-opt-grid">
+          <div class="ac-opt-col">
+            <div class="ac-opt-group">
+              <div class="ac-opt-group-head">СОХРАНЕНИЯ И ОБНОВЛЕНИЯ (${APP_VERSION})</div>
+              <div id="upd-status" class="ac-opt-sub">${updSubText}</div>
+              <div class="ac-transfer-grid">
+                <button type="button" id="btn-export-file" class="ac-chip-btn">Экспорт (.wild)</button>
+                <button type="button" id="btn-import-file" class="ac-chip-btn">Импорт (.wild)</button>
+                <button type="button" id="btn-export-save" class="ac-chip-btn">Копировать код</button>
+                <button type="button" id="btn-import-save" class="ac-chip-btn">Вставить код</button>
+                <button type="button" id="btn-check-upd" class="ac-chip-btn active">${updBtnLabel}</button>
+              </div>
+              <input id="input-import-file" type="file" accept=".wild,.txt,.json" style="display:none;" />
+            </div>
+          </div>
+          <div class="ac-opt-info">
+            <div class="ac-opt-info-title">Совместимость сохранений</div>
+            <div class="ac-opt-info-text">Автосохранение работает каждые 25 сек. Старые сохранения версий 1.8.x полностью совместимы с ${APP_VERSION}.</div>
+          </div>
+        </div>
+      `;
+    } else {
+      tabBodyHtml = `
+        <div class="ac-opt-grid">
+          <div class="ac-opt-col">
+            <div class="ac-opt-group">
+              <div class="ac-opt-group-head">МОБИЛЬНОЕ УПРАВЛЕНИЕ И ПК</div>
+              <div class="ac-guide-list">
+                <div class="ac-guide-item"><b>Движение и бег:</b> левый джойстик + кнопка БЕГ рядом (ПК: WASD + Shift, присед — C).</div>
+                <div class="ac-guide-item"><b>Камера:</b> свайп по любой пустой области экрана (ПК: Q / E, смена вида — V).</div>
+                <div class="ac-guide-item"><b>Действия:</b> правая дуга — контекстная кнопка (дерево, камень, вода, лут, костёр, рюкзак), Рюкзак и Крафт.</div>
+                <div class="ac-guide-item"><b>Оружие и лук:</b> кнопка атаки появляется при оружии в руках; удержание выстрела включает прицел от 1-го лица с траекторией.</div>
+                <div class="ac-guide-item"><b>Инвентарь:</b> слева — окрестности и сброшенный рюкзак (еда/вода доступны даже при истощении), в центре — руки и статусы, справа — сетка груза.</div>
+              </div>
+            </div>
+          </div>
+          <div class="ac-opt-info">
+            <div class="ac-opt-info-title">Советы выживания</div>
+            <div class="ac-opt-info-text">Сначала собери ветки, кору и кремень, скрафти верёвку, нож, топор и рюкзак. Следи за температурой, кровотечением и свежестью еды.</div>
+          </div>
+        </div>
+      `;
+    }
 
     overlayEl.innerHTML = `
-      <div class="menu-card">
-        <div class="radial-top">
-          <div class="panel-title">Настройки</div>
-          <button id="m-back" class="icon-btn">✕</button>
+      <div class="ac-settings-screen">
+        <div class="ac-settings-top">
+          <div class="ac-tabs" role="tablist">
+            <button type="button" class="ac-tab ${settingsTab === 'game' ? 'active' : ''}" data-tab="game">ИГРА</button>
+            <button type="button" class="ac-tab ${settingsTab === 'video' ? 'active' : ''}" data-tab="video">ВИДЕО</button>
+            <button type="button" class="ac-tab ${settingsTab === 'sound' ? 'active' : ''}" data-tab="sound">ЗВУК</button>
+            <button type="button" class="ac-tab ${settingsTab === 'controls' ? 'active' : ''}" data-tab="controls">УПРАВЛЕНИЕ</button>
+          </div>
+          <div class="ac-screen-heading">НАСТРОЙКИ</div>
         </div>
 
-        <div class="settings-list">
-          ${gfxHtml}
-          <label class="setting-row">
-            <div>
-              <div class="setting-name">Музыка</div>
-              <div class="setting-sub">Спокойный лесной фон</div>
-            </div>
-            <input id="set-music" type="checkbox" class="toggle-input" ${s.music ? 'checked' : ''} />
-          </label>
+        <div class="ac-settings-body">${tabBodyHtml}</div>
 
-          <div class="setting-slider-row">
-            <span>Громкость музыки</span>
-            <input id="set-music-vol" type="range" min="0" max="100" value="${Math.round(s.musicVol * 100)}" />
-          </div>
-
-          <label class="setting-row">
-            <div>
-              <div class="setting-name">Звуки и природа</div>
-              <div class="setting-sub">Шаги, дождь, костёр, крафт, звери</div>
-            </div>
-            <input id="set-sfx" type="checkbox" class="toggle-input" ${s.sfx ? 'checked' : ''} />
-          </label>
-
-          <div class="setting-slider-row">
-            <span>Громкость звуков</span>
-            <input id="set-sfx-vol" type="range" min="0" max="100" value="${Math.round(s.sfxVol * 100)}" />
-          </div>
-
-          <label class="setting-row">
-            <div>
-              <div class="setting-name">Вибрация</div>
-              <div class="setting-sub">Отклик при рубке, крафте и уроне</div>
-            </div>
-            <input id="set-vib" type="checkbox" class="toggle-input" ${s.vibration ? 'checked' : ''} />
-          </label>
-
-          <div class="setting-block">
-            <div class="setting-name">Сохранения и обновления (v${APP_VERSION})</div>
-            <div id="upd-status" class="setting-sub">${updSubText}</div>
-            <div class="save-transfer-row">
-              <button type="button" id="btn-export-file" class="gfx-btn">Файл (.wild)</button>
-              <button type="button" id="btn-import-file" class="gfx-btn">Загрузить файл</button>
-              <button type="button" id="btn-export-save" class="gfx-btn">Копировать код</button>
-              <button type="button" id="btn-import-save" class="gfx-btn">Вставить код</button>
-              <button type="button" id="btn-check-upd" class="gfx-btn active">${updBtnLabel}</button>
-            </div>
-            <input id="input-import-file" type="file" accept=".wild,.txt,.json" style="display:none;" />
+        <div class="ac-settings-foot">
+          <div class="ac-ver-foot">WILD // Выживание · ${APP_VERSION}</div>
+          <div class="ac-foot-right">
+            <div class="ac-crimson-line"></div>
+            <button id="m-done" class="ac-btn primary">НАЗАД</button>
           </div>
         </div>
-
-        <button id="m-done" class="menu-btn primary">Готово</button>
       </div>
     `;
 
@@ -358,34 +350,19 @@ export function createMenuSystem({
       if (backTarget === 'menu') renderMainMenu();
       else renderPauseMenu();
     };
-    overlayEl.querySelector('#m-back').onclick = goBack;
     overlayEl.querySelector('#m-done').onclick = goBack;
 
-    overlayEl.querySelector('#set-music').onchange = (e) => {
-      audio.unlock();
-      audio.updateSetting('music', e.target.checked);
-    };
-    overlayEl.querySelector('#set-music-vol').oninput = (e) => {
-      audio.unlock();
-      audio.updateSetting('musicVol', Number(e.target.value) / 100);
-    };
-    overlayEl.querySelector('#set-sfx').onchange = (e) => {
-      audio.unlock();
-      audio.updateSetting('sfx', e.target.checked);
-      if (e.target.checked) audio.playSfx('click');
-    };
-    overlayEl.querySelector('#set-sfx-vol').oninput = (e) => {
-      audio.unlock();
-      audio.updateSetting('sfxVol', Number(e.target.value) / 100);
-    };
-    overlayEl.querySelector('#set-vib').onchange = (e) => {
-      audio.updateSetting('vibration', e.target.checked);
-      if (e.target.checked) audio.vibrate(30);
-    };
+    overlayEl.querySelectorAll('.ac-tab').forEach((btn) => {
+      btn.onclick = () => {
+        settingsTab = btn.dataset.tab;
+        renderSettings(backTarget);
+      };
+    });
 
-    if (gfx) {
+    // Видео
+    if (gfx && settingsTab === 'video') {
       const descEl = overlayEl.querySelector('#gfx-desc');
-      const btns = overlayEl.querySelectorAll('.gfx-preset-row .gfx-btn');
+      const btns = overlayEl.querySelectorAll('.ac-preset-strip .ac-chip-btn');
       btns.forEach((btn) => {
         btn.onclick = () => {
           const id = btn.dataset.preset;
@@ -395,136 +372,127 @@ export function createMenuSystem({
         };
       });
       const fpsCb = overlayEl.querySelector('#set-fps');
-      if (fpsCb) {
-        fpsCb.onchange = (e) => gfx.setShowFps(e.target.checked);
+      if (fpsCb) fpsCb.onchange = (e) => gfx.setShowFps(e.target.checked);
+    }
+
+    // Звук
+    if (settingsTab === 'sound') {
+      overlayEl.querySelector('#set-music').onchange = (e) => {
+        audio.unlock();
+        audio.updateSetting('music', e.target.checked);
+      };
+      overlayEl.querySelector('#set-music-vol').oninput = (e) => {
+        audio.unlock();
+        audio.updateSetting('musicVol', Number(e.target.value) / 100);
+      };
+      overlayEl.querySelector('#set-sfx').onchange = (e) => {
+        audio.unlock();
+        audio.updateSetting('sfx', e.target.checked);
+        if (e.target.checked) audio.playSfx('click');
+      };
+      overlayEl.querySelector('#set-sfx-vol').oninput = (e) => {
+        audio.unlock();
+        audio.updateSetting('sfxVol', Number(e.target.value) / 100);
+      };
+      overlayEl.querySelector('#set-vib').onchange = (e) => {
+        audio.updateSetting('vibration', e.target.checked);
+        if (e.target.checked) audio.vibrate(30);
+      };
+    }
+
+    // Игра: сохранения и OTA
+    if (settingsTab === 'game') {
+      const updStatus = overlayEl.querySelector('#upd-status');
+      const expFileBtn = overlayEl.querySelector('#btn-export-file');
+      if (expFileBtn && onExportSave) {
+        expFileBtn.onclick = async () => {
+          const code = await onExportSave();
+          if (!code) return alert('Сначала начни игру, чтобы создать сохранение.');
+          const res = await exportSaveAsFile(code);
+          if (res === 'downloaded' && updStatus) {
+            updStatus.textContent = 'Файл .wild скачан — его можно отправить в «Избранное» Telegram';
+          } else if (res === 'shared' && updStatus) {
+            updStatus.textContent = 'Файл сохранения .wild отправлен';
+          }
+        };
+      }
+
+      const impFileBtn = overlayEl.querySelector('#btn-import-file');
+      const impFileInput = overlayEl.querySelector('#input-import-file');
+      if (impFileBtn && impFileInput && onImportSave) {
+        impFileBtn.onclick = () => {
+          impFileInput.value = '';
+          impFileInput.click();
+        };
+        impFileInput.onchange = async () => {
+          const file = impFileInput.files && impFileInput.files[0];
+          if (!file) return;
+          const text = await file.text();
+          if (await onImportSave(text)) enterGame();
+        };
+      }
+
+      const expBtn = overlayEl.querySelector('#btn-export-save');
+      if (expBtn && onExportSave) {
+        expBtn.onclick = async () => {
+          const code = await onExportSave();
+          if (!code) return alert('Сначала начни игру, чтобы создать сохранение.');
+          const len = code.length;
+          try {
+            await navigator.clipboard.writeText(code);
+            alert(
+              len <= 4096
+                ? `Сжатый код скопирован (${len} симв.) — свободно влезет в Telegram!`
+                : `Код скопирован (${len} симв.). Для большого сохранения удобнее кнопка «Экспорт (.wild)».`
+            );
+          } catch {
+            prompt('Скопируй код сохранения вручную:', code);
+          }
+        };
+      }
+
+      const impBtn = overlayEl.querySelector('#btn-import-save');
+      if (impBtn && onImportSave) {
+        impBtn.onclick = async () => {
+          const code = prompt('Вставь ранее сохранённый код прогресса:');
+          if (code && (await onImportSave(code))) enterGame();
+        };
+      }
+
+      const updBtn = overlayEl.querySelector('#btn-check-upd');
+      if (updBtn && updStatus) {
+        updBtn.onclick = async () => {
+          if (cachedUpdate && cachedUpdate.hasUpdate) {
+            startUpdateFlow(cachedUpdate, backTarget);
+            return;
+          }
+          updBtn.disabled = true;
+          updStatus.textContent = 'Проверяю обновления…';
+          try {
+            const info = await checkForUpdate(APP_VERSION);
+            cachedUpdate = info;
+            if (info.hasUpdate) {
+              if (isOtaSupported() && info.bundleUrl) {
+                updStatus.textContent = `Найдена ${info.latestTag}${info.bundleSizeMb ? ` (${info.bundleSizeMb} МБ)` : ''} — нажми для установки`;
+                updBtn.textContent = `УСТАНОВИТЬ ${info.latestTag}`;
+              } else if (!window.Capacitor) {
+                updStatus.textContent = `Вышла новая ${info.latestTag} — нажми, чтобы обновить страницу`;
+                updBtn.textContent = 'ОБНОВИТЬ';
+              } else {
+                updStatus.innerHTML = `Доступна новая <b>${info.latestTag}</b>! <a href="${info.apkUrl}" target="_blank" style="color:#e6a39e;text-decoration:underline;">Скачать APK</a>`;
+                updBtn.textContent = 'СКАЧАТЬ APK';
+              }
+            } else {
+              updStatus.textContent = `Установлена актуальная версия ${APP_VERSION}`;
+            }
+          } catch {
+            updStatus.textContent = 'Нет сети или релизы на GitHub ещё не опубликованы';
+          } finally {
+            updBtn.disabled = false;
+          }
+        };
       }
     }
-
-    const updStatus = overlayEl.querySelector('#upd-status');
-
-    const expFileBtn = overlayEl.querySelector('#btn-export-file');
-    if (expFileBtn && onExportSave) {
-      expFileBtn.onclick = async () => {
-        const code = await onExportSave();
-        if (!code) return alert('Сначала начни игру, чтобы создать сохранение.');
-        const res = await exportSaveAsFile(code);
-        if (res === 'downloaded' && updStatus) {
-          updStatus.textContent = 'Файл .wild скачан — его можно отправить в «Избранное» Telegram';
-        } else if (res === 'shared' && updStatus) {
-          updStatus.textContent = 'Файл сохранения .wild отправлен';
-        }
-      };
-    }
-
-    const impFileBtn = overlayEl.querySelector('#btn-import-file');
-    const impFileInput = overlayEl.querySelector('#input-import-file');
-    if (impFileBtn && impFileInput && onImportSave) {
-      impFileBtn.onclick = () => {
-        impFileInput.value = '';
-        impFileInput.click();
-      };
-      impFileInput.onchange = async () => {
-        const file = impFileInput.files && impFileInput.files[0];
-        if (!file) return;
-        const text = await file.text();
-        if (await onImportSave(text)) {
-          enterGame();
-        }
-      };
-    }
-
-    const expBtn = overlayEl.querySelector('#btn-export-save');
-    if (expBtn && onExportSave) {
-      expBtn.onclick = async () => {
-        const code = await onExportSave();
-        if (!code) return alert('Сначала начни игру, чтобы создать сохранение.');
-        const len = code.length;
-        try {
-          await navigator.clipboard.writeText(code);
-          alert(
-            len <= 4096
-              ? `Сжатый код скопирован (${len} симв.) — свободно влезет в Telegram!`
-              : `Код скопирован (${len} симв.). Для очень большого сохранения удобнее кнопка «Файл (.wild)».`
-          );
-        } catch {
-          prompt('Скопируй код сохранения вручную:', code);
-        }
-      };
-    }
-
-    const impBtn = overlayEl.querySelector('#btn-import-save');
-    if (impBtn && onImportSave) {
-      impBtn.onclick = async () => {
-        const code = prompt('Вставь ранее сохранённый код прогресса:');
-        if (code && (await onImportSave(code))) {
-          enterGame();
-        }
-      };
-    }
-
-    const updBtn = overlayEl.querySelector('#btn-check-upd');
-    if (updBtn && updStatus) {
-      updBtn.onclick = async () => {
-        if (cachedUpdate && cachedUpdate.hasUpdate) {
-          startUpdateFlow(cachedUpdate, backTarget);
-          return;
-        }
-
-        updBtn.disabled = true;
-        updStatus.textContent = 'Проверяю обновления…';
-        try {
-          const info = await checkForUpdate(APP_VERSION);
-          cachedUpdate = info;
-          if (info.hasUpdate) {
-            if (isOtaSupported() && info.bundleUrl) {
-              updStatus.textContent = `Найдена ${info.latestTag}${info.bundleSizeMb ? ` (${info.bundleSizeMb} МБ)` : ''} — нажми для установки`;
-              updBtn.textContent = `Установить ${info.latestTag}`;
-            } else if (!window.Capacitor) {
-              updStatus.textContent = `Вышла новая ${info.latestTag} — нажми, чтобы обновить страницу`;
-              updBtn.textContent = 'Обновить';
-            } else {
-              updStatus.innerHTML = `Доступна новая <b>${info.latestTag}</b>! <a href="${info.apkUrl}" target="_blank" style="color:#b7eb94;text-decoration:underline;">Скачать APK</a>`;
-              updBtn.textContent = 'Скачать APK';
-            }
-          } else {
-            updStatus.textContent = `Установлена актуальная версия v${APP_VERSION}`;
-          }
-        } catch {
-          updStatus.textContent = 'Нет сети или релизы на GitHub ещё не опубликованы';
-        } finally {
-          updBtn.disabled = false;
-        }
-      };
-    }
-  }
-
-  function renderHelp(backTarget) {
-    overlayEl.innerHTML = `
-      <div class="menu-card">
-        <div class="radial-top">
-          <div class="panel-title">Как выживать</div>
-          <button id="m-back" class="icon-btn">✕</button>
-        </div>
-
-        <div class="help-list">
-          <div class="help-item"><b>Управление:</b> джойстик или WASD, бег — край джойстика / Shift, поворот камеры — свайп или Q/E.</div>
-          <div class="help-item"><b>Первые шаги:</b> собери ветки, кору и кремень, скрафти верёвку, нож, топор и рюкзак.</div>
-          <div class="help-item"><b>Климат и стихия:</b> в грозу и ветер костёр защищает Навес; водосбор сам копит дождевую воду, а факельная стойка и колья берегут лагерь ночью.</div>
-          <div class="help-item"><b>Крафт и охота:</b> ищи следы зверей на земле, точи и улучшай орудия до +3, вяль мясо и выделывай шкуры на сушилке.</div>
-          <div class="help-item"><b>Сохранение:</b> автосохранение каждые 25 сек; резервную копию можно скачать файлом .wild или сжатым кодом в настройках.</div>
-        </div>
-
-        <button id="m-done" class="menu-btn primary">Понятно</button>
-      </div>
-    `;
-
-    const goBack = () => {
-      subView = null;
-      if (backTarget === 'menu') renderMainMenu();
-      else renderPauseMenu();
-    };
-    overlayEl.querySelector('#m-back').onclick = goBack;
-    overlayEl.querySelector('#m-done').onclick = goBack;
   }
 
   function enterGame() {
@@ -543,29 +511,62 @@ export function createMenuSystem({
 
     const saved = hasSave();
     const sum = saved ? getSaveSummary() : null;
-    const contLabel = sum ? `Продолжить (День ${sum.day} · ${sum.timeText})` : 'Продолжить';
 
     const showOtaBanner = !!(cachedUpdate && cachedUpdate.hasUpdate);
     const bannerSize = isOtaSupported() && cachedUpdate?.bundleSizeMb ? ` · ${cachedUpdate.bundleSizeMb} МБ` : '';
     const bannerHtml = showOtaBanner
       ? `<button id="m-update" class="ota-banner-btn">
-           <span>Доступна новая ${cachedUpdate.latestTag}${bannerSize}</span>
-           <span class="ota-banner-pill">Обновить</span>
+           <span>ДОСТУПНА ${cachedUpdate.latestTag}${bannerSize}</span>
+           <span class="ota-banner-pill">ОБНОВИТЬ</span>
          </button>`
       : '';
 
-    overlayEl.innerHTML = `
-      <div class="menu-card main-menu-card">
-        <div class="menu-badge">v${APP_VERSION}</div>
-        <div class="menu-logo">WILD</div>
-        <div class="menu-subtitle">ВЫЖИВАНИЕ В ДИКОМ ЛЕСУ</div>
+    const statsHtml = sum
+      ? `
+        <div class="ac-stats-box">
+          <div class="ac-stats-head">СОХРАНЕНИЕ</div>
+          <div class="ac-stat-line"><span>Пережито дней</span><b>День ${sum.day}</b></div>
+          <div class="ac-stat-line"><span>Время суток</span><b>${sum.timeText}</b></div>
+          <div class="ac-stat-line"><span>Режим</span><b>Выживание</b></div>
+        </div>
+      `
+      : `
+        <div class="ac-stats-box">
+          <div class="ac-stats-head">СЕКТОР</div>
+          <div class="ac-stat-line"><span>Локация</span><b>Дикий лес</b></div>
+          <div class="ac-stat-line"><span>Сборка</span><b>${APP_VERSION}</b></div>
+        </div>
+      `;
 
-        <div class="menu-actions">
+    overlayEl.innerHTML = `
+      <div class="ac-main-layout">
+        <div class="ac-main-left">
+          <div class="ac-hero-brand">
+            <div class="ac-logo">WILD</div>
+            <div class="ac-logo-sub">ВЫЖИВАНИЕ</div>
+          </div>
+          <div class="ac-bottom-meta">
+            <div class="ac-server-tag">РЕГИОН: СЕВЕРНЫЙ ЛЕС · ОФЛАЙН-ВЫЖИВАНИЕ</div>
+            <div class="ac-ver-foot">Версия: ${APP_VERSION}</div>
+          </div>
+        </div>
+
+        <div class="ac-main-right">
+          ${statsHtml}
           ${bannerHtml}
-          ${saved ? `<button id="m-continue" class="menu-btn primary">${contLabel}</button>` : ''}
-          <button id="m-new" class="menu-btn ${saved ? '' : 'primary'}">${saved ? 'Новая игра' : 'Начать выживание'}</button>
-          <button id="m-settings" class="menu-btn">Настройки графики и звука</button>
-          <button id="m-help" class="menu-btn">Как играть</button>
+          <div class="ac-stack-actions">
+            ${saved ? `<button id="m-new" class="ac-btn">НОВАЯ ИГРА</button>` : ''}
+            <button id="m-settings" class="ac-btn">НАСТРОЙКИ</button>
+            <button id="m-help" class="ac-btn">УПРАВЛЕНИЕ И СОВЕТЫ</button>
+          </div>
+          <div class="ac-primary-block">
+            <div class="ac-crimson-line"></div>
+            ${
+              saved
+                ? `<button id="m-continue" class="ac-btn primary hero-play">ПРОДОЛЖИТЬ</button>`
+                : `<button id="m-new" class="ac-btn primary hero-play">ИГРАТЬ</button>`
+            }
+          </div>
         </div>
       </div>
     `;
@@ -588,21 +589,25 @@ export function createMenuSystem({
       };
     }
 
-    overlayEl.querySelector('#m-new').onclick = () => {
-      if (saved && !confirm('Начать новую игру? Предыдущее сохранение будет перезаписано.')) return;
-      audio.unlock();
-      audio.playSfx('craft');
-      if (onNewGame) onNewGame();
-      enterGame();
-    };
+    const newBtn = overlayEl.querySelector('#m-new');
+    if (newBtn) {
+      newBtn.onclick = () => {
+        if (saved && !confirm('Начать новую игру? Предыдущее сохранение будет перезаписано.')) return;
+        audio.unlock();
+        audio.playSfx('craft');
+        if (onNewGame) onNewGame();
+        enterGame();
+      };
+    }
+
     overlayEl.querySelector('#m-settings').onclick = () => {
       audio.unlock();
       subView = 'settings';
-      renderSettings('menu');
+      renderSettings('menu', 'video');
     };
     overlayEl.querySelector('#m-help').onclick = () => {
-      subView = 'help';
-      renderHelp('menu');
+      subView = 'settings';
+      renderSettings('menu', 'controls');
     };
 
     runSilentUpdateCheck();
@@ -615,45 +620,71 @@ export function createMenuSystem({
     overlayEl.classList.remove('hidden');
     overlayEl.classList.add('pause-mode');
 
+    const tip = SURVIVAL_TIPS[tipIndex % SURVIVAL_TIPS.length];
+
     overlayEl.innerHTML = `
-      <div class="menu-card">
-        <div class="radial-top">
-          <div>
-            <div class="panel-title">Пауза</div>
-            <div class="panel-sub">Время в лесу остановлено</div>
-          </div>
-          <button id="m-resume-x" class="icon-btn">✕</button>
+      <div class="ac-pause-layout">
+        <div class="ac-pause-tl">
+          <div class="ac-logo small">WILD</div>
+          <div class="ac-pause-sub">ПАУЗА · ВРЕМЯ ОСТАНОВЛЕНО</div>
         </div>
 
-        <div class="menu-actions">
-          <button id="m-resume" class="menu-btn primary">Продолжить</button>
-          <button id="m-save" class="menu-btn">Сохранить сейчас</button>
-          <button id="m-settings" class="menu-btn">Настройки</button>
-          <button id="m-help" class="menu-btn">Как играть</button>
-          <button id="m-restart" class="menu-btn danger">Начать заново</button>
+        <div class="ac-pause-tr">
+          <div class="ac-tip-card">
+            <div class="ac-tip-head">
+              <button type="button" id="tip-prev" class="ac-tip-nav" aria-label="Предыдущий совет">‹</button>
+              <span>${tip.title}</span>
+              <button type="button" id="tip-next" class="ac-tip-nav" aria-label="Следующий совет">›</button>
+            </div>
+            <div class="ac-tip-body">${tip.text}</div>
+            <div class="ac-tip-idx">${(tipIndex % SURVIVAL_TIPS.length) + 1} / ${SURVIVAL_TIPS.length}</div>
+          </div>
+        </div>
+
+        <div class="ac-pause-bl">
+          <div class="ac-ver-foot">Версия: ${APP_VERSION}</div>
+        </div>
+
+        <div class="ac-pause-br">
+          <div class="ac-stack-actions">
+            <button id="m-restart" class="ac-btn danger-text">НАЧАТЬ ЗАНОВО</button>
+            <button id="m-save" class="ac-btn">СОХРАНИТЬ</button>
+            <button id="m-settings" class="ac-btn">НАСТРОЙКИ</button>
+            <button id="m-help" class="ac-btn">УПРАВЛЕНИЕ</button>
+          </div>
+          <div class="ac-primary-block">
+            <div class="ac-crimson-line"></div>
+            <button id="m-resume" class="ac-btn primary hero-play">ПРОДОЛЖИТЬ</button>
+          </div>
         </div>
       </div>
     `;
 
-    const doResume = () => resume();
-    overlayEl.querySelector('#m-resume').onclick = doResume;
-    overlayEl.querySelector('#m-resume-x').onclick = doResume;
+    overlayEl.querySelector('#m-resume').onclick = () => resume();
     overlayEl.querySelector('#m-save').onclick = () => {
       if (onSaveNow) onSaveNow();
     };
     overlayEl.querySelector('#m-settings').onclick = () => {
       subView = 'settings';
-      renderSettings('paused');
+      renderSettings('paused', 'video');
     };
     overlayEl.querySelector('#m-help').onclick = () => {
-      subView = 'help';
-      renderHelp('paused');
+      subView = 'settings';
+      renderSettings('paused', 'controls');
     };
     overlayEl.querySelector('#m-restart').onclick = () => {
       if (confirm('Начать выживание сначала? Сохранённый прогресс удалится.')) {
         if (onRestart) onRestart();
         else window.location.reload();
       }
+    };
+    overlayEl.querySelector('#tip-prev').onclick = () => {
+      tipIndex = (tipIndex + SURVIVAL_TIPS.length - 1) % SURVIVAL_TIPS.length;
+      renderPauseMenu();
+    };
+    overlayEl.querySelector('#tip-next').onclick = () => {
+      tipIndex = (tipIndex + 1) % SURVIVAL_TIPS.length;
+      renderPauseMenu();
     };
   }
 

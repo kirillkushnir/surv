@@ -32,7 +32,8 @@ import { createClimbSystem } from './climbing.js';
 import { createWildlifeSystem } from './wildlife.js';
 import { createFaunaSystem } from './fauna.js';
 import { createRadialActionUI } from './radialAction.js';
-import { createRadialInventoryUI } from './radialInventory.js';
+import { createTacticalInventoryUI } from './tacticalInventory.js';
+import { createHudController } from './hudController.js';
 import { createFishingSystem } from './fishing.js';
 import { createTrapSystem } from './traps.js';
 import { createCraftMinigame } from './craftMinigame.js';
@@ -1728,9 +1729,12 @@ function openActionMenu(title, subtitle, actions) {
   radialAction.open(title, subtitle, actions);
 }
 
-const radialInv = createRadialInventoryUI({
+const radialInv = createTacticalInventoryUI({
   panelEl: invPanel,
   state,
+  world,
+  getPackStash: () => packStash,
+  getSurvival: () => survival,
   BELT_TOOLS,
   PACK_TOOLS,
   EDIBLE_ITEMS,
@@ -1755,6 +1759,8 @@ const radialInv = createRadialInventoryUI({
   dropResource,
   deployPackedShelter,
   coatSpearWithPoison,
+  interactWithPickup,
+  interactWithPoiLoot,
   syncPlayerVisuals,
   showToast,
 });
@@ -2010,6 +2016,36 @@ if (btnPickup) {
     if (bestPoi) interactWithPoiLoot(bestPoi);
   };
 }
+
+const hudCtrl = createHudController({
+  state,
+  world,
+  packStash,
+  climbing,
+  raft,
+  sleepSys,
+  getPondFactor,
+  handlers: {
+    onContextAction(target) {
+      if (!target) return;
+      if (target.type === 'dropped_pack') packStash.interactWithDroppedPack(target.obj);
+      else if (target.type === 'pickup') interactWithPickup(target.obj);
+      else if (target.type === 'poi_loot') interactWithPoiLoot(target.obj);
+      else if (target.type === 'campfire') interactWithCampfire(target.obj);
+      else if (target.type === 'raft') raft.interactWithRaft(target.obj);
+      else if (target.type === 'tree') interactWithTree(target.obj);
+      else if (target.type === 'rock') interactWithRock(target.obj);
+      else if (target.type === 'bush') interactWithBush(target.obj);
+      else if (target.type === 'mushroom') interactWithMushroom(target.obj);
+      else if (target.type === 'herb') interactWithHerb(target.obj);
+      else if (target.type === 'shelter') interactWithShelter(target.obj);
+      else if (target.type === 'camp_struct') camp.interactWithStructure(target.obj);
+      else if (target.type === 'trap') traps.interactWithTrap(target.obj);
+      else if (target.type === 'water') interactWithWater();
+      else interactWithGround({ x: state.x, z: state.z });
+    },
+  },
+});
 
 const navigation = createNavigationSystem({
   state,
@@ -2282,12 +2318,15 @@ document.getElementById('btn-craft').onclick = () => {
   if (wasHidden) radialCraft.open();
 };
 
-document.getElementById('btn-ground').onclick = () => {
-  if (climbing.isClimbing()) return showToast('Сначала слезь с дерева');
-  if (raft.isSailing()) return showToast('Сначала сойди с плота на берег');
-  if (state.fishing) return;
-  interactWithGround({ x: state.x, z: state.z });
-};
+const btnGroundEl = document.getElementById('btn-ground');
+if (btnGroundEl) {
+  btnGroundEl.onclick = () => {
+    if (climbing.isClimbing()) return showToast('Сначала слезь с дерева');
+    if (raft.isSailing()) return showToast('Сначала сойди с плота на берег');
+    if (state.fishing) return;
+    interactWithGround({ x: state.x, z: state.z });
+  };
+}
 
 document.getElementById('btn-rest').onclick = () => {
   
@@ -3375,6 +3414,10 @@ function updateDayNight() {
 }
 
 function updateBars() {
+  if (typeof hudCtrl !== 'undefined' && hudCtrl) {
+    hudCtrl.updateVitals();
+    return;
+  }
   for (const [key, el] of Object.entries(bars)) {
     if (!el) continue;
     const val = state.stats[key];
@@ -3609,6 +3652,8 @@ let camTargetY = world.getHeightAt(state.x, state.z) + 0.8;
       rotY: state.rotY,
       moving,
       sprinting,
+      crouching: !!(keys.KeyC || keys.ControlLeft || (state.stats.stamina < 12 && !moving)),
+      aimingBow,
       speedRatio,
       fishing: !!state.fishing,
       wetness: state.wetness,
@@ -3653,6 +3698,7 @@ if (cullTimer <= 0) {
   camp.update(dt);
   survival.update(dt);
   navigation.update(dt);
+  hudCtrl.update(dt);
   saveSys.update(dt);
 
   // Яд гадюки, голод/жажда и естественное восстановление HP

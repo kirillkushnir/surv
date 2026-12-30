@@ -71,48 +71,43 @@ export function createSurvivalSystem(ctx) {
     style.id = 'wild-survival-styles';
     style.textContent = `
       #surv-hud-bar {
-        position: fixed;
-        top: calc(var(--safe-top, 0px) + 168px);
-        right: calc(var(--safe-right, 0px) + 12px);
-        z-index: 25;
         display: flex;
         flex-wrap: wrap;
-        justify-content: flex-end;
-        max-width: 44vw;
-        gap: 6px;
+        gap: 4px;
         align-items: center;
         pointer-events: auto;
       }
       .surv-chip {
-        border: 1px solid rgba(255,255,255,0.16);
-        background: rgba(18, 24, 20, 0.72);
+        border: 1px solid rgba(255,255,255,0.14);
+        background: rgba(15, 20, 18, 0.62);
         backdrop-filter: blur(8px);
         -webkit-backdrop-filter: blur(8px);
-        color: #eef3ec;
-        font: 600 11px/1 system-ui, -apple-system, sans-serif;
-        padding: 6px 9px;
-        border-radius: 999px;
+        color: #e2e8e5;
+        font: 600 10px/1 system-ui, -apple-system, sans-serif;
+        letter-spacing: 0.04em;
+        padding: 4px 7px;
+        border-radius: 3px;
         cursor: pointer;
         display: flex;
         align-items: center;
         gap: 4px;
-        transition: background 0.2s, border-color 0.2s, transform 0.15s;
+        transition: background 0.18s, border-color 0.18s, transform 0.12s;
       }
       .surv-chip:active { transform: scale(0.95); }
-      .surv-chip.cold { border-color: rgba(114, 196, 255, 0.65); color: #bfe6ff; background: rgba(16, 36, 52, 0.82); }
-      .surv-chip.warm { border-color: rgba(255, 178, 92, 0.65); color: #ffe0b5; }
-      .surv-chip.danger { border-color: rgba(240, 88, 76, 0.85); color: #ffd4d0; background: rgba(74, 18, 18, 0.86); animation: survPulse 1.3s infinite; }
-      .surv-chip.injury { border-color: rgba(236, 186, 86, 0.75); color: #ffebbd; background: rgba(58, 42, 16, 0.84); }
+      .surv-chip.cold { border-color: rgba(120, 190, 240, 0.55); color: #bfe6ff; background: rgba(14, 30, 44, 0.78); }
+      .surv-chip.warm { border-color: rgba(235, 168, 86, 0.55); color: #ffe0b5; }
+      .surv-chip.danger { border-color: rgba(196, 48, 42, 0.85); color: #ffd4d0; background: rgba(68, 16, 16, 0.84); animation: survPulse 1.3s infinite; }
+      .surv-chip.injury { border-color: rgba(226, 170, 74, 0.72); color: #ffebbd; background: rgba(54, 38, 14, 0.82); }
       .surv-chip.hidden { display: none; }
       @keyframes survPulse {
-        0%, 100% { box-shadow: 0 0 0 0 rgba(240, 88, 76, 0.45); }
-        50% { box-shadow: 0 0 0 5px rgba(240, 88, 76, 0); }
+        0%, 100% { box-shadow: 0 0 0 0 rgba(196, 48, 42, 0.45); }
+        50% { box-shadow: 0 0 0 4px rgba(196, 48, 42, 0); }
       }
       #cold-vignette {
         position: fixed;
         inset: 0;
         pointer-events: none;
-        z-index: 12;
+        z-index: 6;
         opacity: 0;
         transition: opacity 0.4s;
         background: radial-gradient(circle at center, rgba(110,185,245,0) 56%, rgba(92,168,235,0.42) 100%);
@@ -121,7 +116,7 @@ export function createSurvivalSystem(ctx) {
         position: fixed;
         inset: 0;
         pointer-events: none;
-        z-index: 13;
+        z-index: 7;
         opacity: 0;
         transition: opacity 0.3s;
         background: radial-gradient(circle at center, rgba(180,20,20,0) 60%, rgba(185,28,28,0.46) 100%);
@@ -147,23 +142,16 @@ export function createSurvivalSystem(ctx) {
     <button id="chip-bleed" class="surv-chip danger hidden" title="Кровотечение">Кровь</button>
     <button id="chip-injury" class="surv-chip injury hidden" title="Ушиб / растяжение">Травма</button>
   `;
-  document.body.appendChild(hudBar);
+  const hudTlSlot = document.getElementById('hud-tl-status');
+  if (hudTlSlot) {
+    hudTlSlot.appendChild(hudBar);
+  } else {
+    document.body.appendChild(hudBar);
+  }
 
   const chipTemp = hudBar.querySelector('#chip-temp');
   const chipBleed = hudBar.querySelector('#chip-bleed');
   const chipInjury = hudBar.querySelector('#chip-injury');
-  function alignHudBar() {
-    const anchor =
-      document.getElementById('btn-pause') || document.getElementById('btn-cam-mode');
-    if (!anchor) return;
-    const rect = anchor.getBoundingClientRect();
-    if (rect.height > 0 && rect.bottom > 0) {
-      hudBar.style.top = `${Math.ceil(rect.bottom + 8)}px`;
-    }
-  }
-  window.addEventListener('resize', alignHudBar);
-  window.addEventListener('wild-safe-insets-changed', () => requestAnimationFrame(alignHudBar));
-  requestAnimationFrame(alignHudBar);
 
   chipTemp.onclick = (e) => {
     e.stopPropagation();
@@ -349,7 +337,6 @@ export function createSurvivalSystem(ctx) {
 
     const bleedAlpha = state.bleeding > 0 ? Math.min(0.95, 0.25 + (state.bleeding / 100) * 0.7) : 0;
     bleedVig.style.opacity = bleedAlpha.toFixed(2);
-    alignHudBar();
   }
 
   function update(dt) {

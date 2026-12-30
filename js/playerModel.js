@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import { GLTFLoader } from './lib/GLTFLoader.js';
+import { DRACOLoader } from './lib/DRACOLoader.js';
 import { createToolMesh, createResourceMesh } from './models.js';
+import { isMixamoRig, buildMixamoProceduralClips } from './mixamoAnimBuilder.js';
 
 export const PLAYER_MODEL_CONFIG = {
-  url: './assets/survivor.glb',
-  // Модель экспортирована из Blender с +Y Up и смотрит вдоль +Z,
-  // что совпадает с направлением движения игрока (rotY = atan2(dx, dz)).
-  // Если понадобится развернуть на 180°, достаточно поменять на Math.PI.
+  url: './assets/tressa-pin-small.glb',
+  fallbackUrl: './assets/survivor.glb',
+  dracoDecoderPath: './js/lib/draco/',
+  targetHeight: 1.78,
+  // Mixamo / Blender +Y Up персонаж смотрит вдоль +Z, что совпадает с rotY = atan2(dx, dz).
   rotationY: 0,
   fadeDuration: 0.18,
   actionFadeDuration: 0.14,
@@ -14,13 +17,7 @@ export const PLAYER_MODEL_CONFIG = {
 };
 
 /**
- * Локальные смещения и повороты предметов внутри Weapon_Socket (и зеркального LeftHand_Socket).
- * В локальных координатах Weapon_Socket модели survivor.glb:
- *   +Y — вдоль вытянутого предмета вперёд из кулака,
- *   +Z — вверх (тыльная сторона большого пальца),
- *   -Z — вниз (направление рубящего удара),
- *   +X — наружу вправо от персонажа.
- *
+ * Локальные смещения и повороты предметов внутри сокета кисти.
  * Ключи соответствуют tool.toolType из js/models.js или 'resource' для ресурсов в руке.
  */
 export const WEAPON_SOCKET_TRANSFORMS = {
@@ -69,7 +66,6 @@ export const WEAPON_SOCKET_TRANSFORMS = {
     rotation: [0, 0, 0],
     scale: 0.9,
   },
-  // Точечные переопределения для отдельных ресурсов (по имени из inventory)
   resources: {
     'Ветка': { position: [0, 0.08, 0], rotation: [0, 0, 0], scale: 0.95 },
     'Дрова': { position: [0, 0.05, 0], rotation: [0, 0, 0], scale: 0.9 },
@@ -89,14 +85,52 @@ const ACTION_ALIASES = {
   gather: 'Gather',
   dig: 'Gather',
   relief: 'Gather',
+  eat: 'Gather',
+  drink: 'Gather',
 };
 
-function findClipExactOrPattern(clips, exactName, fallbackRegex) {
+// Шаблоны поиска встроенных клипов (поддерживает как 5-клиповый survivor.glb, так и 168-клиповые Mixamo-библиотеки)
+const CLIP_MATCHERS = {
+  Idle: ['Idle', [/^idle$/i, /breathing.*idle|standing.*idle|neutral.*idle/i, /idle/i]],
+  Walk: ['Walk', [/^walk$/i, /walking(?!.*back|.*left|.*right|.*crouch)/i, /walk/i]],
+  Run: ['Run', [/^run$/i, /running(?!.*back|.*jump)|sprint/i, /run|jog/i]],
+  Crouch: ['Crouch', [/^crouch$/i, /crouch.*idle|crouching/i, /crouch|sneak/i]],
+  Attack: ['Attack', [/^attack$/i, /chop|axe|melee|slash|swing|punch/i, /attack|hit/i]],
+  BowAim: ['BowAim', [/^bowaim$/i, /bow.*aim|bow.*draw|archery|aim.*idle/i, /bow|aim/i]],
+  Gather: ['Gather', [/^gather$/i, /pick.*up|pickup|gathering|forage|kneel/i, /gather|pick/i]],
+  Raft: ['Raft', [/^raft$/i, /paddle|rowing|swim|tread.*water|sit/i, /raft|swim/i]],
+};
+
+function findClipForState(clips, stateKey) {
   if (!clips || !clips.length) return null;
+  const spec = CLIP_MATCHERS[stateKey];
+  if (!spec) return null;
+  const [exactName, patterns] = spec;
   const exact = clips.find((c) => c.name === exactName);
   if (exact) return exact;
-  if (fallbackRegex) return clips.find((c) => fallbackRegex.test(c.name)) || null;
+  for (const rx of patterns) {
+    const found = clips.find((c) => rx.test(c.name));
+    if (found) return found;
+  }
   return null;
+}
+
+function findBoneByPatterns(root, exactNames, regexes = []) {
+  for (const name of exactNames) {
+    const obj = root.getObjectByName(name);
+    if (obj) return obj;
+  }
+  let found = null;
+  root.traverse((o) => {
+    if (found || !o.isBone) return;
+    for (const rx of regexes) {
+      if (rx.test(o.name)) {
+        found = o;
+        break;
+      }
+    }
+  });
+  return found;
 }
 
 function buildHandItemKey(handState) {
@@ -122,8 +156,6 @@ function getTransformForHandState(handState) {
 }
 
 function disposeTransientGeometries(root) {
-  // Материалы из models.js разделяются между всеми предметами — их не удаляем,
-  // освобождаем только временные геометрии удаляемого меша из сокета.
   root.traverse((obj) => {
     if (obj.isMesh && obj.geometry) {
       obj.geometry.dispose();
@@ -145,12 +177,19 @@ export function createPlayerModel({
   playerMesh,
   gfx = null,
   modelUrl = PLAYER_MODEL_CONFIG.url,
+  fallbackUrl = PLAYER_MODEL_CONFIG.fallbackUrl,
   modelRotationY = PLAYER_MODEL_CONFIG.rotationY,
 } = {}) {
   const loader = new GLTFLoader();
+  const dracoLoader = new DRACOLoader();
+  dracoLoader.setDecoderPath(PLAYER_MODEL_CONFIG.dracoDecoderPath);
+  loader.setDRACOLoader(dracoLoader);
 
   let loaded = false;
   let loadPromise = null;
+  let activeModelUrl = modelUrl;
+  let animSourceKind = 'none';
+  let boundClipNames = {};
 
   let modelRoot = null;
   let gltfScene = null;
@@ -166,16 +205,7 @@ export function createPlayerModel({
   let weaponSocketL = null;
   let raftPaddleObj = null;
   let raftPaddleActive = false;
-  let raftBlend = 0;
-  let raftRowBlend = 0;
-  const raftBones = {
-    spine: null,
-    chest: null,
-    upperArmR: null,
-    forearmR: null,
-    upperArmL: null,
-    forearmL: null,
-  };
+
   const modelMeshes = [];
   const attachedSlots = [];
 
@@ -238,83 +268,97 @@ export function createPlayerModel({
     const ud = playerMesh && playerMesh.userData;
     if (!ud || !gltfScene) return;
 
-    const chest = gltfScene.getObjectByName('Chest') || gltfScene.getObjectByName('Spine');
-    const hips = gltfScene.getObjectByName('Hips');
+    const chest = findBoneByPatterns(
+      gltfScene,
+      ['Chest', 'mixamorig:Spine2', 'mixamorigSpine2', 'Spine2', 'mixamorig:Spine1', 'Spine'],
+      [/spine2/i, /chest/i, /spine1/i, /spine/i]
+    );
+    const hips = findBoneByPatterns(
+      gltfScene,
+      ['Hips', 'mixamorig:Hips', 'mixamorigHips'],
+      [/hips|pelvis/i]
+    );
     attachedSlots.length = 0;
 
-    const bindSlot = (parent, slot, pos, rot) => {
+    const isMixamo = isMixamoRig(gltfScene);
+
+    const bindSlot = (parent, slot, pos, rot, scaleVal = 1) => {
       if (!parent || !slot) return;
+      parent.updateWorldMatrix(true, false);
+      const ws = new THREE.Vector3(1, 1, 1);
+      parent.getWorldScale(ws);
+      const invX = ws.x > 0.001 ? 1 / ws.x : 1;
+      const invY = ws.y > 0.001 ? 1 / ws.y : 1;
+      const invZ = ws.z > 0.001 ? 1 / ws.z : 1;
       parent.add(slot);
-      slot.position.set(pos[0], pos[1], pos[2]);
+      slot.position.set(pos[0] * invX, pos[1] * invY, pos[2] * invZ);
       slot.rotation.set(rot[0], rot[1], rot[2]);
+      slot.scale.set(scaleVal * invX, scaleVal * invY, scaleVal * invZ);
       applyShadowsToSubtree(slot, shadowsEnabled);
       attachedSlots.push(slot);
     };
 
     if (chest) {
-      // Компактная нагрудная сумка плотно прижата к груди и движется вместе с костью Chest
-      bindSlot(chest, ud.frontPack, [0, -0.05, 0.145], [0.06, 0, 0]);
-      bindSlot(chest, ud.shelterRoll, [0, 0.34, -0.25], [0, 0, Math.PI / 2]);
-      // Лук и длинномер за спиной плотно по одной аккуратной диагонали к рюкзаку (без «рогатки» V)
-      bindSlot(chest, ud.bowBackSlot, [0.02, -0.04, -0.26], [0, Math.PI / 2, -0.36]);
-      if (ud.bowBackSlot) ud.bowBackSlot.scale.setScalar(0.88);
-
-      bindSlot(chest, ud.shoulderSlotA, [-0.07, -0.22, -0.25], [0.06, 0, -0.30]);
-      if (ud.shoulderSlotA) ud.shoulderSlotA.scale.setScalar(0.84);
-
-      bindSlot(chest, ud.shoulderSlotB, [-0.13, -0.25, -0.27], [0.06, 0, -0.30]);
-      if (ud.shoulderSlotB) ud.shoulderSlotB.scale.setScalar(0.84);
-
-      bindSlot(chest, ud.furCloak, [0, -1.2, 0], [0, 0, 0]);
+      if (isMixamo) {
+        bindSlot(chest, ud.frontPack, [0, 0.02, 0.14], [0.06, 0, 0], 0.9);
+        bindSlot(chest, ud.shelterRoll, [0, 0.24, -0.22], [0, 0, Math.PI / 2], 0.88);
+        bindSlot(chest, ud.bowBackSlot, [0.02, -0.02, -0.22], [0, Math.PI / 2, -0.36], 0.84);
+        bindSlot(chest, ud.shoulderSlotA, [-0.07, -0.18, -0.21], [0.06, 0, -0.30], 0.8);
+        bindSlot(chest, ud.shoulderSlotB, [-0.13, -0.21, -0.23], [0.06, 0, -0.30], 0.8);
+        bindSlot(chest, ud.furCloak, [0, -1.16, 0], [0, 0, 0], 1);
+      } else {
+        bindSlot(chest, ud.frontPack, [0, -0.05, 0.145], [0.06, 0, 0], 1);
+        bindSlot(chest, ud.shelterRoll, [0, 0.34, -0.25], [0, 0, Math.PI / 2], 1);
+        bindSlot(chest, ud.bowBackSlot, [0.02, -0.04, -0.26], [0, Math.PI / 2, -0.36], 0.88);
+        bindSlot(chest, ud.shoulderSlotA, [-0.07, -0.22, -0.25], [0.06, 0, -0.30], 0.84);
+        bindSlot(chest, ud.shoulderSlotB, [-0.13, -0.25, -0.27], [0.06, 0, -0.30], 0.84);
+        bindSlot(chest, ud.furCloak, [0, -1.2, 0], [0, 0, 0], 1);
+      }
     }
 
     if (hips) {
-      // Инструменты на поясе (топор/нож) висят вертикально и плотно у бедра, а не в воздухе сбоку
-      bindSlot(hips, ud.beltSlotR, [-0.18, -0.08, 0.03], [0.06, 0, -0.06]);
-      if (ud.beltSlotR) ud.beltSlotR.scale.setScalar(0.72);
-      bindSlot(hips, ud.beltSlotL, [0.18, -0.08, 0.03], [0.06, 0, 0.06]);
-      if (ud.beltSlotL) ud.beltSlotL.scale.setScalar(0.72);
+      bindSlot(hips, ud.beltSlotR, [-0.18, -0.06, 0.03], [0.06, 0, -0.06], 0.72);
+      bindSlot(hips, ud.beltSlotL, [0.18, -0.06, 0.03], [0.06, 0, 0.06], 0.72);
     }
   }
 
   function setupSockets() {
     weaponSocketR = gltfScene.getObjectByName('Weapon_Socket') || null;
     if (!weaponSocketR) {
-      const handR =
-        gltfScene.getObjectByName('Hand_R') ||
-        (() => {
-          let found = null;
-          gltfScene.traverse((o) => {
-            if (!found && o.isBone && /hand[._-]?r/i.test(o.name)) found = o;
-          });
-          return found;
-        })();
-
+      const handR = findBoneByPatterns(
+        gltfScene,
+        ['Hand_R', 'mixamorig:RightHand', 'mixamorigRightHand', 'RightHand'],
+        [/righthand$/i, /hand[._-]?r/i]
+      );
       if (handR) {
+        handR.updateWorldMatrix(true, false);
+        const ws = new THREE.Vector3(1, 1, 1);
+        handR.getWorldScale(ws);
         weaponSocketR = new THREE.Group();
-        weaponSocketR.name = 'Weapon_Socket_Fallback';
-        weaponSocketR.position.set(0, 0.08, 0);
+        weaponSocketR.name = 'Weapon_Socket_HandR';
+        weaponSocketR.position.set(0, 0.08 / (ws.y || 1), 0.02 / (ws.z || 1));
         weaponSocketR.rotation.set(Math.PI / 2, 0, 0);
+        weaponSocketR.scale.set(1 / (ws.x || 1), 1 / (ws.y || 1), 1 / (ws.z || 1));
         handR.add(weaponSocketR);
       }
     }
 
-    const handL = gltfScene.getObjectByName('Hand_L') || null;
+    const handL = findBoneByPatterns(
+      gltfScene,
+      ['Hand_L', 'mixamorig:LeftHand', 'mixamorigLeftHand', 'LeftHand'],
+      [/lefthand$/i, /hand[._-]?l/i]
+    );
     if (handL) {
+      handL.updateWorldMatrix(true, false);
+      const ws = new THREE.Vector3(1, 1, 1);
+      handL.getWorldScale(ws);
       weaponSocketL = new THREE.Group();
       weaponSocketL.name = 'LeftHand_Socket';
-      weaponSocketL.position.set(0, 0.08, 0);
+      weaponSocketL.position.set(0, 0.08 / (ws.y || 1), 0.02 / (ws.z || 1));
       weaponSocketL.rotation.set(Math.PI / 2, 0, 0);
+      weaponSocketL.scale.set(1 / (ws.x || 1), 1 / (ws.y || 1), 1 / (ws.z || 1));
       handL.add(weaponSocketL);
     }
-
-    // Кэшируем кости торса и рук для процедурной гребли и балансировки на плоту
-    raftBones.spine = gltfScene.getObjectByName('Spine') || null;
-    raftBones.chest = gltfScene.getObjectByName('Chest') || null;
-    raftBones.upperArmR = gltfScene.getObjectByName('UpperArm_R') || null;
-    raftBones.forearmR = gltfScene.getObjectByName('Forearm_R') || null;
-    raftBones.upperArmL = gltfScene.getObjectByName('UpperArm_L') || null;
-    raftBones.forearmL = gltfScene.getObjectByName('Forearm_L') || null;
   }
 
   function fadeOutOtherActions(keepA, keepB, duration) {
@@ -351,24 +395,47 @@ export function createPlayerModel({
     currentName = name;
   }
 
-  function setupAnimations(clips) {
+  function setupAnimations(embeddedClips) {
     mixer = new THREE.AnimationMixer(gltfScene);
 
-    const idleClip = findClipExactOrPattern(clips, 'Idle', /idle/i) || clips[0] || null;
-    const walkClip = findClipExactOrPattern(clips, 'Walk', /walk/i) || idleClip;
-    const runClip = findClipExactOrPattern(clips, 'Run', /run|sprint/i) || walkClip;
-    const attackClip = findClipExactOrPattern(clips, 'Attack', /attack|chop|swing/i);
-    const gatherClip = findClipExactOrPattern(clips, 'Gather', /gather|pick/i);
+    let sourceClips = Array.isArray(embeddedClips) && embeddedClips.length ? embeddedClips : [];
+    if (sourceClips.length > 0) {
+      animSourceKind = `embedded (${sourceClips.length})`;
+    } else if (isMixamoRig(gltfScene)) {
+      sourceClips = buildMixamoProceduralClips(gltfScene);
+      animSourceKind = `mixamo-procedural (${sourceClips.length})`;
+    } else {
+      animSourceKind = 'none';
+    }
 
-    actions = {
-      Idle: idleClip ? mixer.clipAction(idleClip) : null,
-      Walk: walkClip ? mixer.clipAction(walkClip) : null,
-      Run: runClip ? mixer.clipAction(runClip) : null,
-      Attack: attackClip ? mixer.clipAction(attackClip) : null,
-      Gather: gatherClip ? mixer.clipAction(gatherClip) : null,
+    const idleClip = findClipForState(sourceClips, 'Idle') || sourceClips[0] || null;
+    const walkClip = findClipForState(sourceClips, 'Walk') || idleClip;
+    const runClip = findClipForState(sourceClips, 'Run') || walkClip;
+    const crouchClip = findClipForState(sourceClips, 'Crouch') || idleClip;
+    const attackClip = findClipForState(sourceClips, 'Attack');
+    const bowAimClip = findClipForState(sourceClips, 'BowAim') || idleClip;
+    const gatherClip = findClipForState(sourceClips, 'Gather') || attackClip;
+    const raftClip = findClipForState(sourceClips, 'Raft') || idleClip;
+
+    const clipMap = {
+      Idle: idleClip,
+      Walk: walkClip,
+      Run: runClip,
+      Crouch: crouchClip,
+      Attack: attackClip,
+      BowAim: bowAimClip,
+      Gather: gatherClip,
+      Raft: raftClip,
     };
 
-    for (const loopName of ['Idle', 'Walk', 'Run']) {
+    boundClipNames = {};
+    actions = {};
+    for (const [stateKey, clip] of Object.entries(clipMap)) {
+      boundClipNames[stateKey] = clip ? clip.name : null;
+      actions[stateKey] = clip ? mixer.clipAction(clip) : null;
+    }
+
+    for (const loopName of ['Idle', 'Walk', 'Run', 'Crouch', 'BowAim', 'Raft']) {
       if (actions[loopName]) {
         actions[loopName].setLoop(THREE.LoopRepeat, Infinity);
         actions[loopName].clampWhenFinished = false;
@@ -406,7 +473,6 @@ export function createPlayerModel({
       disposeTransientGeometries(prevObj);
     }
     if (socket) {
-      // На случай сторонних вложенных объектов гарантируем чистоту сокета (кроме активного весла плота)
       for (let i = socket.children.length - 1; i >= 0; i--) {
         const ch = socket.children[i];
         if (ch === raftPaddleObj) continue;
@@ -508,18 +574,36 @@ export function createPlayerModel({
     return true;
   }
 
-  function applyRaftPoseOverlay(dt, raftState) {
-    // На плоту сохраняем чистый вертикальный Idle из AnimationMixer без перезаписывания локальных углов костей.
-    // Скрываем предмет в правой руке, пока персонаж активно гребёт (если не рыбачит).
-    const active = !!(raftState && raftState.sailing && !raftState.fishing);
-    setRaftPaddleActive(active);
-  }
-
-  function update(dt, { moving = false, sprinting = false, speedRatio = 1, raftState = null } = {}) {
+  function update(
+    dt,
+    {
+      moving = false,
+      sprinting = false,
+      crouching = false,
+      aimingBow = false,
+      speedRatio = 1,
+      raftState = null,
+    } = {}
+  ) {
     if (!loaded || !mixer) return;
     const safeDt = Math.min(Math.max(Number.isFinite(dt) ? dt : 0, 0), PLAYER_MODEL_CONFIG.maxDelta);
 
-    locomotionName = moving ? (sprinting ? 'Run' : 'Walk') : 'Idle';
+    const sailing = !!(raftState && raftState.sailing && !raftState.fishing);
+    setRaftPaddleActive(sailing);
+
+    if (sailing && actions.Raft) {
+      locomotionName = 'Raft';
+      const rowing = !!(raftState && raftState.moving);
+      actions.Raft.timeScale = rowing ? THREE.MathUtils.clamp(raftState.speedRatio || 1.15, 0.75, 1.6) : 0.25;
+    } else if (aimingBow && actions.BowAim) {
+      locomotionName = 'BowAim';
+    } else if (moving) {
+      locomotionName = sprinting ? 'Run' : 'Walk';
+    } else if (crouching && actions.Crouch) {
+      locomotionName = 'Crouch';
+    } else {
+      locomotionName = 'Idle';
+    }
 
     if (actions.Walk) {
       actions.Walk.timeScale = THREE.MathUtils.clamp(speedRatio, 0.65, 1.35);
@@ -534,10 +618,6 @@ export function createPlayerModel({
 
     mixer.update(safeDt);
 
-    // Процедурный слой гребли / балансировки поверх Idle (при сходе на берег чисто затухает в 0)
-    applyRaftPoseOverlay(safeDt, raftState);
-
-    // Страховка на случай, если событие finished не сработало (например, после паузы/сворачивания)
     if (oneShotAction) {
       const clip = oneShotAction.getClip();
       const finished = !oneShotAction.isRunning() || (clip && oneShotAction.time >= clip.duration - 0.001);
@@ -548,78 +628,101 @@ export function createPlayerModel({
     }
   }
 
+  function normalizeModelTransform(root, sceneObj) {
+    sceneObj.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(sceneObj);
+    const size = new THREE.Vector3();
+    box.getSize(size);
+    const rawH = size.y > 0.05 ? size.y : PLAYER_MODEL_CONFIG.targetHeight;
+    const s = PLAYER_MODEL_CONFIG.targetHeight / rawH;
+    if (Math.abs(s - 1) > 0.025) {
+      sceneObj.scale.multiplyScalar(s);
+    }
+    root.updateMatrixWorld(true);
+    const box2 = new THREE.Box3().setFromObject(sceneObj);
+    if (Number.isFinite(box2.min.y)) {
+      sceneObj.position.y -= box2.min.y;
+    }
+  }
+
+  function mountLoadedGltf(gltf, urlUsed) {
+    activeModelUrl = urlUsed;
+    gltfScene = gltf.scene;
+    modelRoot = new THREE.Group();
+    modelRoot.name = 'Survivor_ModelRoot';
+    if (modelRotationY) modelRoot.rotation.y = modelRotationY;
+    modelRoot.add(gltfScene);
+
+    modelMeshes.length = 0;
+    gltfScene.traverse((obj) => {
+      if (!obj.isMesh) return;
+      obj.frustumCulled = false;
+      obj.castShadow = shadowsEnabled;
+      obj.receiveShadow = shadowsEnabled;
+      modelMeshes.push(obj);
+
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m) continue;
+        if (m.map) m.map.anisotropy = 4;
+        if (m.normalMap) m.normalMap.anisotropy = 4;
+      }
+    });
+
+    normalizeModelTransform(modelRoot, gltfScene);
+    hideProceduralBody();
+    playerMesh.add(modelRoot);
+    playerMesh.updateMatrixWorld(true);
+
+    // Если рюкзак в модели вынесен отдельным мешем — привязываем видимость к сбросу;
+    // если запечён в единый меш (tressa-pin-small.glb), оставляем null без поломки логики сброса.
+    backpackNode =
+      gltfScene.getObjectByName('Survivor_Backpack') ||
+      gltfScene.getObjectByName('Backpack') ||
+      null;
+    if (backpackNode) {
+      backpackNode.visible = desiredBackpackVisible;
+    }
+
+    setupSockets();
+    attachSecondaryGearSlots();
+    setupAnimations(gltf.animations || []);
+
+    loaded = true;
+
+    equipHand('R', pendingRightHand);
+    equipHand('L', pendingLeftHand);
+
+    console.info(
+      `[PlayerModel] ✓ Загружен ${urlUsed} (${modelMeshes.length} меш., источник анимаций: ${animSourceKind}, клипы: ${JSON.stringify(boundClipNames)}, SocketR: ${weaponSocketR ? weaponSocketR.name : 'нет'}, BackpackMesh: ${backpackNode ? backpackNode.name : 'запечён в тело'})`
+    );
+  }
+
+  function loadUrl(url) {
+    return new Promise((resolve, reject) => {
+      loader.load(url, resolve, undefined, reject);
+    });
+  }
+
   function load() {
     if (loadPromise) return loadPromise;
 
-    loadPromise = new Promise((resolve) => {
-      loader.load(
-        modelUrl,
-        (gltf) => {
-          try {
-            gltfScene = gltf.scene;
-            modelRoot = new THREE.Group();
-            modelRoot.name = 'Survivor_ModelRoot';
-            if (modelRotationY) modelRoot.rotation.y = modelRotationY;
-            modelRoot.add(gltfScene);
+    loadPromise = (async () => {
+      const urlsToTry = [modelUrl];
+      if (fallbackUrl && fallbackUrl !== modelUrl) urlsToTry.push(fallbackUrl);
 
-            modelMeshes.length = 0;
-            gltfScene.traverse((obj) => {
-              if (!obj.isMesh) return;
-              obj.frustumCulled = false;
-              obj.castShadow = shadowsEnabled;
-              obj.receiveShadow = shadowsEnabled;
-              modelMeshes.push(obj);
-
-              const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-              for (const m of mats) {
-                if (!m) continue;
-                if (m.map) m.map.anisotropy = 4;
-                if (m.normalMap) m.normalMap.anisotropy = 4;
-              }
-            });
-
-            hideProceduralBody();
-            playerMesh.add(modelRoot);
-            playerMesh.updateMatrixWorld(true);
-
-            backpackNode = gltfScene.getObjectByName('Survivor_Backpack') || null;
-            if (backpackNode) {
-              backpackNode.visible = desiredBackpackVisible;
-            }
-
-            setupSockets();
-            attachSecondaryGearSlots();
-            setupAnimations(gltf.animations || []);
-
-            loaded = true;
-
-            // Применяем состояние рук, запрошенное до завершения загрузки
-            equipHand('R', pendingRightHand);
-            equipHand('L', pendingLeftHand);
-
-            const clipNames = (gltf.animations || []).map((c) => c.name);
-            console.info(
-              `[PlayerModel] ✓ Загружен ${modelUrl} (${modelMeshes.length} меш., анимации: [${clipNames.join(', ')}], Weapon_Socket: ${weaponSocketR ? weaponSocketR.name : 'нет'}, Backpack: ${backpackNode ? 'да' : 'нет'})`
-            );
-            resolve(true);
-          } catch (err) {
-            console.warn(
-              `[PlayerModel] Ошибка инициализации ${modelUrl} — используется процедурная модель:`,
-              err
-            );
-            resolve(false);
-          }
-        },
-        undefined,
-        (err) => {
-          console.warn(
-            `[PlayerModel] Не удалось загрузить ${modelUrl} — используется процедурная модель:`,
-            err
-          );
-          resolve(false);
+      for (const url of urlsToTry) {
+        try {
+          const gltf = await loadUrl(url);
+          mountLoadedGltf(gltf, url);
+          return true;
+        } catch (err) {
+          console.warn(`[PlayerModel] Не удалось загрузить ${url}:`, err);
         }
-      );
-    });
+      }
+      console.warn('[PlayerModel] Используется процедурная модель игрока (фоллбэк)');
+      return false;
+    })();
 
     return loadPromise;
   }
@@ -649,5 +752,6 @@ export function createPlayerModel({
     getActiveHandSockets,
     getWeaponSocket: () => weaponSocketR,
     getBackpackNode: () => backpackNode,
+    getAnimationInfo: () => ({ url: activeModelUrl, source: animSourceKind, clips: { ...boundClipNames } }),
   };
 }

@@ -1852,17 +1852,32 @@ export function createFaunaSystem(ctx) {
     }
 
     if (btnAttack) {
-      if (playerSafe) {
+      const handWeapon = state.tools.find(
+        (t) =>
+          (t.slot === 'handR' || t.slot === 'handL') &&
+          (t.toolType === 'spear' || t.toolType === 'axe' || t.toolType === 'knife') &&
+          t.durability > 0
+      );
+      const bowInHand = state.tools.some(
+        (t) => (t.slot === 'handR' || t.slot === 'handL') && t.toolType === 'bow' && t.durability > 0
+      );
+      if (playerSafe || !handWeapon || bowInHand) {
         btnAttack.classList.add('hidden');
       } else {
         const target = findNearestTargetInReach();
+        const lblEl = btnAttack.querySelector('.atk-label');
         if (target) {
-          btnAttack.textContent = `Удар: ${target.stats.label}`;
-          btnAttack.classList.toggle('poisoned', !!(target.weapon && target.weapon.poisonCharges > 0));
-          btnAttack.classList.remove('hidden');
+          if (lblEl) lblEl.textContent = target.stats.label;
+          else btnAttack.textContent = `Удар: ${target.stats.label}`;
+          btnAttack.classList.add('has-target');
+          btnAttack.classList.toggle('poisoned', !!(handWeapon.poisonCharges > 0));
         } else {
-          btnAttack.classList.add('hidden');
+          if (lblEl) lblEl.textContent = 'Удар';
+          else btnAttack.textContent = 'Удар';
+          btnAttack.classList.remove('has-target');
+          btnAttack.classList.toggle('poisoned', !!(handWeapon.poisonCharges > 0));
         }
+        btnAttack.classList.remove('hidden');
       }
     }
   }

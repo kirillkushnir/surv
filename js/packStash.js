@@ -387,6 +387,9 @@ export function createPackStashSystem(ctx) {
     dropBackpack,
     pickupDroppedPack,
     interactWithDroppedPack,
+    eatFromPack,
+    takeResourceFromPack,
+    takeToolFromPack,
     serialize,
     restore,
   };

@@ -336,7 +336,11 @@ export function createPlayerAnimator({ scene, playerMesh, world, playerModel = n
     }
   }
 
-  function update(dt, now, { x, z, rotY, moving, sprinting, speedRatio = 1, fishing, wetness }) {
+  function update(
+    dt,
+    now,
+    { x, z, rotY, moving, sprinting, crouching = false, aimingBow = false, speedRatio = 1, fishing, wetness }
+  ) {
     updateParticles(dt);
 
     const ud = playerMesh.userData;
@@ -346,7 +350,7 @@ export function createPlayerAnimator({ scene, playerMesh, world, playerModel = n
     if (playerModel && playerModel.isLoaded()) {
       playerMesh.position.set(x, baseY, z);
       playerMesh.rotation.set(0, rotY, 0);
-      playerModel.update(dt, { moving, sprinting, speedRatio });
+      playerModel.update(dt, { moving, sprinting, crouching, aimingBow, speedRatio });
       return;
     }
 

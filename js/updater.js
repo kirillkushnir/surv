@@ -15,17 +15,27 @@ function normalizeVer(v) {
   return String(v || '0.0.0').trim().replace(/^v/i, '');
 }
 
+function parseSemver(v) {
+  const clean = normalizeVer(v);
+  const m = clean.match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(?:[\s\-_.]*(.+))?$/);
+  if (!m) return { nums: [0, 0, 0], pre: '' };
+  return {
+    nums: [parseInt(m[1], 10) || 0, parseInt(m[2], 10) || 0, parseInt(m[3], 10) || 0],
+    pre: (m[4] || '').trim().toLowerCase(),
+  };
+}
+
 export function isNewerVersion(remote, current) {
-  const r = normalizeVer(remote).split('.').map((n) => parseInt(n, 10) || 0);
-  const c = normalizeVer(current).split('.').map((n) => parseInt(n, 10) || 0);
-  const len = Math.max(r.length, c.length);
-  for (let i = 0; i < len; i++) {
-    const a = r[i] || 0;
-    const b = c[i] || 0;
-    if (a > b) return true;
-    if (a < b) return false;
+  const r = parseSemver(remote);
+  const c = parseSemver(current);
+  for (let i = 0; i < 3; i++) {
+    if (r.nums[i] > c.nums[i]) return true;
+    if (r.nums[i] < c.nums[i]) return false;
   }
-  return false;
+  // Релиз без суффикса (1.9.0) новее беты (1.9.0 Beta)
+  if (!r.pre && c.pre) return true;
+  if (r.pre && !c.pre) return false;
+  return r.pre > c.pre;
 }
 
 /**

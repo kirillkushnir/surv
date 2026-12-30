@@ -6,9 +6,10 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>WILD // Выживание v1.8.7</title>
+  <title>WILD // Выживание 1.9.0 Beta</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23101613'/%3E%3Cpath d='M16 5l9 18H7z' fill='%23b82924'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./style.css" />
-<script type="importmap">
+  <script type="importmap">
     {
       "imports": {
         "three": "./js/lib/three.module.js"
@@ -17,130 +18,191 @@
   </script>
 </head>
 <body>
- <canvas id="game-canvas"></canvas>
+  <canvas id="game-canvas"></canvas>
   <div id="atmo-vignette"></div>
   <canvas id="rain-lens"></canvas>
-  <div id="fps-pill" class="pill hidden">60 FPS</div>
-
-  <!-- Экран предзагрузки и компиляции шейдеров -->
-  <div id="boot-loader">
-    <div class="boot-box">
-      <div class="boot-title">WILD // Выживание</div>
-      <div id="boot-status" class="boot-status">Подготовка мира...</div>
-      <div class="track boot-track"><div id="boot-fill" class="fill"></div></div>
-    </div>
-  </div>
-
-  <!-- Верхний HUD -->
-<div id="hud-top">
-    <div class="top-row">
-      <div class="pill" id="clock-pill">День 1 · 08:00</div>
-      <div class="pill" id="weather-pill">Ясно</div>
-      <div class="pill" id="soil-pill">Чернозём</div>
-    </div>
-<div class="stats-grid">
-  <div class="stat-bar"><span>Здоровье</span><div class="track"><div id="bar-health" class="fill"></div></div></div>
-      <div class="stat-bar"><span>Голод</span><div class="track"><div id="bar-hunger" class="fill"></div></div></div>
-      <div class="stat-bar"><span>Жажда</span><div class="track"><div id="bar-thirst" class="fill"></div></div></div>
-      <div class="stat-bar"><span>Бодрость</span><div class="track"><div id="bar-sleep" class="fill"></div></div></div>
-      <div class="stat-bar"><span>Силы</span><div class="track"><div id="bar-stamina" class="fill"></div></div></div>
-      <div class="stat-bar"><span>Нужда</span><div class="track"><div id="bar-toilet" class="fill"></div></div></div>
-    </div>
-        <!-- Кнопки поворота камеры -->
-<div class="cam-controls">
-      <button id="btn-cam-mode" class="cam-btn" style="font-size:11px;font-weight:700;" title="Переключить камеру (V)">3-е</button>
-      <button id="btn-rot-left" class="cam-btn" title="Повернуть камеру (Q)">⟲</button>
-      <button id="btn-rot-right" class="cam-btn" title="Повернуть камеру (E)">⟳</button>
-      <button id="btn-pause" class="cam-btn" title="Пауза (Esc)">⏸</button>
-    </div>
-  </div>
-
-<!-- Интерактивная панель рыбалки -->
-  <div id="fishing-bar" class="hidden">
-    <div class="fish-head">
-      <div id="fishing-label">Ждём поклёвку...</div>
-      <button id="btn-fish-cancel" class="fish-cancel-btn" title="Смотать удочку">✕</button>
-    </div>
-    <div id="fishing-species" class="fish-sub">Наживка...</div>
-    <div class="track"><div id="fishing-fill" class="fill"></div></div>
-    <div id="fishing-tension-wrap" class="fish-tension hidden">
-      <span>Натяжение лески</span>
-      <div class="track"><div id="fishing-tension-fill" class="fill"></div></div>
-    </div>
-    <button id="btn-fish-action" class="fish-action-btn">Ждём поклёвку...</button>
-  </div>
-
-  <!-- Кнопки при нахождении на дереве -->
-  <div id="climb-hud" class="hidden">
-    <button id="btn-loot-nest" class="round-btn accent-btn hidden">Забрать яйца</button>
-    <button id="btn-descend" class="round-btn">Слезть с дерева</button>
-  </div>
-
-  <!-- Вспышка экрана при укусе / уроне -->
   <div id="damage-flash"></div>
 
-
-  <!-- Компас сверху по центру -->
-  <div id="compass-bar">
-    <canvas id="compass-canvas" width="220" height="26"></canvas>
-  </div>
-
-  <!-- Миникарта памяти (тап — открыть на весь экран) -->
-  <div id="minimap-wrap" title="Открыть карту">
-    <canvas id="minimap-canvas" width="116" height="116"></canvas>
-  </div>
-
-  <!-- Полноэкранная карта памяти -->
-  <div id="fullmap-overlay" class="radial-overlay hidden"></div>
-
-  <!-- Лента уведомлений -->
-  <div id="toast-box"></div>
-<!-- Кнопка бега над джойстиком -->
-  <button id="btn-sprint" class="sprint-btn" title="Бег (Shift)">Бег</button>
-  <!-- Фиксированный джойстик слева внизу -->
-  <div id="joy-pad">
-    <div id="joy-thumb"></div>
-  </div>
-<!-- Панель рук (левая/правая) и кнопка выстрела из лука -->
-<div id="hands-hud">
-    <button id="btn-pickup" class="pickup-btn hidden">Подобрать</button>
-    <button id="btn-drop-pack" class="drop-pack-btn hidden">Снять рюкзак</button>
-    <button id="btn-attack" class="attack-btn hidden">Удар</button>
-    <button id="btn-shoot" class="shoot-btn hidden">Выстрел (0)</button>
-    <button id="btn-torch" class="torch-btn hidden">Зажечь факел</button>
-    <button id="btn-drink" class="drink-btn hidden">Попить 💧</button>
-    <div class="hands-row">
-      <button id="btn-hand-l" class="hand-btn" title="Левая рука">
-        <span class="hand-icon mirror"></span>
-        <span class="hand-label">Пусто</span>
-      </button>
-      <button id="btn-hand-r" class="hand-btn" title="Правая рука">
-        <span class="hand-icon"></span>
-        <span class="hand-label">Пусто</span>
-      </button>
+  <!-- Экран предзагрузки и компиляции шейдеров (Alder County Winter style) -->
+  <div id="boot-loader">
+    <div class="boot-brand">
+      <div class="boot-logo">WILD</div>
+      <div class="boot-edition">ВЫЖИВАНИЕ · 1.9.0 BETA</div>
+    </div>
+    <div class="boot-bottom">
+      <div id="boot-status" class="boot-status">ЗАГРУЗКА ДАННЫХ МЕСТНОСТИ…</div>
+      <div class="boot-track"><div id="boot-fill" class="boot-fill"></div></div>
+      <div class="boot-tip">Мокрая одежда быстро снижает температуру тела — держись рядом с костром под навесом.</div>
     </div>
   </div>
-  <!-- Кнопки действий справа внизу -->
-  <div id="hud-actions">
-    <button id="btn-inventory" class="round-btn">Вещи <span id="inv-count">0</span></button>
-    <button id="btn-craft" class="round-btn accent-btn">Крафт</button>
-    <button id="btn-ground" class="round-btn">Земля</button>
-    <button id="btn-rest" class="round-btn">Отдых</button>
+
+  <!-- 6-зонный тактический HUD (pointer-events: none; клики только на элементах управления) -->
+  <div id="hud-root">
+    <!-- 1. ВЕРХ-ЛЕВО: Пауза + минималистичные индикаторы состояния + статус/время -->
+    <div id="hud-tl" class="hud-zone">
+      <div class="hud-tl-row">
+        <button id="btn-pause" class="tac-icon-btn" title="Пауза (Esc)" aria-label="Пауза">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="5" width="4" height="14"/><rect x="14" y="5" width="4" height="14"/></svg>
+        </button>
+
+        <div class="vitals-row" aria-label="Показатели выживания">
+          <div class="vital-box" data-vital="health" title="Здоровье">
+            <div class="vital-fill-wrap"><div id="bar-health" class="vital-fill"></div></div>
+            <svg class="vital-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
+          </div>
+          <div class="vital-box" data-vital="hunger" title="Голод">
+            <div class="vital-fill-wrap"><div id="bar-hunger" class="vital-fill"></div></div>
+            <svg class="vital-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 6c3.5 0 6 2.7 6 6.3S15.5 19.5 12 19.5 6 15.8 6 12.3 8.5 6 12 6z"/><path d="M12 6c0-1.8 1.4-3 3-3"/></svg>
+          </div>
+          <div class="vital-box" data-vital="thirst" title="Жажда">
+            <div class="vital-fill-wrap"><div id="bar-thirst" class="vital-fill"></div></div>
+            <svg class="vital-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3s6 7.1 6 11a6 6 0 1 1-12 0c0-3.9 6-11 6-11z"/></svg>
+          </div>
+          <div class="vital-box" data-vital="sleep" title="Бодрость">
+            <div class="vital-fill-wrap"><div id="bar-sleep" class="vital-fill"></div></div>
+            <svg class="vital-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M20 14.5A8 8 0 0 1 9.5 4 7.5 7.5 0 1 0 20 14.5z"/></svg>
+          </div>
+          <div class="vital-box" data-vital="stamina" title="Стамина">
+            <div class="vital-fill-wrap"><div id="bar-stamina" class="vital-fill"></div></div>
+            <svg class="vital-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polygon points="13,3 5,14 11,14 10,21 19,10 13,10"/></svg>
+          </div>
+          <div class="vital-box" data-vital="toilet" title="Нужда">
+            <div class="vital-fill-wrap"><div id="bar-toilet" class="vital-fill"></div></div>
+            <svg class="vital-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="7" r="2.5"/><path d="M9 12h6l-1 8h-4z"/></svg>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-tl-meta">
+        <span class="meta-chip" id="clock-pill">День 1 · 08:00</span>
+        <span class="meta-chip" id="weather-pill">Ясно</span>
+        <span class="meta-chip" id="soil-pill">Чернозём</span>
+        <button id="btn-cam-mode" class="meta-btn" title="Переключить камеру (V)">3-е</button>
+        <button id="btn-rot-left" class="meta-btn desktop-only" title="Повернуть камеру (Q)">⟲</button>
+        <button id="btn-rot-right" class="meta-btn desktop-only" title="Повернуть камеру (E)">⟳</button>
+      </div>
+
+      <!-- Контейнер для чипов температуры / кровотечения / травм из js/survival.js -->
+      <div id="hud-tl-status"></div>
+    </div>
+
+    <!-- 2. ВЕРХ-ЦЕНТР: Только тонкая лента компаса (максимум 30% ширины, без FPS) -->
+    <div id="hud-tc" class="hud-zone">
+      <div id="compass-bar">
+        <canvas id="compass-canvas" width="220" height="24"></canvas>
+      </div>
+    </div>
+
+    <!-- 3. ВЕРХ-ПРАВО: Миникарта памяти + компактный счётчик FPS строго под ней -->
+    <div id="hud-tr" class="hud-zone">
+      <div id="minimap-wrap" title="Открыть карту">
+        <canvas id="minimap-canvas" width="116" height="116"></canvas>
+      </div>
+      <div id="fps-pill" class="fps-badge hidden">60 FPS</div>
+    </div>
+
+    <!-- 4. НИЗ-ЛЕВО: Джойстик движения + кнопка бега рядом (не перекрывает стик) -->
+    <div id="hud-bl" class="hud-zone">
+      <div id="joy-pad">
+        <div id="joy-thumb"></div>
+      </div>
+      <button id="btn-sprint" class="sprint-btn" title="Бег (Shift)" aria-label="Бег">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="15" cy="4.5" r="2"/><path d="M10 9l3.5-1 3.5 3-2.5 3.5 3.5 5"/><path d="M11 12.5L7.5 16l-3-1"/><path d="M7.5 10.5L10 9"/></svg>
+        <span>БЕГ</span>
+      </button>
+    </div>
+
+    <!-- 5. НИЗ-ЦЕНТР: Компактные слоты рук / быстрой экипировки максимально низко -->
+    <div id="hud-bc" class="hud-zone">
+      <div id="hands-hud">
+        <div class="quick-utility-row">
+          <button id="btn-drop-pack" class="util-pill hidden">Снять рюкзак</button>
+          <button id="btn-torch" class="util-pill hidden">Зажечь факел</button>
+          <button id="btn-drink" class="util-pill hidden">Попить</button>
+        </div>
+        <div class="hands-row">
+          <button id="btn-hand-l" class="hand-btn" title="Левая рука">
+            <span class="hand-slot-idx">Л</span>
+            <span class="hand-icon mirror"></span>
+            <span class="hand-label">Пусто</span>
+          </button>
+          <button id="btn-hand-r" class="hand-btn" title="Правая рука">
+            <span class="hand-slot-idx">П</span>
+            <span class="hand-icon"></span>
+            <span class="hand-label">Пусто</span>
+          </button>
+          <button id="btn-rest" class="hand-btn rest-slot-btn" title="Отдых и сон">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 14.5A8 8 0 0 1 9.5 4 7.5 7.5 0 1 0 20 14.5z"/></svg>
+            <span class="hand-label">Отдых</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6. НИЗ-ПРАВО: Дуга действий под большой палец -->
+    <div id="hud-br" class="hud-zone">
+      <div id="hud-actions" class="thumb-arc">
+        <!-- Кнопка атаки / стрельбы из лука (только когда оружие в руках) -->
+        <button id="btn-attack" class="arc-btn arc-combat hidden" aria-label="Атака">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20L19 5"/><path d="M15 4l5 1-1 5"/></svg>
+          <span class="atk-label">Удар</span>
+        </button>
+        <button id="btn-shoot" class="arc-btn arc-combat arc-shoot hidden" aria-label="Выстрел из лука">Выстрел (0)</button>
+
+        <!-- Постоянные кнопки: Инвентарь (Рюкзак) и Круговое меню крафта -->
+        <button id="btn-inventory" class="arc-btn arc-perm arc-inv" aria-label="Инвентарь">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M8 7V5a4 4 0 0 1 8 0v2"/><rect x="5" y="7" width="14" height="14" rx="2"/><path d="M9 12h6"/></svg>
+          <span>Рюкзак</span>
+          <span id="inv-count" class="arc-badge">0</span>
+        </button>
+
+        <button id="btn-craft" class="arc-btn arc-perm arc-craft" aria-label="Крафт">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4l-5.3 5.3 2 2 5.3-5.3a4 4 0 0 0 5.4-5.4l-2.3 2.3-2-2z"/></svg>
+          <span>Крафт</span>
+        </button>
+
+        <!-- Главная крупная контекстная кнопка (дерево, камень, вода, лут, костёр, рюкзак, земля) -->
+        <button id="btn-context" class="arc-btn arc-primary" aria-label="Действие">
+          <span class="ctx-icon"></span>
+          <span class="ctx-label">Земля</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Интерактивная панель рыбалки -->
+    <div id="fishing-bar" class="hidden">
+      <div class="fish-head">
+        <div id="fishing-label">Ждём поклёвку...</div>
+        <button id="btn-fish-cancel" class="fish-cancel-btn" title="Смотать удочку">✕</button>
+      </div>
+      <div id="fishing-species" class="fish-sub">Наживка...</div>
+      <div class="track"><div id="fishing-fill" class="fill"></div></div>
+      <div id="fishing-tension-wrap" class="fish-tension hidden">
+        <span>Натяжение лески</span>
+        <div class="track"><div id="fishing-tension-fill" class="fill"></div></div>
+      </div>
+      <button id="btn-fish-action" class="fish-action-btn">Ждём поклёвку...</button>
+    </div>
+
+    <!-- Кнопки при нахождении на дереве -->
+    <div id="climb-hud" class="hidden">
+      <button id="btn-loot-nest" class="arc-pill accent-btn hidden">Забрать яйца</button>
+      <button id="btn-descend" class="arc-pill">Слезть с дерева</button>
+    </div>
+
+    <!-- Лента уведомлений -->
+    <div id="toast-box"></div>
   </div>
 
-<!-- Круговое контекстное меню -->
-  <div id="action-menu" class="radial-overlay hidden"></div>
+  <!-- СЛОЙ z-index: 20 — Круговой крафт, контекстное меню, мини-игра, полноэкранная карта -->
+  <div id="action-menu" class="radial-overlay layer-mid hidden"></div>
+  <div id="craft-panel" class="radial-overlay layer-mid hidden"></div>
+  <div id="craft-minigame" class="radial-overlay layer-mid hidden"></div>
+  <div id="fullmap-overlay" class="radial-overlay layer-mid hidden"></div>
 
-  <!-- Круговой инвентарь и экипировка -->
-  <div id="inventory-panel" class="radial-overlay hidden"></div>
-  
-  <!-- Панель крафта и навыков -->
-<!-- Круговое меню крафта и навыков -->
-  <div id="craft-panel" class="radial-overlay hidden"></div>
-  <!-- Мини-игра крафта -->
-  <div id="craft-minigame" class="radial-overlay hidden"></div>
+  <!-- СЛОЙ z-index: 30 — Тактический инвентарь (3 колонки DayZ), сон, главное меню и пауза -->
+  <div id="inventory-panel" class="radial-overlay layer-top hidden"></div>
 
-  <!-- Оверлей сна с веками и сводкой показателей -->
   <div id="sleep-overlay" class="hidden">
     <div id="sleep-veil"></div>
     <div id="eyelid-top" class="eyelid"></div>
@@ -160,11 +222,11 @@
         <div class="sleep-stat-row"><span>Жажда</span><div class="track"><div id="sleep-bar-thirst" class="fill"></div></div></div>
         <div class="sleep-stat-row"><span>Нужда</span><div class="track"><div id="sleep-bar-toilet" class="fill"></div></div></div>
       </div>
-      <button id="btn-wake-up" class="round-btn accent-btn">Проснуться</button>
+      <button id="btn-wake-up" class="tac-act-btn primary">Проснуться</button>
     </div>
   </div>
 
-<!-- Главное меню и меню паузы -->
+  <!-- Главное меню и меню паузы -->
   <div id="menu-overlay" class="menu-overlay"></div>
 
   <script type="module" src="./js/main.js"></script>
