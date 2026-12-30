@@ -205,7 +205,8 @@ export function createRadialCraftUI(ctx) {
     const stage = document.createElement('div');
     stage.className = 'wheel-stage';
 
-    const { stageSize, nodeSize, centerSize, radius } = computeWheelGeometry(Math.max(1, recipes.length), 206);
+    const { stageSize, nodeSize, centerSize, radius, isDense } = computeWheelGeometry(Math.max(1, recipes.length), 206);
+    if (isDense) stage.classList.add('dense-wheel');
     stage.style.width = `${stageSize}px`;
     stage.style.height = `${stageSize}px`;
 

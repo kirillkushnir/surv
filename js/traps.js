@@ -180,7 +180,12 @@ const MATS = {
   boneJaw: new THREE.MeshStandardMaterial({ color: 0xded5be, roughness: 0.72 }),
   ironWood: new THREE.MeshStandardMaterial({ color: 0x423225, roughness: 0.92 }),
   baitBerry: new THREE.MeshStandardMaterial({ color: 0xb83636, roughness: 0.48 }),
+  baitApple: new THREE.MeshStandardMaterial({ color: 0xc24336, roughness: 0.42 }),
+  baitRoot: new THREE.MeshStandardMaterial({ color: 0xa3855c, roughness: 0.86 }),
   baitMeat: getOrganicMeatMaterial(),
+  baitFishRaw: new THREE.MeshStandardMaterial({ color: 0x7ba6bd, roughness: 0.34, metalness: 0.16 }),
+  baitFishSpoiled: new THREE.MeshStandardMaterial({ color: 0x627345, roughness: 0.74, metalness: 0.04 }),
+  baitFishCooked: new THREE.MeshStandardMaterial({ color: 0xb87436, roughness: 0.66 }),
   hitbox: new THREE.MeshBasicMaterial({ visible: false }),
   hareFur: new THREE.MeshStandardMaterial({ color: 0xa69b8a, roughness: 0.92 }),
   hareTail: new THREE.MeshStandardMaterial({ color: 0xebe8e0, roughness: 0.95 }),
@@ -271,15 +276,55 @@ function buildPitCoverFoliageGeo() {
   return mergeNonIdx(parts);
 }
 
+function buildBaitFishGeo() {
+  const parts = [];
+  // Вытянутое приплюснутое тело рыбы, лежащей на боку
+  const body = new THREE.SphereGeometry(0.11, 8, 6);
+  body.scale(1.65, 0.28, 0.56);
+  parts.push(body);
+  // Развилка хвоста
+  const tailTop = new THREE.ConeGeometry(0.052, 0.11, 4);
+  tailTop.rotateZ(Math.PI / 2 - 0.34);
+  tailTop.scale(1.0, 0.26, 0.8);
+  tailTop.translate(-0.185, 0.0, 0.024);
+  parts.push(tailTop);
+  const tailBot = new THREE.ConeGeometry(0.052, 0.11, 4);
+  tailBot.rotateZ(Math.PI / 2 + 0.34);
+  tailBot.scale(1.0, 0.26, 0.8);
+  tailBot.translate(-0.185, 0.0, -0.024);
+  parts.push(tailBot);
+  // Спинной плавник
+  const dorsal = new THREE.ConeGeometry(0.036, 0.075, 4);
+  dorsal.rotateX(Math.PI / 2);
+  dorsal.scale(1.2, 0.25, 0.85);
+  dorsal.translate(0.01, 0.0, 0.068);
+  parts.push(dorsal);
+  return mergeNonIdx(parts);
+}
+
+function buildBaitRootGeo() {
+  const parts = [];
+  const main = new THREE.CylinderGeometry(0.024, 0.042, 0.22, 6);
+  main.rotateZ(Math.PI / 2);
+  parts.push(main);
+  const fork = new THREE.CylinderGeometry(0.012, 0.022, 0.11, 5);
+  fork.rotateZ(Math.PI / 2 + 0.35);
+  fork.translate(-0.08, 0, 0.025);
+  parts.push(fork);
+  return mergeNonIdx(parts);
+}
+
 const GEO = {
   pitFrame: buildPitFrameGeo(),
   pitCoverSticks: buildPitCoverSticksGeo(),
   pitCoverLitter: buildPitCoverFoliageGeo(),
   hole: new THREE.CircleGeometry(0.60, 16),
   bait: createOrganicSteakGeometry(),
+  baitFish: buildBaitFishGeo(),
+  baitRoot: buildBaitRootGeo(),
   baitBerry: new THREE.SphereGeometry(0.055, 7, 5),
   brokenTwig: new THREE.CylinderGeometry(0.014, 0.017, 0.48, 4),
-  hitbox: new THREE.CylinderGeometry(0.85, 0.85, 0.52, 8),
+  hitbox: new THREE.CylinderGeometry(0.74, 0.74, 0.44, 8),
   snareRing: new THREE.TorusGeometry(0.25, 0.013, 5, 16),
   jawRing: new THREE.TorusGeometry(0.42, 0.042, 6, 12),
   box: new THREE.BoxGeometry(1, 1, 1),
@@ -289,11 +334,12 @@ const GEO = {
 };
 
 const BAIT_CONFIG = {
-  'Земляника': { group: 'herb', label: 'Земляника', hint: 'заяц, олень, кабан', mat: MATS.baitBerry },
-  'Дикое яблоко': { group: 'herb', label: 'Дикое яблоко', hint: 'олень, кабан, заяц', mat: MATS.baitBerry },
-  'Съедобный корень': { group: 'herb', label: 'Корень', hint: 'кабан, заяц, олень', mat: MATS.baitBerry },
-  'Сырое мясо': { group: 'pred', label: 'Сырое мясо', hint: 'волк, медведь, кабан', mat: MATS.baitMeat },
-  'Испорченная рыба': { group: 'pred', label: 'Тухлая рыба', hint: 'волк, медведь, кабан', mat: MATS.baitMeat },
+  'Земляника': { group: 'herb', label: 'Земляника', hint: 'заяц, олень, кабан', mat: MATS.baitBerry, geoKey: 'baitBerry' },
+  'Дикое яблоко': { group: 'herb', label: 'Дикое яблоко', hint: 'олень, кабан, заяц', mat: MATS.baitApple, geoKey: 'baitBerry' },
+  'Съедобный корень': { group: 'herb', label: 'Корень', hint: 'кабан, заяц, олень', mat: MATS.baitRoot, geoKey: 'baitRoot' },
+  'Сырое мясо': { group: 'pred', label: 'Сырое мясо', hint: 'волк, медведь, кабан', mat: MATS.baitMeat, geoKey: 'bait' },
+  'Сырая рыба': { group: 'pred', label: 'Сырая рыба', hint: 'волк, медведь, кабан', mat: MATS.baitFishRaw, geoKey: 'baitFish' },
+  'Испорченная рыба': { group: 'pred', label: 'Тухлая рыба', hint: 'волк, медведь, кабан', mat: MATS.baitFishSpoiled, geoKey: 'baitFish' },
 };
 
 function baitAttracts(baitGroup, animalType, trapType = 'pit') {
@@ -568,7 +614,7 @@ export function createTrapSystem(ctx) {
       if (trap.bait && BAIT_CONFIG[trap.bait]) {
         const cfg = BAIT_CONFIG[trap.bait];
         ud.baitMesh.material = cfg.mat;
-        const targetGeo = cfg.group === 'pred' ? GEO.bait : GEO.baitBerry;
+        const targetGeo = (cfg.geoKey && GEO[cfg.geoKey]) || (cfg.group === 'pred' ? GEO.bait : GEO.baitBerry);
         if (ud.baitMesh.geometry !== targetGeo) ud.baitMesh.geometry = targetGeo;
       }
     }
@@ -769,7 +815,12 @@ export function createTrapSystem(ctx) {
   function addBait(trap, itemName) {
     const cfg = BAIT_CONFIG[itemName];
     if (!cfg || (state.inventory[itemName] || 0) <= 0) return;
-    state.inventory[itemName]--;
+    if (itemName === 'Сырая рыба' && Array.isArray(state.rawFish) && state.rawFish.length > 0) {
+      state.rawFish.shift();
+      state.inventory['Сырая рыба'] = state.rawFish.length;
+    } else {
+      state.inventory[itemName]--;
+    }
     trap.bait = itemName;
     trap.baitGroup = cfg.group;
     syncTrapVisual(trap);

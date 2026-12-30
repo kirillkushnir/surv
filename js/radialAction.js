@@ -6,21 +6,30 @@
 export function computeWheelGeometry(nodeCount, reservedVerticalPx = 156) {
   const vw = window.innerWidth || 390;
   const vh = window.innerHeight || 844;
-  const availW = Math.max(196, vw - 52);
-  const availH = Math.max(192, vh - reservedVerticalPx);
-  const stageSize = Math.round(Math.max(192, Math.min(296, availW, availH)));
-
   const n = Math.max(1, nodeCount);
-  const maxByStage = Math.round(stageSize * 0.255);
-  const approxR = stageSize * 0.365;
-  const chord = n > 1 ? 2 * approxR * Math.sin(Math.PI / n) : stageSize * 0.32;
-  const nodeSize = Math.round(Math.max(48, Math.min(74, maxByStage, chord - 6)));
-  const maxRadius = Math.floor((stageSize - nodeSize) / 2) - 3;
-  const centerSize = Math.round(Math.max(56, Math.min(86, stageSize - nodeSize * 2 - 22)));
-  const minRadius = Math.ceil((centerSize + nodeSize) / 2) + 5;
-  const radius = Math.max(minRadius, Math.min(maxRadius, Math.round(stageSize * 0.365)));
+  const isDense = n > 7;
 
-  return { stageSize, nodeSize, centerSize, radius };
+  const availW = Math.max(196, vw - (isDense ? 36 : 52));
+  const availH = Math.max(192, vh - (isDense && vh < 480 ? Math.min(reservedVerticalPx, 158) : reservedVerticalPx));
+  const maxStage = isDense ? 326 : 296;
+  const stageSize = Math.round(Math.max(192, Math.min(maxStage, availW, availH)));
+
+  const minGap = isDense ? 7 : 6;
+  const edgePad = 3;
+  const s = n > 1 ? 2 * Math.sin(Math.PI / n) : 2;
+  const maxByStage = Math.round(stageSize * (isDense ? 0.22 : 0.255));
+  // Совместное решение: radius = (stageSize - nodeSize)/2 - edgePad и chord = radius * s >= nodeSize + minGap
+  const maxByChord = Math.floor((s * (stageSize / 2 - edgePad) - minGap) / (1 + s / 2));
+  const minNode = isDense ? 38 : 48;
+  const nodeSize = Math.round(Math.max(minNode, Math.min(74, maxByStage, maxByChord)));
+
+  const maxRadius = Math.floor((stageSize - nodeSize) / 2) - edgePad;
+  const targetRadius = Math.round(stageSize * (isDense ? 0.415 : 0.365));
+  const radius = Math.min(maxRadius, Math.max(Math.round(stageSize * 0.34), targetRadius));
+  const maxCenter = Math.floor((radius - nodeSize / 2 - 7) * 2);
+  const centerSize = Math.round(Math.max(50, Math.min(86, maxCenter)));
+
+  return { stageSize, nodeSize, centerSize, radius, isDense };
 }
 
 export function createRadialActionUI({ overlayEl, state, effectiveStaminaCost, clamp, showToast }) {

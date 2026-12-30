@@ -1,3 +1,5 @@
+import { syncGridLayout } from './inventoryGrid.js';
+
 const SAVE_KEY = 'wild_save_v1';
 
 function uint8ToBase64Url(bytes) {
@@ -161,6 +163,7 @@ export function createSaveSystem(ctx) {
         inventory: { ...state.inventory },
         rawFish: [...state.rawFish],
         tools: state.tools.map((t) => ({ ...t })),
+        gridLayout: state.gridLayout ? { ...state.gridLayout } : {},
         fishRecords: state.fishRecords ? { ...state.fishRecords } : null,
         survival: survival ? survival.serialize() : null,
       },
@@ -232,6 +235,8 @@ export function createSaveSystem(ctx) {
     state.inventory = { ...(s.inventory || {}) };
     state.rawFish = Array.isArray(s.rawFish) ? [...s.rawFish] : [];
     state.tools = Array.isArray(s.tools) ? s.tools.map((t) => ({ ...t })) : [];
+    state.gridLayout = s.gridLayout && typeof s.gridLayout === 'object' ? { ...s.gridLayout } : {};
+    syncGridLayout(state);
     if (s.fishRecords) state.fishRecords = { ...s.fishRecords };
 
     const w = data.world || {};

@@ -615,12 +615,14 @@ const state = {
   hasBackpack: false,
   hasFrontPack: false,
   hasBigBackpack: false,
+  hasFurCloak: false,
   handItem: { L: null, R: null },
   stats: { hunger: 92, thirst: 88, sleep: 95, stamina: 100, toilet: 90, health: 100, },
   skills: { crafting: 0, firemaking: 0, fishing: 0, fitness: 0, immunity: 0 },
   inventory: {},
   rawFish: [],
   tools: [],
+  gridLayout: {},
   fishing: null,
 };
 
@@ -1753,6 +1755,7 @@ const radialInv = createTacticalInventoryUI({
   world,
   getPackStash: () => packStash,
   getSurvival: () => survival,
+  getCamp: () => camp,
   BELT_TOOLS,
   PACK_TOOLS,
   EDIBLE_ITEMS,
@@ -1768,6 +1771,10 @@ const radialInv = createTacticalInventoryUI({
   getFreeHandSlot,
   equipToolToHand,
   stowToolFromHand,
+  addItem,
+  consumeOldestRawFish,
+  updateInventoryBadge,
+  placeToolIntoBestSlot,
   eatItem,
   drinkFromVessel,
   launchArrow,
@@ -3251,9 +3258,23 @@ function handleNearbyObjectTap(clientX, clientY) {
   let chosen = null;
   let farHit = null;
 
-  // Ищем по ВСЕМ пересечениям луча: предмет или оставленный рюкзак приоритетнее кроны дерева
+  const isIgnoredHitObject = (obj) => {
+    let cur = obj;
+    while (cur) {
+      if (cur.userData && cur.userData.noRaycast) return true;
+      if (cur.isPoints || cur.isSprite) return true;
+      if (cur.userData && cur.userData.interactable) break;
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  // Выбираем строго ближайший к лучу касания объект (без декоративных частиц/ореолов).
+  // Только если первым задета крона дерева, а прямо за ней лежит предмет/рюкзак — даём приоритет предмету.
   for (let i = 0; i < objHits.length; i++) {
-    let curr = objHits[i].object;
+    const hitObj = objHits[i].object;
+    if (isIgnoredHitObject(hitObj)) continue;
+    let curr = hitObj;
     while (curr && !curr.userData.interactable) curr = curr.parent;
     const t = curr && curr.userData.interactable;
     if (!t) continue;
@@ -3263,11 +3284,13 @@ function handleNearbyObjectTap(clientX, clientY) {
       if (!farHit) farHit = t;
       continue;
     }
-    if (t.kind === 'pickup' || t.kind === 'dropped_pack') {
+    if (!chosen) {
+      chosen = t;
+      if (t.kind !== 'tree') break;
+    } else if (chosen.kind === 'tree' && (t.kind === 'pickup' || t.kind === 'dropped_pack' || t.kind === 'trap')) {
       chosen = t;
       break;
     }
-    if (!chosen) chosen = t;
   }
 
   // Тап по земле: подхватываем мелкий предмет только если тап попал почти точно в него (<= 0.42 м),

@@ -43,8 +43,9 @@ const GEO = {
   cone: new THREE.ConeGeometry(0.5, 1, 7),
   rock: new THREE.DodecahedronGeometry(0.5, 0),
   ring: new THREE.RingGeometry(0.52, 0.64, 16),
-  hitBig: new THREE.CylinderGeometry(1.15, 1.15, 1.6, 8),
-  hitMed: new THREE.CylinderGeometry(0.95, 0.95, 1.0, 8),
+  hitBig: new THREE.CylinderGeometry(0.82, 0.82, 1.4, 8),
+  hitMed: new THREE.CylinderGeometry(0.54, 0.54, 0.85, 8),
+  hitTorch: new THREE.CylinderGeometry(0.24, 0.28, 1.85, 8),
 };
 
 const SMOKER_RECIPES = {
@@ -203,6 +204,8 @@ export function createCampSystem(ctx) {
     readyRing.rotation.x = -Math.PI / 2;
     readyRing.position.y = 0.05;
     readyRing.visible = false;
+    readyRing.raycast = () => {};
+    readyRing.userData.noRaycast = true;
     g.add(readyRing);
 
     const hit = new THREE.Mesh(GEO.hitBig, MATS.hitbox);
@@ -313,10 +316,12 @@ export function createCampSystem(ctx) {
     readyRing.rotation.x = -Math.PI / 2;
     readyRing.position.y = 0.05;
     readyRing.visible = false;
+    readyRing.raycast = () => {};
+    readyRing.userData.noRaycast = true;
     g.add(readyRing);
 
     const hit = new THREE.Mesh(GEO.hitMed, MATS.hitbox);
-    hit.position.y = 0.65;
+    hit.position.y = 0.52;
     g.add(hit);
 
     g.userData.waterMesh = waterMesh;
@@ -372,9 +377,9 @@ export function createCampSystem(ctx) {
     flameFx.setVisible(false);
     g.add(flameFx.group);
 
-    const hit = new THREE.Mesh(GEO.hitMed, MATS.hitbox);
-    hit.scale.set(0.75, 1.8, 0.75);
-    hit.position.y = 1.05;
+    // Компактный хитбокс строго по габаритам стойки, чтобы не перехватывать тапы по соседним ловушкам/луту
+    const hit = new THREE.Mesh(GEO.hitTorch, MATS.hitbox);
+    hit.position.y = 0.94;
     g.add(hit);
 
     g.userData.flameFx = flameFx;

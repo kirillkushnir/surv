@@ -1299,6 +1299,313 @@ body.is-bow-aiming #hud-bc {
   gap: 5px;
 }
 
+.tac-equip-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.tac-eq-slot {
+  position: relative;
+  min-height: 54px;
+  padding: 5px 6px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(20, 27, 24, 0.84);
+  color: var(--text-main);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  transition: border-color 0.12s, background 0.12s;
+}
+
+.tac-eq-slot.empty {
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.tac-eq-slot.locked {
+  opacity: 0.52;
+  background: rgba(12, 16, 15, 0.65);
+  border-color: rgba(255, 255, 255, 0.07);
+}
+
+.tac-eq-slot.selected {
+  border-color: var(--crimson-bright);
+  background: rgba(184, 41, 36, 0.28);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+}
+
+.tac-eq-slot.drop-ready,
+.tac-hand-card.drop-ready {
+  border-color: rgba(124, 214, 134, 0.85);
+  background: rgba(40, 88, 48, 0.32);
+  box-shadow: inset 0 0 8px rgba(124, 214, 134, 0.25);
+}
+
+.tac-eq-tag {
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--text-faint);
+}
+
+.tac-eq-ico {
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tac-eq-ico svg {
+  width: 100%;
+  height: 100%;
+}
+
+.tac-eq-name {
+  font-size: 10px;
+  font-weight: 700;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tac-eq-empty {
+  font-size: 9px;
+  color: var(--text-dim);
+}
+
+/* DayZ Grid-Slot контейнеры (Карманы / Накидка / Рюкзак / Схрон) */
+.dayz-container {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(12, 16, 15, 0.56);
+}
+
+.dayz-cont-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 2px 3px;
+}
+
+.dayz-cont-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--text-main);
+}
+
+.dayz-cont-title svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.dayz-cont-cap {
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.dayz-grid {
+  --grid-cell: 44px;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--grid-cols, 6), minmax(0, 1fr));
+  grid-auto-rows: var(--grid-cell);
+  gap: 2px;
+  padding: 2px;
+  border-radius: 2px;
+  background: rgba(6, 9, 8, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.dayz-grid.compact-grid {
+  --grid-cell: 38px;
+}
+
+@media (max-width: 600px) {
+  .dayz-grid {
+    --grid-cell: 42px;
+  }
+  .dayz-grid.compact-grid {
+    --grid-cell: 36px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 460px) {
+  .dayz-grid {
+    --grid-cell: 38px;
+  }
+  .dayz-grid.compact-grid {
+    --grid-cell: 34px;
+  }
+}
+
+.dayz-cell {
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.025);
+  border-radius: 2px;
+  padding: 0;
+  margin: 0;
+  cursor: default;
+  z-index: 1;
+}
+
+.dayz-cell.can-drop {
+  cursor: pointer;
+  border-color: rgba(124, 214, 134, 0.45);
+  background: rgba(60, 138, 74, 0.20);
+}
+
+.dayz-cell.can-drop:active {
+  background: rgba(94, 194, 112, 0.42);
+}
+
+.dayz-item {
+  position: relative;
+  z-index: 2;
+  padding: 3px 3px 5px;
+  border-radius: 2px;
+  border: 1px solid rgba(206, 222, 214, 0.22);
+  background: linear-gradient(180deg, rgba(30, 40, 36, 0.94), rgba(18, 25, 22, 0.96));
+  color: var(--text-main);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color 0.12s, background 0.12s, opacity 0.12s;
+}
+
+.dayz-item.selected {
+  z-index: 3;
+  border-color: var(--crimson-bright);
+  background: linear-gradient(180deg, rgba(145, 36, 32, 0.56), rgba(74, 20, 18, 0.92));
+  box-shadow: 0 0 0 1px rgba(255, 220, 216, 0.38), 0 2px 10px rgba(0, 0, 0, 0.55);
+}
+
+.dayz-item.dimmed {
+  opacity: 0.26;
+}
+
+.dayz-ico {
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.14s ease;
+}
+
+.dayz-item[data-w="2"] .dayz-ico,
+.dayz-item[data-h="2"] .dayz-ico,
+.dayz-item[data-w="3"] .dayz-ico,
+.dayz-item[data-h="3"] .dayz-ico {
+  width: 32px;
+  height: 32px;
+}
+
+.dayz-ico.is-rot svg {
+  transform: rotate(90deg);
+}
+
+.dayz-ico svg {
+  width: 100%;
+  height: 100%;
+}
+
+.dayz-name {
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1.05;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(236, 242, 238, 0.92);
+}
+
+.dayz-badge {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  padding: 0 3px;
+  border-radius: 2px;
+  background: rgba(8, 12, 11, 0.82);
+  color: #f4e2a8;
+  font-size: 8.5px;
+  font-weight: 800;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.dayz-dim-tag {
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  font-size: 7.5px;
+  font-weight: 700;
+  color: rgba(185, 202, 194, 0.65);
+  line-height: 1.1;
+}
+
+.dayz-dur {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 2px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.dayz-dur i {
+  display: block;
+  height: 100%;
+  background: #84cf78;
+}
+
+.tac-stash-block {
+  border: 1px solid rgba(168, 148, 224, 0.45);
+  background: rgba(74, 58, 122, 0.14);
+  border-radius: 3px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.tac-pack-absent-note {
+  padding: 8px 10px;
+  border-radius: 3px;
+  border: 1px dashed rgba(217, 152, 82, 0.42);
+  background: rgba(120, 74, 24, 0.16);
+  color: #f0d7b4;
+  font-size: 10px;
+  line-height: 1.35;
+}
+
 .tac-equip-pill {
   display: flex;
   align-items: center;
@@ -2402,6 +2709,21 @@ body.is-bow-aiming #hud-bc {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.wheel-stage.dense-wheel .wheel-node {
+  padding: 2px;
+  gap: 1px;
+}
+
+.wheel-stage.dense-wheel .wheel-lbl {
+  font-size: 8px;
+  line-height: 1.05;
+}
+
+.wheel-stage.dense-wheel .wheel-sub {
+  font-size: 7.5px;
+  max-width: 44px;
 }
 
 .wheel-badge {

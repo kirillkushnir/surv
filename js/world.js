@@ -204,8 +204,9 @@ export function createWorld(scene) {
     color: 0xebd79b,
     side: THREE.DoubleSide,
   });
-  const pickupHitGeo = new THREE.SphereGeometry(0.68, 6, 5);
+  const pickupHitGeo = new THREE.SphereGeometry(0.36, 6, 5);
   const pickupHitMat = new THREE.MeshBasicMaterial({ visible: false });
+  const campfireHitGeo = new THREE.CylinderGeometry(0.58, 0.62, 0.44, 8);
 
   // Единый глобальный InstancedMesh для всех маркеров лута на земле (1 draw call вместо N)
   const MAX_PICKUP_RINGS = 160;
@@ -774,6 +775,10 @@ export function createWorld(scene) {
     });
     flameFx.group.position.y = 0.06;
     group.add(flameFx.group);
+
+    const hit = new THREE.Mesh(campfireHitGeo, pickupHitMat);
+    hit.position.y = 0.22;
+    group.add(hit);
 
     const data = {
       id: `campfire_${Date.now()}_${campfires.length}`,

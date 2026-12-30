@@ -281,11 +281,19 @@ export function createFlameEffect({
   const group = new THREE.Group();
   group.name = 'unified_flame_effect';
 
+  const NO_RAYCAST = () => {};
+  const disableRay = (obj) => {
+    if (!obj) return;
+    obj.raycast = NO_RAYCAST;
+    obj.userData.noRaycast = true;
+  };
+
   let emberBed = null;
   if (withEmbers) {
     emberBed = new THREE.Mesh(res.emberBedGeo, res.emberBedMat);
     emberBed.position.y = 0.015;
     emberBed.scale.setScalar(scale);
+    disableRay(emberBed);
     group.add(emberBed);
   }
 
@@ -293,12 +301,14 @@ export function createFlameEffect({
   flameOuter.position.y = 0.02 * scale;
   flameOuter.scale.setScalar(scale);
   flameOuter.renderOrder = 3;
+  disableRay(flameOuter);
   group.add(flameOuter);
 
   const flameInner = new THREE.Mesh(res.flameInnerGeo, res.flameInnerMat);
   flameInner.position.y = 0.01 * scale;
   flameInner.scale.setScalar(scale);
   flameInner.renderOrder = 4;
+  disableRay(flameInner);
   group.add(flameInner);
 
   // Мелкие живые круглые искорки (1 draw call, без жёлтых квадратов)
@@ -330,6 +340,7 @@ export function createFlameEffect({
     sparkPoints = new THREE.Points(sparkGeo, sparkMat);
     sparkPoints.frustumCulled = false;
     sparkPoints.renderOrder = 5;
+    disableRay(sparkPoints);
     group.add(sparkPoints);
   }
 
@@ -352,6 +363,7 @@ export function createFlameEffect({
     });
     smokePoints = new THREE.Points(smokeGeo, smokeMat);
     smokePoints.frustumCulled = false;
+    disableRay(smokePoints);
     group.add(smokePoints);
   }
 
