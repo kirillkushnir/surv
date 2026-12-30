@@ -6,6 +6,7 @@ import {
   countAvailable,
   canCraft,
 } from './craft.js';
+import { computeWheelGeometry } from './radialAction.js';
 
 const CAT_ICONS = {
   tools: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4l6 6-2 2-6-6 2-2z"/><path d="M13 7L4 16l4 4 9-9"/></svg>`,
@@ -133,17 +134,22 @@ export function createRadialCraftUI(ctx) {
     const stage = document.createElement('div');
     stage.className = 'wheel-stage';
 
-    const center = document.createElement('button');
-    center.className = 'wheel-center';
-    center.innerHTML = `<span>Разделы</span><small>${onlyNew ? 'новое' : 'все'}</small>`;
-    stage.appendChild(center);
-
     const nodes = [
       ...CRAFT_CATEGORIES.map((c) => ({ ...c, isSkills: false })),
       { id: 'skills', name: 'Навыки', subtitle: 'Прогресс от повторений', isSkills: true },
     ];
 
-    const radius = 104;
+    const { stageSize, nodeSize, centerSize, radius } = computeWheelGeometry(nodes.length, 152);
+    stage.style.width = `${stageSize}px`;
+    stage.style.height = `${stageSize}px`;
+
+    const center = document.createElement('button');
+    center.className = 'wheel-center';
+    center.style.width = `${centerSize}px`;
+    center.style.height = `${centerSize}px`;
+    center.innerHTML = `<span>Разделы</span><small>${onlyNew ? 'новое' : 'все'}</small>`;
+    stage.appendChild(center);
+
     nodes.forEach((node, idx) => {
       const angle = (idx / nodes.length) * Math.PI * 2 - Math.PI / 2;
       const x = Math.cos(angle) * radius;
@@ -164,7 +170,9 @@ export function createRadialCraftUI(ctx) {
 
       const btn = document.createElement('button');
       btn.className = `wheel-node ${readyCount > 0 ? 'can-craft' : ''}`;
-      btn.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      btn.style.width = `${nodeSize}px`;
+      btn.style.height = `${nodeSize}px`;
+      btn.style.transform = `translate(calc(-50% + ${x.toFixed(1)}px), calc(-50% + ${y.toFixed(1)}px))`;
       btn.innerHTML = `
         <span class="wheel-ico">${CAT_ICONS[node.id] || ''}</span>
         <span class="wheel-lbl">${node.name}</span>
@@ -197,8 +205,14 @@ export function createRadialCraftUI(ctx) {
     const stage = document.createElement('div');
     stage.className = 'wheel-stage';
 
+    const { stageSize, nodeSize, centerSize, radius } = computeWheelGeometry(Math.max(1, recipes.length), 206);
+    stage.style.width = `${stageSize}px`;
+    stage.style.height = `${stageSize}px`;
+
     const center = document.createElement('button');
     center.className = 'wheel-center back-hub';
+    center.style.width = `${centerSize}px`;
+    center.style.height = `${centerSize}px`;
     center.innerHTML = `<span>← Назад</span><small>к разделам</small>`;
     center.onclick = () => {
       view = 'root';
@@ -222,9 +236,8 @@ export function createRadialCraftUI(ctx) {
       selectedRecipeId = firstMissingOrReady.id;
     }
 
-    const radius = recipes.length >= 6 ? 108 : 100;
     recipes.forEach((recipe, idx) => {
-      const angle = (idx / recipes.length) * Math.PI * 2 - Math.PI / 2;
+      const angle = recipes.length === 1 ? -Math.PI / 2 : (idx / recipes.length) * Math.PI * 2 - Math.PI / 2;
       const x = Math.cos(angle) * radius;
       const y = Math.sin(angle) * radius;
 
@@ -235,7 +248,9 @@ export function createRadialCraftUI(ctx) {
 
       const btn = document.createElement('button');
       btn.className = `wheel-node ${ready ? 'can-craft' : ''} ${owned ? 'is-owned' : ''} ${selected ? 'selected' : ''}`;
-      btn.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      btn.style.width = `${nodeSize}px`;
+      btn.style.height = `${nodeSize}px`;
+      btn.style.transform = `translate(calc(-50% + ${x.toFixed(1)}px), calc(-50% + ${y.toFixed(1)}px))`;
       btn.innerHTML = `
         <span class="wheel-lbl">${recipe.short || recipe.name}</span>
         ${owned ? `<span class="wheel-badge owned">✓</span>` : ''}
@@ -281,6 +296,10 @@ export function createRadialCraftUI(ctx) {
       executeCraft(rec);
     };
   }
+
+  window.addEventListener('resize', () => {
+    if (!panelEl.classList.contains('hidden')) render();
+  });
 
   return { open, refresh, close };
 }

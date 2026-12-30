@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { WATER_LEVEL, getHeightAt, getPondFactor } from './world.js';
 import { createFlameEffect } from './fireEffect.js';
+import { mergeGroupByMaterial } from './meshMerge.js';
 
 // === ПОСТРОЙКИ ЛАГЕРЯ v1.7: НАВЕС, СУШИЛКА, СХРОН, ЧАСТОКОЛ, ВОДОСБОР, ФАКЕЛЬНАЯ СТОЙКА, КОЛЬЯ ===
 
@@ -170,6 +171,7 @@ export function createCampSystem(ctx) {
     const hit = new THREE.Mesh(GEO.hitBig, MATS.hitbox);
     hit.position.y = 1.0;
     g.add(hit);
+    mergeGroupByMaterial(g, { skipSet: new Set([hit]) });
     return g;
   }
 
@@ -182,6 +184,7 @@ export function createCampSystem(ctx) {
     }
     addMesh(g, GEO.cyl, MATS.pole, [0, 1.62, 0], [0.09, 2.25, 0.09], [0, 0, Math.PI / 2]);
     addMesh(g, GEO.cyl, MATS.pole, [0, 1.15, 0], [0.07, 2.05, 0.07], [0, 0, Math.PI / 2]);
+    mergeGroupByMaterial(g, { forceCastShadow: false });
 
     const slotMeshes = [];
     for (let i = 0; i < 4; i++) {
@@ -189,7 +192,7 @@ export function createCampSystem(ctx) {
       const hang = new THREE.Group();
       hang.position.set(sx, 1.38, 0);
       addMesh(hang, GEO.cyl, MATS.rope, [0, 0.14, 0], [0.025, 0.26, 0.025], null, false, false);
-      const itemMesh = addMesh(hang, GEO.box, MATS.meatRaw, [0, -0.1, 0], [0.22, 0.34, 0.09]);
+      const itemMesh = addMesh(hang, GEO.box, MATS.meatRaw, [0, -0.1, 0], [0.22, 0.34, 0.09], null, false, false);
       hang.visible = false;
       hang.userData.itemMesh = itemMesh;
       g.add(hang);
@@ -264,6 +267,7 @@ export function createCampSystem(ctx) {
     const hit = new THREE.Mesh(GEO.hitMed, MATS.hitbox);
     hit.position.y = 0.35;
     g.add(hit);
+    mergeGroupByMaterial(g, { skipSet: new Set([hit]), forceCastShadow: false });
     return g;
   }
 
@@ -283,27 +287,25 @@ export function createCampSystem(ctx) {
     hit.scale.set(1.25, 1.15, 0.55);
     hit.position.y = 1.05;
     g.add(hit);
+    mergeGroupByMaterial(g, { skipSet: new Set([hit]) });
     return g;
   }
 
   // === 5. СБОРЩИК ДОЖДЕВОЙ ВОДЫ (v1.7) ===
   function buildRainCatcherMesh() {
     const g = new THREE.Group();
-    // 4 стойки каркаса
     for (const [sx, sz] of [[-0.56, -0.56], [0.56, -0.56], [-0.56, 0.56], [0.56, 0.56]]) {
-      addMesh(g, GEO.cyl, MATS.pole, [sx, 0.58, sz], [0.09, 1.18, 0.09]);
+      addMesh(g, GEO.cyl, MATS.pole, [sx, 0.58, sz], [0.09, 1.18, 0.09], null, false, true);
     }
-    // Воронка из коры/шкуры под углом к центру
-    addMesh(g, GEO.box, MATS.hideRoof, [0, 0.94, -0.34], [1.14, 0.05, 0.7], [0.46, 0, 0]);
-    addMesh(g, GEO.box, MATS.hideRoof, [0, 0.94, 0.34], [1.14, 0.05, 0.7], [-0.46, 0, 0]);
-    addMesh(g, GEO.box, MATS.hideRoof, [-0.34, 0.94, 0], [0.7, 0.05, 1.14], [0, 0, -0.46]);
-    addMesh(g, GEO.box, MATS.hideRoof, [0.34, 0.94, 0], [0.7, 0.05, 1.14], [0, 0, 0.46]);
+    addMesh(g, GEO.box, MATS.hideRoof, [0, 0.94, -0.34], [1.14, 0.05, 0.7], [0.46, 0, 0], false, true);
+    addMesh(g, GEO.box, MATS.hideRoof, [0, 0.94, 0.34], [1.14, 0.05, 0.7], [-0.46, 0, 0], false, true);
+    addMesh(g, GEO.box, MATS.hideRoof, [-0.34, 0.94, 0], [0.7, 0.05, 1.14], [0, 0, -0.46], false, true);
+    addMesh(g, GEO.box, MATS.hideRoof, [0.34, 0.94, 0], [0.7, 0.05, 1.14], [0, 0, 0.46], false, true);
 
-    // Нижняя ёмкость (бадья)
-    addMesh(g, GEO.cyl, MATS.basin, [0, 0.28, 0], [0.76, 0.52, 0.76]);
+    addMesh(g, GEO.cyl, MATS.basin, [0, 0.28, 0], [0.76, 0.52, 0.76], null, false, true);
     addMesh(g, GEO.cyl, MATS.rope, [0, 0.34, 0], [0.79, 0.06, 0.79], null, false, false);
+    mergeGroupByMaterial(g, { forceCastShadow: false });
 
-    // Поверхность воды внутри ёмкости (растёт по мере наполнения)
     const waterMesh = addMesh(g, GEO.cyl, MATS.waterClean, [0, 0.35, 0], [0.66, 0.06, 0.66], null, false, false);
     waterMesh.visible = false;
 
@@ -335,9 +337,7 @@ export function createCampSystem(ctx) {
   // === 6. ФАКЕЛЬНАЯ СТОЙКА (тонкий круглый кол, смоляная обмотка и единый живой огонь) ===
   function buildTorchStandMesh() {
     const g = new THREE.Group();
-    // Тонкий круглый деревянный кол (в ~2 раза тоньше старого бруса)
-    addMesh(g, GEO.cyl, MATS.logDark, [0, 0.90, 0], [0.088, 1.84, 0.088]);
-    // 3 тонкие упорные подпорки у основания
+    addMesh(g, GEO.cyl, MATS.logDark, [0, 0.90, 0], [0.088, 1.84, 0.088], null, false, true);
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2 + 0.25;
       addMesh(
@@ -346,16 +346,17 @@ export function createCampSystem(ctx) {
         MATS.pole,
         [Math.cos(a) * 0.16, 0.24, Math.sin(a) * 0.16],
         [0.048, 0.56, 0.048],
-        [Math.sin(a) * 0.44, 0, -Math.cos(a) * 0.44]
+        [Math.sin(a) * 0.44, 0, -Math.cos(a) * 0.44],
+        false,
+        true
       );
     }
 
-    // Перевязанная верёвкой тёмная смоляная/промасленная головка факела
     addMesh(g, GEO.cyl, MATS.rope, [0, 1.72, 0], [0.108, 0.06, 0.108], null, false, false);
-    addMesh(g, GEO.cyl, MATS.charred, [0, 1.84, 0], [0.165, 0.22, 0.165]);
+    addMesh(g, GEO.cyl, MATS.charred, [0, 1.84, 0], [0.165, 0.22, 0.165], null, false, false);
     addMesh(g, GEO.cyl, MATS.rope, [0, 1.84, 0], [0.172, 0.035, 0.172], null, false, false);
+    mergeGroupByMaterial(g, { forceCastShadow: false });
 
-    // Единое мягкое объёмное пламя и круглые искорки (без жёсткого жёлтого конуса)
     const flameFx = createFlameEffect({
       scale: 0.44,
       intensity: 3.6,
@@ -392,32 +393,29 @@ export function createCampSystem(ctx) {
   // === 7. ОБОРОНИТЕЛЬНЫЕ КОЛЬЯ / РОГАТКА (v1.7) ===
   function buildSpikesMesh() {
     const g = new THREE.Group();
-    // Поперечное опорное бревно
-    addMesh(g, GEO.cyl, MATS.logDark, [0, 0.18, 0], [0.24, 2.25, 0.24], [0, 0, Math.PI / 2]);
+    addMesh(g, GEO.cyl, MATS.logDark, [0, 0.18, 0], [0.24, 2.25, 0.24], [0, 0, Math.PI / 2], false, true);
 
-    // 5 заострённых кольев, направленных наружу (+Z)
     for (let i = -2; i <= 2; i++) {
       const lx = i * 0.44;
       const stake = new THREE.Group();
       stake.position.set(lx, 0.18, 0);
       stake.rotation.x = 0.68;
-      addMesh(stake, GEO.cyl, MATS.pole, [0, 0.42, 0], [0.12, 1.18, 0.12]);
-      addMesh(stake, GEO.cone, MATS.spikeTip, [0, 1.16, 0], [0.13, 0.34, 0.13]);
+      addMesh(stake, GEO.cyl, MATS.pole, [0, 0.42, 0], [0.12, 1.18, 0.12], null, false, true);
+      addMesh(stake, GEO.cone, MATS.spikeTip, [0, 1.16, 0], [0.13, 0.34, 0.13], null, false, true);
       g.add(stake);
 
       if (i % 2 === 0) {
-        // Задняя упорная стойка
-        addMesh(g, GEO.cyl, MATS.logDark, [lx, 0.22, -0.24], [0.1, 0.72, 0.1], [-0.55, 0, 0]);
+        addMesh(g, GEO.cyl, MATS.logDark, [lx, 0.22, -0.24], [0.1, 0.72, 0.1], [-0.55, 0, 0], false, true);
       }
     }
 
-    // Обвязка верёвкой
     addMesh(g, GEO.box, MATS.rope, [0, 0.22, 0.04], [2.05, 0.06, 0.14], null, false, false);
 
     const hit = new THREE.Mesh(GEO.hitBig, MATS.hitbox);
     hit.scale.set(1.15, 0.7, 0.7);
     hit.position.y = 0.55;
     g.add(hit);
+    mergeGroupByMaterial(g, { skipSet: new Set([hit]), forceCastShadow: false });
     return g;
   }
 
@@ -1079,6 +1077,7 @@ export function createCampSystem(ctx) {
   function update(dt) {
     const rain = getRainIntensity ? getRainIntensity() : 0;
     const now = performance.now();
+    let activeTorchLights = 0;
 
     for (let i = structures.length - 1; i >= 0; i--) {
       const s = structures[i];
@@ -1126,7 +1125,7 @@ export function createCampSystem(ctx) {
         continue;
       }
 
-      // 3. Факельная стойка
+      // 3. Факельная стойка (лимит до 2 ближайших PointLight в лагере ради мобильного FPS)
       if (s.structType === 'torch_stand' && s.lit) {
         const sheltered = isUnderCanopy(s.x, s.z);
         const rainDrain = rain > 0.2 && !sheltered ? rain * 0.12 : 0;
@@ -1139,12 +1138,14 @@ export function createCampSystem(ctx) {
         }
         const { flameFx } = s.mesh.userData;
         const distP = Math.hypot(s.x - state.x, s.z - state.z);
+        const allowLight = distP < 28 && activeTorchLights < 2;
+        if (allowLight) activeTorchLights++;
         if (flameFx) {
           flameFx.update(dt, now, {
             active: true,
             fuelRatio: Math.max(0.25, (s.fuel || 0) / 100),
             phaseOffset: s.x * 1.9 + s.z * 1.3,
-            lightEnabled: distP < 36,
+            lightEnabled: allowLight,
           });
         }
         continue;

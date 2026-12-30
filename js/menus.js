@@ -324,13 +324,13 @@ export function createMenuSystem({
     overlayEl.innerHTML = `
       <div class="ac-settings-screen">
         <div class="ac-settings-top">
+          <div class="ac-screen-heading">НАСТРОЙКИ</div>
           <div class="ac-tabs" role="tablist">
             <button type="button" class="ac-tab ${settingsTab === 'game' ? 'active' : ''}" data-tab="game">ИГРА</button>
             <button type="button" class="ac-tab ${settingsTab === 'video' ? 'active' : ''}" data-tab="video">ВИДЕО</button>
             <button type="button" class="ac-tab ${settingsTab === 'sound' ? 'active' : ''}" data-tab="sound">ЗВУК</button>
             <button type="button" class="ac-tab ${settingsTab === 'controls' ? 'active' : ''}" data-tab="controls">УПРАВЛЕНИЕ</button>
           </div>
-          <div class="ac-screen-heading">НАСТРОЙКИ</div>
         </div>
 
         <div class="ac-settings-body">${tabBodyHtml}</div>

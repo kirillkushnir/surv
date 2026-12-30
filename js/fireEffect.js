@@ -334,27 +334,31 @@ export function createFlameEffect({
   }
 
   const smokePuffs = [];
+  let smokePoints = null;
+  let smokePos = null;
+  const smokePhases = [0, 0.33, 0.66];
   if (withSmoke) {
-    for (let i = 0; i < 3; i++) {
-      const smMat = new THREE.SpriteMaterial({
-        map: res.smokeTex,
-        color: 0xd0d6d4,
-        transparent: true,
-        opacity: 0.22,
-        depthWrite: false,
-      });
-      const puff = new THREE.Sprite(smMat);
-      puff.position.set(0, (0.78 + i * 0.55) * scale, 0);
-      puff.scale.setScalar(0.55 * scale);
-      puff.userData.phase = i / 3;
-      group.add(puff);
-      smokePuffs.push(puff);
-    }
+    const smokeGeo = new THREE.BufferGeometry();
+    smokePos = new Float32Array(3 * 3);
+    smokeGeo.setAttribute('position', new THREE.BufferAttribute(smokePos, 3));
+    const smokeMat = new THREE.PointsMaterial({
+      map: res.smokeTex,
+      color: 0xd0d6d4,
+      size: 0.78 * scale,
+      sizeAttenuation: true,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    });
+    smokePoints = new THREE.Points(smokeGeo, smokeMat);
+    smokePoints.frustumCulled = false;
+    group.add(smokePoints);
   }
 
   let light = null;
   if (withLight) {
     light = new THREE.PointLight(0xff8f3d, intensity, lightDistance, lightDecay);
+    light.castShadow = false;
     light.position.y = lightY * scale;
     group.add(light);
   }
@@ -366,7 +370,7 @@ export function createFlameEffect({
     flameInner.visible = on;
     if (emberBed) emberBed.visible = on;
     if (sparkPoints) sparkPoints.visible = on;
-    for (let i = 0; i < smokePuffs.length; i++) smokePuffs[i].visible = on;
+    if (smokePoints) smokePoints.visible = on;
     if (light && !on) light.intensity = 0;
   }
 
@@ -414,18 +418,15 @@ export function createFlameEffect({
       sparkPoints.geometry.attributes.position.needsUpdate = true;
     }
 
-    for (let i = 0; i < smokePuffs.length; i++) {
-      const puff = smokePuffs[i];
-      puff.userData.phase = (puff.userData.phase + dt * 0.28) % 1;
-      const p = puff.userData.phase;
-      puff.position.y = (0.72 + p * 1.95) * scale;
-      puff.position.x = (Math.sin(p * 4.5 + phaseOffset) * 0.16 + p * 0.18) * scale;
-      puff.position.z = Math.cos(p * 3.8 + phaseOffset) * 0.12 * scale;
-      const s = (0.42 + p * 0.95) * scale;
-      puff.scale.set(s, s * 0.88, 1);
-      if (puff.material) {
-        puff.material.opacity = Math.sin(p * Math.PI) * 0.24;
+    if (smokePoints && smokePos) {
+      for (let i = 0; i < 3; i++) {
+        smokePhases[i] = (smokePhases[i] + dt * 0.28) % 1;
+        const p = smokePhases[i];
+        smokePos[i * 3] = (Math.sin(p * 4.5 + phaseOffset) * 0.16 + p * 0.18) * scale;
+        smokePos[i * 3 + 1] = (0.72 + p * 1.95) * scale;
+        smokePos[i * 3 + 2] = Math.cos(p * 3.8 + phaseOffset) * 0.12 * scale;
       }
+      smokePoints.geometry.attributes.position.needsUpdate = true;
     }
 
     if (light) {
@@ -440,6 +441,7 @@ export function createFlameEffect({
     emberBed,
     sparkPoints,
     smokePuffs,
+    smokePoints,
     light,
     setVisible,
     update,

@@ -1855,6 +1855,7 @@ const fauna = createFaunaSystem({
   onHitSnake: (s, dmg, opts) => wildlife.hitSnake(s, dmg, opts),
   tracking,
   animalModels,
+  onAirSwing: () => audio.playSfx('chop'),
   isSailing: () => typeof raft !== 'undefined' && raft.isSailing(),
 });
 
@@ -3113,6 +3114,22 @@ const joyThumb = document.getElementById('joy-thumb');
 
 const joy = { active: false, pointerId: null, dx: 0, dy: 0, sprint: false };
 
+function setJoyThumbOffset(ox = 0, oy = 0) {
+  if (!joyThumb) return;
+  joyThumb.style.transform = `translate(calc(-50% + ${ox.toFixed(1)}px), calc(-50% + ${oy.toFixed(1)}px))`;
+}
+
+function resetJoyState() {
+  joy.active = false;
+  joy.pointerId = null;
+  joy.dx = 0;
+  joy.dy = 0;
+  joy.sprint = false;
+  joyPad.classList.remove('sprinting');
+  setJoyThumbOffset(0, 0);
+}
+resetJoyState();
+
 function updateJoyFromPointer(e) {
   const rect = joyPad.getBoundingClientRect();
   const cx = rect.left + rect.width / 2;
@@ -3129,14 +3146,18 @@ function updateJoyFromPointer(e) {
   // Довёл палец до края круга — бег включается автоматически!
   joy.sprint = dist >= maxR * 0.94;
   joyPad.classList.toggle('sprinting', joy.sprint);
-  joyThumb.style.transform = `translate(${joy.dx * maxR}px, ${joy.dy * maxR}px)`;
+  setJoyThumbOffset(joy.dx * maxR, joy.dy * maxR);
 }
 
 joyPad.addEventListener('pointerdown', (e) => {
   e.stopPropagation();
   joy.active = true;
   joy.pointerId = e.pointerId;
-  joyPad.setPointerCapture(e.pointerId);
+  try {
+    joyPad.setPointerCapture(e.pointerId);
+  } catch {
+    // ignore capture error
+  }
   updateJoyFromPointer(e);
 });
 
@@ -3147,19 +3168,22 @@ joyPad.addEventListener('pointermove', (e) => {
 });
 
 function releaseJoy(e) {
-  if (!joy.active || e.pointerId !== joy.pointerId) return;
-  joy.active = false;
-  joy.pointerId = null;
-  joy.dx = 0;
-  joy.dy = 0;
-  joy.sprint = false;
-  joyPad.classList.remove('sprinting');
-  joyThumb.style.transform = 'translate(0, 0)';
+  if (!joy.active) return;
+  if (e && typeof e.pointerId === 'number' && e.pointerId !== joy.pointerId) return;
+  resetJoyState();
 }
 joyPad.addEventListener('pointerup', releaseJoy);
 joyPad.addEventListener('pointercancel', releaseJoy);
+joyPad.addEventListener('lostpointercapture', resetJoyState);
+window.addEventListener('blur', resetJoyState);
+window.addEventListener('resize', resetJoyState);
+window.addEventListener('orientationchange', resetJoyState);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) resetJoyState();
+});
 
-const camDrag = { active: false, pointerId: null, startX: 0, startY: 0, lastX: 0, lastY: 0, dragged: false };const raycaster = new THREE.Raycaster();
+const camDrag = { active: false, pointerId: null, startX: 0, startY: 0, lastX: 0, lastY: 0, dragged: false };
+const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 
 function handleNearbyObjectTap(clientX, clientY) {
@@ -3209,7 +3233,7 @@ function handleNearbyObjectTap(clientX, clientY) {
   let chosen = null;
   let farHit = null;
 
-  // Ищем по ВСЕМ пересечениям луча: предмет или оставленный рюкзак всегда приоритетнее кроны дерева
+  // Ищем по ВСЕМ пересечениям луча: предмет или оставленный рюкзак приоритетнее кроны дерева
   for (let i = 0; i < objHits.length; i++) {
     let curr = objHits[i].object;
     while (curr && !curr.userData.interactable) curr = curr.parent;
@@ -3228,7 +3252,8 @@ function handleNearbyObjectTap(clientX, clientY) {
     if (!chosen) chosen = t;
   }
 
-  // Если тап попал в землю совсем рядом с лежащим предметом (до 1.35 м) — подбираем его
+  // Тап по земле: подхватываем мелкий предмет только если тап попал почти точно в него (<= 0.42 м),
+  // чтобы свободные участки земли в лагере всегда оставались кликабельными для действий с почвой.
   let groundTapPt = null;
   if (!chosen) {
     const gHits = raycaster.intersectObject(world.groundMesh, true);
@@ -3236,7 +3261,7 @@ function handleNearbyObjectTap(clientX, clientY) {
       const gp = gHits[0].point;
       groundTapPt = gp;
       let bestP = null;
-      let bestPd = 1.35;
+      let bestPd = 0.42;
       for (const p of world.pickups) {
         if (Math.hypot(p.x - state.x, p.z - state.z) > 4.2) continue;
         const dp = Math.hypot(p.x - gp.x, p.z - gp.z);
@@ -3269,31 +3294,35 @@ function handleNearbyObjectTap(clientX, clientY) {
     return;
   }
 
-  if (farHit) {
-    showToast(`Подойди ближе к объекту (${farHit.name})`);
-    return;
+  // Сначала проверяем реальную воду (где дно ниже -0.33), чтобы тап по озеру/реке открывал меню водоёма
+  const waterHits = raycaster.intersectObject(world.waterMesh, true);
+  if (waterHits.length > 0) {
+    const realHit = waterHits.find((h) => world.getHeightAt(h.point.x, h.point.z) < -0.33);
+    if (realHit) {
+      const p = realHit.point;
+      const dist = Math.hypot(p.x - state.x, p.z - state.z);
+      if (dist > 5.0 && getPondFactor(state.x, state.z) > 10.5) {
+        showToast('Подойди ближе к берегу водоёма');
+        return;
+      }
+      interactWithWater();
+      return;
+    }
   }
 
-if (groundTapPt && groundTapPt.y >= -0.32 && Math.hypot(groundTapPt.x - state.x, groundTapPt.z - state.z) <= 4.2) {
-    const tappedTrack = tracking.findNearestTrack(groundTapPt.x, groundTapPt.z, 1.35);
+  // Свободная точка на земле в пределах 4.5 м: сначала следы (<= 0.85 м), иначе — действия с землёй!
+  if (groundTapPt && groundTapPt.y >= -0.32 && Math.hypot(groundTapPt.x - state.x, groundTapPt.z - state.z) <= 4.5) {
+    const tappedTrack = tracking.findNearestTrack(groundTapPt.x, groundTapPt.z, 0.85);
     if (tappedTrack) {
       tracking.inspectTrack(tappedTrack);
       return;
     }
+    interactWithGround({ x: groundTapPt.x, z: groundTapPt.z });
+    return;
   }
 
-  const waterHits = raycaster.intersectObject(world.waterMesh, true);
-  if (waterHits.length > 0) {
-    // Берём только реальную воду (где дно ниже уровня воды -0.32), отсекая подземные участки плоскости
-    const realHit = waterHits.find((h) => world.getHeightAt(h.point.x, h.point.z) < -0.33);
-    if (!realHit) return;
-    const p = realHit.point;
-    const dist = Math.hypot(p.x - state.x, p.z - state.z);
-    if (dist > 5.0 && getPondFactor(state.x, state.z) > 10.5) {
-      showToast('Подойди ближе к берегу водоёма');
-      return;
-    }
-    interactWithWater();
+  if (farHit) {
+    showToast(`Подойди ближе к объекту (${farHit.name})`);
   }
 }
 

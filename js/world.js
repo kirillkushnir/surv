@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from './utils/BufferGeometryUtils.js';
 import { createPickupVisual } from './models.js';
 import { createWorldMaterials } from './textures.js';
+import { mergeGroupByMaterial } from './meshMerge.js';
 import {
   WORLD_SIZE,
   HALF_WORLD,
@@ -205,6 +206,30 @@ export function createWorld(scene) {
   });
   const pickupHitGeo = new THREE.SphereGeometry(0.68, 6, 5);
   const pickupHitMat = new THREE.MeshBasicMaterial({ visible: false });
+
+  // Единый глобальный InstancedMesh для всех маркеров лута на земле (1 draw call вместо N)
+  const MAX_PICKUP_RINGS = 160;
+  const pickupRingGeo = new THREE.RingGeometry(0.28, 0.36, 14);
+  pickupRingGeo.rotateX(-Math.PI / 2);
+  const pickupRingsInst = new THREE.InstancedMesh(pickupRingGeo, pickupRingMat, MAX_PICKUP_RINGS);
+  pickupRingsInst.count = 0;
+  pickupRingsInst.frustumCulled = false;
+  pickupRingsInst.castShadow = false;
+  pickupRingsInst.receiveShadow = false;
+  scene.add(pickupRingsInst);
+  const _ringMat4 = new THREE.Matrix4();
+
+  function syncPickupRings() {
+    let idx = 0;
+    for (let i = 0; i < pickups.length && idx < MAX_PICKUP_RINGS; i++) {
+      const p = pickups[i];
+      if (!p || !p.mesh || !p.mesh.visible) continue;
+      _ringMat4.makeTranslation(p.x, p.mesh.position.y - 0.08, p.z);
+      pickupRingsInst.setMatrixAt(idx++, _ringMat4);
+    }
+    pickupRingsInst.count = idx;
+    pickupRingsInst.instanceMatrix.needsUpdate = true;
+  }
   const digGeo = new THREE.CylinderGeometry(0.45, 0.65, 0.16, 8);
   // Открытые тонкие кольца без крышек (единичный радиус; масштабируются под реальный ствол Tree1-4.glb)
   const notchGeo = new THREE.CylinderGeometry(1, 1, 0.14, 14, 1, true);
@@ -591,6 +616,8 @@ export function createWorld(scene) {
     bedding.receiveShadow = true;
     group.add(bedding);
 
+    mergeGroupByMaterial(group);
+
     const data = {
       id: `shelter_${Date.now()}_${Math.floor(Math.random() * 10000)}`,
       kind: 'shelter',
@@ -618,12 +645,9 @@ export function createWorld(scene) {
     const group = new THREE.Group();
     group.position.set(x, y + 0.12, z);
 
-    group.add(createPickupVisual(payload));
-
-    const ring = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.36, 14), pickupRingMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = -0.08;
-    group.add(ring);
+    const vis = createPickupVisual(payload);
+    mergeGroupByMaterial(vis, { forceCastShadow: false, forceReceiveShadow: false });
+    group.add(vis);
 
     const hit = new THREE.Mesh(pickupHitGeo, pickupHitMat);
     hit.position.y = 0.22;
@@ -647,6 +671,7 @@ export function createWorld(scene) {
     scene.add(group);
     interactables.push(data);
     pickups.push(data);
+    syncPickupRings();
     return data;
   }
 
@@ -656,6 +681,7 @@ export function createWorld(scene) {
     if (i1 !== -1) interactables.splice(i1, 1);
     const i2 = pickups.indexOf(p);
     if (i2 !== -1) pickups.splice(i2, 1);
+    syncPickupRings();
   }
 
   function applyCampfireGlb(fireData) {
@@ -681,7 +707,7 @@ export function createWorld(scene) {
       const a = (i / 7) * Math.PI * 2;
       const st = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 1), mats.rocks.granite);
       st.position.set(Math.cos(a) * 0.58, 0.1, Math.sin(a) * 0.58);
-      st.castShadow = true;
+      st.castShadow = false;
       proceduralBase.add(st);
     }
 
@@ -692,6 +718,7 @@ export function createWorld(scene) {
       log.rotation.y = (i / 3) * Math.PI;
       proceduralBase.add(log);
     }
+    mergeGroupByMaterial(proceduralBase, { forceCastShadow: false, forceReceiveShadow: true });
     group.add(proceduralBase);
 
     const flameFx = createFlameEffect({
@@ -738,15 +765,18 @@ export function createWorld(scene) {
   }
 
   function updateCampfires(dt, now) {
+    let activeLights = 0;
     for (const f of campfires) {
       if (f.fuel > 0) f.fuel = Math.max(0, f.fuel - dt * 0.45);
       const alive = f.fuel > 0;
+      const allowLight = alive && activeLights < 2;
+      if (allowLight) activeLights++;
       if (f.flameFx) {
         f.flameFx.update(dt, now, {
           active: alive,
           fuelRatio: f.fuel / 100,
           phaseOffset: f.x * 1.7 + f.z * 1.3,
-          lightEnabled: alive,
+          lightEnabled: allowLight,
         });
       }
     }
@@ -890,24 +920,31 @@ export function createWorld(scene) {
     const largeFaunaSq = largeFaunaDist * largeFaunaDist;
     const smallFaunaDist = Math.min(38, detailDist * 0.85);
     const smallFaunaSq = smallFaunaDist * smallFaunaDist;
+    let pickupVisChanged = false;
     for (let i = 0; i < interactables.length; i++) {
       const it = interactables[i];
       if (!it.mesh || it.chunkKey) continue;
       const dx = it.x - px;
       const dz = it.z - pz;
       const distSq = dx * dx + dz * dz;
+      let nextVis;
       if (it.kind === 'animal') {
         const sp = it.species || it.animalType || '';
         const isSmall = sp === 'hare' || sp === 'snake' || sp === 'rabbit';
-        it.mesh.visible = distSq <= (isSmall ? smallFaunaSq : largeFaunaSq);
+        nextVis = distSq <= (isSmall ? smallFaunaSq : largeFaunaSq);
       } else {
         const isLarge =
           it.kind === 'shelter' ||
           it.kind === 'campfire' ||
           it.kind === 'camp_struct';
-        it.mesh.visible = distSq <= (isLarge ? vSq : dSq);
+        nextVis = distSq <= (isLarge ? vSq : dSq);
+      }
+      if (it.mesh.visible !== nextVis) {
+        it.mesh.visible = nextVis;
+        if (it.kind === 'pickup') pickupVisChanged = true;
       }
     }
+    if (pickupVisChanged) syncPickupRings();
   }
 
   return {

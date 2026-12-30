@@ -480,6 +480,7 @@ export function createFaunaSystem(ctx) {
     onHitSnake,
     tracking = null,
     animalModels = null,
+    onAirSwing = null,
   } = ctx;
 
   const rng = createRng(202690);
@@ -1200,10 +1201,33 @@ export function createFaunaSystem(ctx) {
   if (btnAttack) {
     btnAttack.onclick = () => {
       if (isClimbing() || isSleeping() || isSailing()) return;
+      if (meleeCooldown > 0) return;
+
       const found = findNearestTargetInReach();
-      if (!found) return showToast('Рядом нет цели для удара');
-      if (found.kind === 'snake') strikeSnake(found.target, found.weapon);
-      else strikeAnimal(found.target, found.weapon);
+      if (found) {
+        if (found.kind === 'snake') strikeSnake(found.target, found.weapon);
+        else strikeAnimal(found.target, found.weapon);
+        return;
+      }
+
+      // Даже если рядом нет животного, выполняем реальный выпад/удар экипированным оружием в воздух
+      const handWeapon = state.tools.find(
+        (t) =>
+          (t.slot === 'handR' || t.slot === 'handL') &&
+          (t.toolType === 'spear' || t.toolType === 'axe' || t.toolType === 'knife') &&
+          t.durability > 0
+      );
+      if (!handWeapon) return;
+      const st = getWeaponStats(handWeapon);
+      const swingCost = Math.max(3, Math.round(st.stamina * 0.55));
+      if (state.stats.stamina < swingCost) {
+        showToast('Слишком устал для удара — переведи дух');
+        return;
+      }
+      state.stats.stamina = clamp(state.stats.stamina - swingCost);
+      playerAnim.play('chop');
+      if (onAirSwing) onAirSwing();
+      meleeCooldown = 0.44;
     };
   }
 

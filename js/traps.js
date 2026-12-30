@@ -317,7 +317,7 @@ function resolveAnimalType(caught) {
   return 'wolf';
 }
 
-function addPart(parent, geo, mat, pos, scale, rot = null, castShadow = true) {
+function addPart(parent, geo, mat, pos, scale, rot = null, castShadow = false) {
   const m = new THREE.Mesh(geo, mat);
   m.position.set(pos[0], pos[1], pos[2]);
   m.scale.set(scale[0], scale[1], scale[2]);

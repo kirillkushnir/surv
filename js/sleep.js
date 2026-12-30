@@ -128,6 +128,7 @@ export function createSleepSystem(ctx) {
       sleepYOffset,
     };
 
+    document.body.classList.add('is-sleeping');
     overlay.classList.remove('hidden');
     hud.classList.remove('visible');
     setEyelids(0, 0);
@@ -266,6 +267,7 @@ export function createSleepSystem(ctx) {
         camera.zoom = 1;
         camera.updateProjectionMatrix();
         overlay.classList.add('hidden');
+        document.body.classList.remove('is-sleeping');
         session = null;
         if (msg) showToast(msg);
       }

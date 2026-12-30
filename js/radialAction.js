@@ -1,3 +1,28 @@
+/**
+ * Рассчитывает адаптивную геометрию кругового меню строго под текущую рабочую область,
+ * гарантируя точную центровку (50%/50%), зазоры между кружками и отсутствие обрезки
+ * как в портретной (390×844), так и в альбомной (915×412) ориентации.
+ */
+export function computeWheelGeometry(nodeCount, reservedVerticalPx = 156) {
+  const vw = window.innerWidth || 390;
+  const vh = window.innerHeight || 844;
+  const availW = Math.max(196, vw - 52);
+  const availH = Math.max(192, vh - reservedVerticalPx);
+  const stageSize = Math.round(Math.max(192, Math.min(296, availW, availH)));
+
+  const n = Math.max(1, nodeCount);
+  const maxByStage = Math.round(stageSize * 0.255);
+  const approxR = stageSize * 0.365;
+  const chord = n > 1 ? 2 * approxR * Math.sin(Math.PI / n) : stageSize * 0.32;
+  const nodeSize = Math.round(Math.max(48, Math.min(74, maxByStage, chord - 6)));
+  const maxRadius = Math.floor((stageSize - nodeSize) / 2) - 3;
+  const centerSize = Math.round(Math.max(56, Math.min(86, stageSize - nodeSize * 2 - 22)));
+  const minRadius = Math.ceil((centerSize + nodeSize) / 2) + 5;
+  const radius = Math.max(minRadius, Math.min(maxRadius, Math.round(stageSize * 0.365)));
+
+  return { stageSize, nodeSize, centerSize, radius };
+}
+
 export function createRadialActionUI({ overlayEl, state, effectiveStaminaCost, clamp, showToast }) {
   let current = null; // { title, subtitle, actions, page }
 
@@ -51,21 +76,27 @@ export function createRadialActionUI({ overlayEl, state, effectiveStaminaCost, c
           </div>
           <button id="ra-close" class="icon-btn">✕</button>
         </div>
-        <div id="ra-stage" class="wheel-stage action-wheel-stage"></div>
+        <div class="wheel-body">
+          <div id="ra-stage" class="wheel-stage action-wheel-stage"></div>
+        </div>
       </div>
     `;
 
     overlayEl.querySelector('#ra-close').onclick = close;
     const stage = overlayEl.querySelector('#ra-stage');
 
+    const count = nodes.length;
+    const { stageSize, nodeSize, centerSize, radius } = computeWheelGeometry(count, 132);
+    stage.style.width = `${stageSize}px`;
+    stage.style.height = `${stageSize}px`;
+
     const center = document.createElement('button');
     center.className = 'wheel-center';
+    center.style.width = `${centerSize}px`;
+    center.style.height = `${centerSize}px`;
     center.innerHTML = `<span>Закрыть</span><small>${actions.length} действ.</small>`;
     center.onclick = close;
     stage.appendChild(center);
-
-    const count = nodes.length;
-    const radius = count >= 6 ? 110 : 98;
 
     nodes.forEach((node, idx) => {
       const angle = count === 1 ? -Math.PI / 2 : (idx / count) * Math.PI * 2 - Math.PI / 2;
@@ -74,7 +105,9 @@ export function createRadialActionUI({ overlayEl, state, effectiveStaminaCost, c
 
       const btn = document.createElement('button');
       btn.className = `wheel-node action-wheel-node ${node.isMore ? 'more-node' : ''}`;
-      btn.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+      btn.style.width = `${nodeSize}px`;
+      btn.style.height = `${nodeSize}px`;
+      btn.style.transform = `translate(calc(-50% + ${x.toFixed(1)}px), calc(-50% + ${y.toFixed(1)}px))`;
 
       if (node.isMore) {
         btn.innerHTML = `
@@ -109,6 +142,10 @@ export function createRadialActionUI({ overlayEl, state, effectiveStaminaCost, c
       stage.appendChild(btn);
     });
   }
+
+  window.addEventListener('resize', () => {
+    if (current && !overlayEl.classList.contains('hidden')) render();
+  });
 
   return { open, close };
 }
