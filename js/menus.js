@@ -142,6 +142,7 @@ export function createMenuSystem({
     installOtaUpdate({
       url: info.bundleUrl,
       version: info.latestVersion,
+      tag: info.latestTag,
       checksum: info.bundleChecksum,
       checksumUrl: info.bundleChecksumUrl,
       onProgress: (pct) => {

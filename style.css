@@ -2429,19 +2429,33 @@ body.is-bow-aiming #hud-bc {
 
 .ac-modal-card {
   margin: auto;
-  width: min(400px, 92vw);
+  width: min(440px, calc(100vw - var(--safe-left) - var(--safe-right) - 24px));
+  max-height: min(90dvh, 100%);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   background: var(--glass-bg-deep);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
   border: var(--glass-border);
-  padding: 18px;
+  padding: 14px 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+}
+
+.ac-modal-card .ac-stack-actions {
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ac-modal-card .ac-btn {
+  padding: clamp(8px, 1.8vh, 11px) 12px;
+  font-size: 11.5px;
+  letter-spacing: 0.1em;
 }
 
 .ac-modal-title {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 800;
   letter-spacing: 0.12em;
 }
@@ -2456,6 +2470,7 @@ body.is-bow-aiming #hud-bc {
   height: 6px;
   background: rgba(255, 255, 255, 0.12);
   overflow: hidden;
+  flex-shrink: 0;
 }
 
 .ota-progress-fill {
@@ -2474,15 +2489,18 @@ body.is-bow-aiming #hud-bc {
 .ota-note {
   font-size: 11px;
   color: var(--text-dim);
-  line-height: 1.4;
+  line-height: 1.35;
 }
 
 .ota-err {
   font-size: 11px;
+  line-height: 1.35;
   color: #ffc8c4;
   background: rgba(152, 32, 28, 0.35);
   border: 1px solid rgba(217, 65, 59, 0.65);
-  padding: 8px 10px;
+  padding: 7px 9px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 /* ============================================================================

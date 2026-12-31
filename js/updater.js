@@ -58,6 +58,55 @@ function extractSha256Hex(raw) {
   return match ? match[1].toLowerCase() : '';
 }
 
+function normalizeTag(tag, fallbackVersion = '') {
+  const raw = String(tag || '').trim();
+  if (raw) return raw;
+  const ver = normalizeVer(fallbackVersion);
+  return ver && ver !== '0.0.0' ? `v${ver}` : '';
+}
+
+/**
+ * Проверяет/чинит URL скачивания ассета GitHub Releases:
+ * если между `/releases/download/` и именем файла пропущен тег релиза (напр. `v1.9.0/`),
+ * автоматически вставляет тег, чтобы не получать HTTP 404.
+ */
+export function ensureValidReleaseDownloadUrl(rawUrl, tag) {
+  const cleanUrl = String(rawUrl || '').trim();
+  if (!cleanUrl) return null;
+  try {
+    const parsed = new URL(cleanUrl);
+    const dlMatch = parsed.pathname.match(/^(\/[^/]+\/[^/]+\/releases\/download\/)(.+)$/);
+    if (dlMatch) {
+      const prefix = dlMatch[1];
+      const restParts = dlMatch[2].split('/').filter(Boolean);
+      const safeTag = normalizeTag(tag);
+      if (restParts.length === 1 && safeTag) {
+        parsed.pathname = `${prefix}${encodeURIComponent(safeTag)}/${restParts[0]}`;
+        return parsed.toString();
+      }
+    }
+    return parsed.toString();
+  } catch {
+    return cleanUrl;
+  }
+}
+
+/**
+ * Берёт готовый `browser_download_url` напрямую из GitHub Releases API;
+ * если он отсутствует или повреждён (без тега), собирает корректный URL с тегом релиза.
+ */
+export function resolveReleaseAssetUrl(asset, tag) {
+  if (!asset) return null;
+  const safeTag = normalizeTag(tag);
+  if (asset.browser_download_url) {
+    return ensureValidReleaseDownloadUrl(asset.browser_download_url, safeTag);
+  }
+  if (asset.name && safeTag) {
+    return `https://github.com/${REPO}/releases/download/${encodeURIComponent(safeTag)}/${encodeURIComponent(asset.name)}`;
+  }
+  return null;
+}
+
 /**
  * Проверяет последний релиз на GitHub и находит ссылки на OTA-бандл (.zip), SHA-256 и APK.
  */
@@ -70,13 +119,19 @@ export async function checkForUpdate(currentVersion) {
     throw new Error(`GitHub API ${res.status}`);
   }
   const rel = await res.json();
-  const latestTag = rel.tag_name || '';
+  const latestTag = normalizeTag(rel.tag_name, rel.name);
   const latestVersion = normalizeVer(latestTag);
   const assets = Array.isArray(rel.assets) ? rel.assets : [];
 
-  const zipAsset = assets.find((a) => /\.zip$/i.test(a.name));
-  const shaAsset = assets.find((a) => /\.zip\.sha256$/i.test(a.name));
-  const apkAsset = assets.find((a) => /\.apk$/i.test(a.name));
+  const zipAsset =
+    assets.find((a) => /^WILD-bundle-.*\.zip$/i.test(a.name || '')) ||
+    assets.find((a) => /\.zip$/i.test(a.name || ''));
+  const shaAsset = assets.find((a) => /\.zip\.sha256$/i.test(a.name || ''));
+  const apkAsset = assets.find((a) => /\.apk$/i.test(a.name || ''));
+
+  const bundleUrl = resolveReleaseAssetUrl(zipAsset, latestTag);
+  const bundleChecksumUrl = resolveReleaseAssetUrl(shaAsset, latestTag);
+  const apkUrl = resolveReleaseAssetUrl(apkAsset, latestTag) || rel.html_url || null;
 
   // @capgo/capacitor-updater >= 6.54 требует SHA-256 checksum для ZIP-бандлов.
   // 1) GitHub Releases API отдаёт digest: "sha256:<64hex>" прямо на ассете.
@@ -90,11 +145,11 @@ export async function checkForUpdate(currentVersion) {
     hasUpdate: isNewerVersion(latestVersion, currentVersion),
     latestTag: latestTag || `v${latestVersion}`,
     latestVersion,
-    bundleUrl: zipAsset ? zipAsset.browser_download_url : null,
+    bundleUrl,
     bundleChecksum,
-    bundleChecksumUrl: shaAsset ? shaAsset.browser_download_url : null,
+    bundleChecksumUrl,
     bundleSizeMb: zipAsset ? (zipAsset.size / (1024 * 1024)).toFixed(1) : null,
-    apkUrl: apkAsset ? apkAsset.browser_download_url : rel.html_url || null,
+    apkUrl,
     releaseUrl: rel.html_url || `https://github.com/${REPO}/releases/latest`,
   };
 }
@@ -116,19 +171,22 @@ async function resolveBundleChecksum(checksum, checksumUrl) {
  * Скачивает ZIP-бандл с прогрессом 0..100% (1 автоповтор при сбое),
  * применяет его и перезапускает игру в новой версии.
  */
-export async function installOtaUpdate({ url, version, checksum, checksumUrl, onProgress, onStatus }) {
+export async function installOtaUpdate({ url, version, tag, checksum, checksumUrl, onProgress, onStatus }) {
   const updater = getNativeUpdater();
   if (!updater) {
     throw new Error('OTA-плагин недоступен в этой сборке');
   }
-  if (!url) {
+
+  const cleanVer = normalizeVer(version);
+  const effectiveTag = normalizeTag(tag, cleanVer);
+  const resolvedUrl = ensureValidReleaseDownloadUrl(url, effectiveTag);
+  if (!resolvedUrl) {
     throw new Error('В релизе нет ZIP-архива обновления');
   }
 
   let progressHandle = null;
   let failHandle = null;
   let nativeFailDetail = '';
-  const cleanVer = normalizeVer(version);
 
   try {
     if (onStatus) onStatus('Подключение к серверу…');
@@ -151,7 +209,7 @@ export async function installOtaUpdate({ url, version, checksum, checksumUrl, on
     }
 
     const downloadOpts = {
-      url,
+      url: resolvedUrl,
       version: cleanVer,
       ...(resolvedChecksum ? { checksum: resolvedChecksum } : {}),
     };
