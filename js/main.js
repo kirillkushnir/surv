@@ -333,6 +333,7 @@ const matFurCloak = new THREE.MeshStandardMaterial({ color: 0x6b4c34, roughness:
 }
 
 const playerMesh = createPlayerMesh();
+playerMesh.position.set(0, world.getHeightAt(0, 0), 0);
 scene.add(playerMesh);
 const playerModel = createPlayerModel({ playerMesh, gfx });
 const playerAnim = createPlayerAnimator({
@@ -2269,6 +2270,8 @@ const menus = createMenuSystem({
     tracking.clear();
     raft.clear();
     forestry.clearAll();
+    playerMesh.position.set(state.x, world.getHeightAt(state.x, state.z), state.z);
+    playerMesh.rotation.set(0, state.rotY, 0);
   },
   onSaveNow: (silent = false) => saveSys.save(silent),
   onResume: () => {
@@ -3800,6 +3803,9 @@ function animate(now) {
   
 if (menus.isMainMenu()) {
     cameraYaw += dt * 0.14;
+    const py0 = world.getHeightAt(state.x, state.z);
+    playerMesh.position.set(state.x, py0, state.z);
+    playerMesh.rotation.set(0, state.rotY, 0);
     gfx.tickFps(dt, renderer);
   cullTimer -= dt;
   if (cullTimer <= 0) {
@@ -3820,7 +3826,6 @@ visuals.update(dt, {
   campfires: world.campfires,
 });
     updateDayNight();
-    const py0 = world.getHeightAt(state.x, state.z);
     positionCamera(state.x, py0 + 1.6, state.z, 8.5, 0.22);
     audio.updateAmbient(dt, {
       rainIntensity: weather.getRainIntensity(),

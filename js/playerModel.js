@@ -571,6 +571,12 @@ export function createPlayerModel({
               }
             });
 
+            modelRoot.updateMatrixWorld(true);
+            const bounds = new THREE.Box3().setFromObject(gltfScene);
+            if (Number.isFinite(bounds.min.y) && Math.abs(bounds.min.y) > 0.002) {
+              gltfScene.position.y -= bounds.min.y;
+            }
+
             hideProceduralBody();
             playerMesh.add(modelRoot);
             playerMesh.updateMatrixWorld(true);
